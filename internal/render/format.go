@@ -78,13 +78,14 @@ func (s Style) wrap(code, text string) string {
 	return "\x1b[" + code + "m" + text + "\x1b[0m"
 }
 
-func (s Style) Bold(t string) string   { return s.wrap("1", t) }
-func (s Style) Dim(t string) string    { return s.wrap("2", t) }
-func (s Style) Red(t string) string    { return s.wrap("31;1", t) }
-func (s Style) Green(t string) string  { return s.wrap("32;1", t) }
-func (s Style) Yellow(t string) string { return s.wrap("33;1", t) }
-func (s Style) Blue(t string) string   { return s.wrap("34;1", t) }
-func (s Style) Cyan(t string) string   { return s.wrap("36;1", t) }
+func (s Style) Bold(t string) string    { return s.wrap("1", t) }
+func (s Style) Dim(t string) string     { return s.wrap("2", t) }
+func (s Style) Red(t string) string     { return s.wrap("31;1", t) }
+func (s Style) Green(t string) string   { return s.wrap("32;1", t) }
+func (s Style) Yellow(t string) string  { return s.wrap("33;1", t) }
+func (s Style) Blue(t string) string    { return s.wrap("34;1", t) }
+func (s Style) Magenta(t string) string { return s.wrap("35;1", t) }
+func (s Style) Cyan(t string) string    { return s.wrap("36;1", t) }
 
 // Fallback returns s if non-blank, otherwise fallback.
 func Fallback(s, fallback string) string {

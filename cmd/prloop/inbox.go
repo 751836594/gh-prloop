@@ -9,6 +9,7 @@ import (
 
 	"github.com/751836594/gh-prloop/internal/config"
 	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/i18n"
 	"github.com/751836594/gh-prloop/internal/render"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
@@ -42,6 +43,7 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 	cacheTTL := fs.Duration("cache", 0, "Reuse cached inbox snapshot newer than this duration (e.g. 60s; 0 disables)")
 	includeBots := fs.Bool("include-bots", false, "Do not filter out automated bot comments/reviews")
 	extraBots := fs.String("ignore-bots", "", "Comma-separated extra bot logins to ignore")
+	langFlag := fs.String("lang", "", "Output language (en, zh, auto)")
 	jsonOut := fs.Bool("json", false, "Output machine-readable JSON")
 	noColor := fs.Bool("no-color", false, "Disable ANSI color output")
 	if handled, code := parseSubcommandFlags(fs, args, false); handled {
@@ -63,12 +65,17 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 	}
 
 	cfg := a.loadConfig()
+	tr, langCode := a.resolveLang(*langFlag, cfg)
+	if langCode != 0 {
+		return langCode
+	}
+
 	effectiveCacheTTL := cfg.CacheTTLDuration
 	if flagProvided(fs, "cache") {
 		effectiveCacheTTL = *cacheTTL
 	}
 
-	fetched, code := a.fetchInboxPRs(ctx, *repoFilter, *limit, effectiveCacheTTL)
+	fetched, code := a.fetchInboxPRs(ctx, *repoFilter, *limit, effectiveCacheTTL, tr)
 	if code != 0 {
 		return code
 	}
@@ -90,7 +97,7 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 	filter := triage.NewBotFilter(*includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(*extraBots)))
 	triaged := triage.TriageAllWithAcks(prs, fetched.viewer, filter, acks)
 	if *changes {
-		return a.runInboxChanges(ctx, *repoFilter, *limit, fetched, triaged, bucketFilter, *jsonOut, *noColor)
+		return a.runInboxChanges(ctx, *repoFilter, *limit, fetched, triaged, bucketFilter, *jsonOut, *noColor, tr)
 	}
 	if *jsonOut {
 		if len(bucketFilter) > 0 {
@@ -99,7 +106,7 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		return a.writeJSON(triaged)
 	}
 
-	a.renderInbox(fetched.viewer, triaged, *showAll, *verbose, fetched.fromCache, fetched.cacheAge, bucketFilter, render.NewStyleFor(a.stdout, *noColor))
+	a.renderInbox(fetched.viewer, triaged, *showAll, *verbose, fetched.fromCache, fetched.cacheAge, bucketFilter, render.NewStyleFor(a.stdout, *noColor), tr)
 	return 0
 }
 
@@ -110,7 +117,7 @@ type inboxFetchResult struct {
 	cacheAge  time.Duration
 }
 
-func (a *app) fetchInboxPRs(ctx context.Context, repoFilter string, limit int, cacheTTL time.Duration) (res inboxFetchResult, exitCode int) {
+func (a *app) fetchInboxPRs(ctx context.Context, repoFilter string, limit int, cacheTTL time.Duration, tr i18n.Bundle) (res inboxFetchResult, exitCode int) {
 	cacheKey := config.InboxCacheKey(repoFilter, limit)
 	if cacheTTL > 0 {
 		if entry, ok := a.loadInboxCache(cacheKey, cacheTTL); ok {
@@ -130,9 +137,9 @@ func (a *app) fetchInboxPRs(ctx context.Context, repoFilter string, limit int, c
 	}
 
 	status := render.NewStatusLine(a.stderr)
-	status.Update("Fetching open PRs...")
+	status.Update(tr.FetchingStatus(0))
 	viewer, prs, err := svc.ListOpenPRs(ctx, repoFilter, limit, func(loaded int) {
-		status.Update(fmt.Sprintf("Fetching open PRs... %d loaded", loaded))
+		status.Update(tr.FetchingStatus(loaded))
 	})
 	status.Clear()
 	if err != nil {
@@ -198,6 +205,7 @@ func (a *app) renderInbox(
 	cacheAge time.Duration,
 	bucketFilter map[triage.Bucket]struct{},
 	st render.Style,
+	tr i18n.Bundle,
 ) {
 	counts := map[triage.Bucket]int{}
 	grouped := map[triage.Bucket][]triage.TriagedPR{}
@@ -210,20 +218,23 @@ func (a *app) renderInbox(
 		}
 	}
 
-	cacheNote := ""
+	meta := fmt.Sprintf("@%s · %s", viewer, tr.OpenPRsCount(len(triaged)))
 	if fromCache {
-		cacheNote = " " + st.Dim(fmt.Sprintf("[cached %s ago]", cacheAge.Round(time.Second)))
+		meta += " · " + tr.CacheMeta(cacheAge)
 	}
-	a.outf("%s  %s (%d open PRs)%s\n", st.Bold("gh-prloop inbox"), st.Dim("@"+viewer), len(triaged), cacheNote)
-	a.outf("  %s %d  |  %s %d  |  %s %d  |  %s %d  |  %s %d  |  %s %d  |  %s %d\n\n",
-		st.Red("ACTION_REQUIRED:"), counts[triage.BucketActionRequired],
-		st.Yellow("CONFLICTING:"), counts[triage.BucketConflicting],
-		st.Red("CI_FAILED:"), counts[triage.BucketCIFailed],
-		st.Yellow("APPROVED_CI_FAIL:"), counts[triage.BucketApprovedCIFail],
-		st.Green("APPROVED:"), counts[triage.BucketApproved],
-		st.Cyan("AWAITING_RE_REVIEW:"), counts[triage.BucketAwaitingReReview],
-		st.Dim("WAITING_REVIEW:"), counts[triage.BucketWaitingReview],
-	)
+	actionRow := render.FormatMetricStrip(st, []render.Metric{
+		{Label: tr.BucketShortLabel(triage.BucketActionRequired), Count: counts[triage.BucketActionRequired], Color: st.Red},
+		{Label: tr.BucketShortLabel(triage.BucketConflicting), Count: counts[triage.BucketConflicting], Color: st.Yellow},
+		{Label: tr.BucketShortLabel(triage.BucketCIFailed), Count: counts[triage.BucketCIFailed], Color: st.Red},
+		{Label: tr.BucketShortLabel(triage.BucketApprovedCIFail), Count: counts[triage.BucketApprovedCIFail], Color: st.Yellow},
+	})
+	queueRow := render.FormatMetricStrip(st, []render.Metric{
+		{Label: tr.BucketShortLabel(triage.BucketApproved), Count: counts[triage.BucketApproved], Color: st.Green},
+		{Label: tr.BucketShortLabel(triage.BucketAwaitingReReview), Count: counts[triage.BucketAwaitingReReview], Color: st.Cyan},
+		{Label: tr.BucketShortLabel(triage.BucketWaitingReview), Count: counts[triage.BucketWaitingReview], Color: st.Dim},
+	})
+	a.outstr(render.HeaderCardLines(st, "gh-prloop inbox", meta, []string{actionRow, queueRow}))
+	a.outln()
 
 	shown := 0
 	for _, b := range inboxBucketsToShow(showAll, bucketFilter) {
@@ -231,32 +242,54 @@ func (a *app) renderInbox(
 		if len(items) == 0 {
 			continue
 		}
-		a.outf("%s (%d)\n", formatBucketHeader(st, b), len(items))
-		for _, item := range items {
+		title, sub := tr.BucketHeading(b)
+		badge := colorBucketBadge(st, b, fmt.Sprintf("● %s (%d)", title, len(items)))
+		a.outln(render.SectionDivider(st, badge, sub))
+		a.outln()
+		for i, item := range items {
 			shown++
-			a.renderInboxItem(b, item, verbose, st)
+			a.renderInboxItem(b, item, verbose, st, tr)
+			if i < len(items)-1 && b != triage.BucketWaitingReview {
+				a.outln()
+			}
 		}
 		a.outln()
 	}
 
-	a.renderInboxFooter(shown, len(triaged), ackedCount, showAll, len(bucketFilter) > 0, st)
+	a.renderInboxFooter(shown, len(triaged), ackedCount, showAll, len(bucketFilter) > 0, st, tr)
 }
 
-func (a *app) renderInboxItem(b triage.Bucket, item triage.TriagedPR, verbose bool, st render.Style) {
+func (a *app) renderInboxItem(b triage.Bucket, item triage.TriagedPR, verbose bool, st render.Style, tr i18n.Bundle) {
 	pr := item.PR
-	a.outf("  %-42s  %s\n",
-		st.Bold(fmt.Sprintf("%s#%d", pr.Repo, pr.Number)),
-		render.Truncate(pr.Title, 78))
-	a.outf("    %s  %s\n", st.Dim("↳ "+item.Reason), st.Dim(pr.URL))
-	if b != triage.BucketActionRequired || len(item.UnaddressedFeedback) == 0 {
+	ref := fmt.Sprintf("%s#%d", pr.Repo, pr.Number)
+	a.outf("  %s  %s\n", st.Bold(ref), render.TruncateWidth(pr.Title, 72))
+
+	if b == triage.BucketWaitingReview {
+		if pr.URL != "" {
+			a.outf("  %s %s\n", st.Dim("└─"), st.Dim(pr.URL))
+		}
 		return
 	}
-	if verbose {
-		a.renderVerboseFeedback(item.UnaddressedFeedback, st)
-		return
+
+	reason := tr.FormatTriageReason(item)
+	hasFeedback := b == triage.BucketActionRequired && len(item.UnaddressedFeedback) > 0
+	if pr.URL != "" || hasFeedback {
+		a.outf("  %s %s\n", st.Dim("├─"), colorBucketAccent(st, b, reason))
+	} else {
+		a.outf("  %s %s\n", st.Dim("└─"), colorBucketAccent(st, b, reason))
 	}
-	latest := item.UnaddressedFeedback[len(item.UnaddressedFeedback)-1]
-	a.outf("    %s\n", st.Dim("  \""+render.Truncate(latest.Body, 110)+"\""))
+
+	if hasFeedback {
+		if verbose {
+			a.renderVerboseFeedback(item.UnaddressedFeedback, st)
+		} else {
+			latest := item.UnaddressedFeedback[len(item.UnaddressedFeedback)-1]
+			a.outf("  %s  %s\n", st.Dim("│"), st.Dim("\""+render.TruncateWidth(latest.Body, 92)+"\""))
+		}
+	}
+	if pr.URL != "" {
+		a.outf("  %s %s\n", st.Dim("└─"), st.Dim(pr.URL))
+	}
 }
 
 func (a *app) renderVerboseFeedback(events []triage.HumanEvent, st render.Style) {
@@ -265,9 +298,9 @@ func (a *app) renderVerboseFeedback(events []triage.HumanEvent, st render.Style)
 		if ev.Path != "" {
 			loc = " on " + ev.Path
 		}
-		a.outf("      %s\n", st.Dim(fmt.Sprintf("[@%s %s%s]", ev.Author, ev.Kind, loc)))
+		a.outf("  %s  %s\n", st.Dim("│"), st.Cyan(fmt.Sprintf("[@%s %s%s]", ev.Author, ev.Kind, loc)))
 		for _, line := range formatVerboseLines(ev.Body, verboseFeedbackMaxLines, verboseFeedbackMaxRunes) {
-			a.outf("        %s\n", line)
+			a.outf("  %s    %s\n", st.Dim("│"), line)
 		}
 	}
 }
@@ -298,36 +331,28 @@ func formatVerboseLines(body string, maxLines, maxRunes int) []string {
 	return out
 }
 
-func (a *app) renderInboxFooter(shown, total, ackedCount int, showAll, filtered bool, st render.Style) {
+func (a *app) renderInboxFooter(shown, total, ackedCount int, showAll, filtered bool, st render.Style, tr i18n.Bundle) {
 	if shown == 0 {
-		a.renderEmptyInboxFooter(total, ackedCount, showAll, filtered, st)
+		a.renderEmptyInboxFooter(total, ackedCount, showAll, filtered, st, tr)
 		return
 	}
 	if !showAll && !filtered && total > shown {
-		if ackedCount > 0 {
-			a.outln(st.Dim(fmt.Sprintf("(%d approved / awaiting-review PRs hidden, including %d locally acked; pass --all or --no-acks to view)", total-shown, ackedCount)))
-			return
-		}
-		a.outln(st.Dim(fmt.Sprintf("(%d approved / awaiting-review PRs hidden; pass --all to view)", total-shown)))
+		a.outln("  " + st.Dim(tr.InboxHiddenFooter(total-shown, ackedCount)))
 		return
 	}
 	if (showAll || filtered) && ackedCount > 0 {
-		a.outln(st.Dim(fmt.Sprintf("(%d PR(s) locally acknowledged; pass --no-acks to view unacked state)", ackedCount)))
+		a.outln("  " + st.Dim(tr.InboxAckedFooter(ackedCount)))
 	}
 }
 
-func (a *app) renderEmptyInboxFooter(total, ackedCount int, showAll, filtered bool, st render.Style) {
+func (a *app) renderEmptyInboxFooter(total, ackedCount int, showAll, filtered bool, st render.Style, tr i18n.Bundle) {
 	if filtered {
-		a.outln(st.Dim("No PRs matched the selected --bucket filter."))
+		a.outln("  " + st.Dim(tr.InboxEmptyMessage(true)))
 	} else {
-		a.outln(st.Green("Inbox zero! No PRs require immediate action."))
+		a.outln("  " + st.Green("✓ "+tr.InboxEmptyMessage(false)))
 	}
-	if ackedCount > 0 {
-		a.outln(st.Dim(fmt.Sprintf("Tip: %d PR(s) locally acknowledged (pass --no-acks to include).", ackedCount)))
-		return
-	}
-	if !filtered && !showAll && total > 0 {
-		a.outln(st.Dim("Tip: run `gh prloop inbox --all` to view approved and waiting PRs."))
+	if tip := tr.InboxEmptyTip(total, ackedCount, showAll, filtered); tip != "" {
+		a.outln("  " + st.Dim(tip))
 	}
 }
 
@@ -403,21 +428,28 @@ func splitCSV(raw string) []string {
 	return strings.Split(raw, ",")
 }
 
-func formatBucketHeader(st render.Style, b triage.Bucket) string {
+func colorBucketBadge(st render.Style, b triage.Bucket, text string) string {
+	switch b {
+	case triage.BucketActionRequired, triage.BucketCIFailed:
+		return st.Red(text)
+	case triage.BucketConflicting, triage.BucketApprovedCIFail:
+		return st.Yellow(text)
+	case triage.BucketApproved:
+		return st.Green(text)
+	case triage.BucketAwaitingReReview:
+		return st.Cyan(text)
+	default:
+		return st.Dim(text)
+	}
+}
+
+func colorBucketAccent(st render.Style, b triage.Bucket, text string) string {
 	switch b {
 	case triage.BucketActionRequired:
-		return st.Red("● ACTION_REQUIRED — unaddressed human feedback")
-	case triage.BucketConflicting:
-		return st.Yellow("● CONFLICTING — rebase needed")
-	case triage.BucketCIFailed:
-		return st.Red("● CI_FAILED — failing checks")
-	case triage.BucketApprovedCIFail:
-		return st.Yellow("● APPROVED_CI_FAIL — approved with failing CI (check before pushing)")
+		return st.Red(text)
 	case triage.BucketApproved:
-		return st.Green("● APPROVED — ready to merge")
-	case triage.BucketAwaitingReReview:
-		return st.Cyan("● AWAITING_RE_REVIEW — already replied/pushed")
+		return st.Green(text)
 	default:
-		return st.Dim("● WAITING_REVIEW — clean queue")
+		return st.Dim(text)
 	}
 }

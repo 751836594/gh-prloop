@@ -3,9 +3,11 @@ package prloop
 import (
 	"context"
 	"flag"
+	"fmt"
 	"sync"
 
 	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/i18n"
 	"github.com/751836594/gh-prloop/internal/render"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
@@ -36,6 +38,7 @@ func (a *app) runCI(ctx context.Context, args []string) int {
 	limit := fs.Int("limit", 0, "Max open PRs to scan when --failed is set (0 = all)")
 	cacheTTL := fs.Duration("cache", 0, "Reuse cached inbox snapshot when --failed is set (e.g. 60s; 0 disables)")
 	summaryOnly := fs.Bool("summary", false, "Show only root-cause summary groups (omit per-PR detail blocks)")
+	langFlag := fs.String("lang", "", "Output language (en, zh, auto)")
 	jsonOut := fs.Bool("json", false, "Output machine-readable JSON")
 	noColor := fs.Bool("no-color", false, "Disable ANSI color output")
 	if handled, code := parseSubcommandFlags(fs, args, true); handled {
@@ -49,12 +52,19 @@ func (a *app) runCI(ctx context.Context, args []string) int {
 		a.errln("error: --repo, --bucket, and --limit require --failed")
 		return 2
 	}
+
+	cfg := a.loadConfig()
+	tr, langCode := a.resolveLang(*langFlag, cfg)
+	if langCode != 0 {
+		return langCode
+	}
+
 	if *failedMode {
 		if fs.NArg() > 0 {
 			a.errln("error: --failed cannot be combined with explicit PR arguments")
 			return 2
 		}
-		return a.runCIFailed(ctx, *repoFilter, *bucketArg, *limit, *cacheTTL, flagProvided(fs, "cache"), *jsonOut, *noColor, *summaryOnly)
+		return a.runCIFailed(ctx, cfg, *repoFilter, *bucketArg, *limit, *cacheTTL, flagProvided(fs, "cache"), *jsonOut, *noColor, *summaryOnly, tr)
 	}
 
 	svc, refs, code := a.resolveCIArgs(ctx, fs.Args())
@@ -62,13 +72,12 @@ func (a *app) runCI(ctx context.Context, args []string) int {
 		return code
 	}
 
-	cfg := a.loadConfig()
 	botFilter := triage.NewBotFilter(false, cfg.IgnoreBots)
 	results := diagnosePRs(ctx, svc, refs, botFilter)
 	if len(results) == 1 && !*summaryOnly {
-		return a.renderSingleCIResult(results[0], *jsonOut, *noColor)
+		return a.renderSingleCIResult(results[0], *jsonOut, *noColor, tr)
 	}
-	return a.renderBatchCIResults(results, *jsonOut, *noColor, *summaryOnly)
+	return a.renderBatchCIResults(results, *jsonOut, *noColor, *summaryOnly, tr)
 }
 
 func (a *app) resolveCIArgs(ctx context.Context, args []string) (svc githubService, refs []github.PRRef, exitCode int) {
@@ -140,7 +149,7 @@ func diagnoseSinglePR(ctx context.Context, svc githubService, ref github.PRRef, 
 	}
 }
 
-func (a *app) renderSingleCIResult(res ciPRResult, jsonOut, noColor bool) int {
+func (a *app) renderSingleCIResult(res ciPRResult, jsonOut, noColor bool, tr i18n.Bundle) int {
 	if res.err != nil {
 		a.errf("error fetching %s: %v\n", res.Ref, res.err)
 		return 1
@@ -148,11 +157,11 @@ func (a *app) renderSingleCIResult(res ciPRResult, jsonOut, noColor bool) int {
 	if jsonOut {
 		return a.writeJSON(res.Diagnoses)
 	}
-	a.renderCIDiagnosis(res, render.NewStyleFor(a.stdout, noColor))
+	a.renderCIDiagnosis(res, render.NewStyleFor(a.stdout, noColor), tr)
 	return 0
 }
 
-func (a *app) renderBatchCIResults(results []ciPRResult, jsonOut, noColor, summaryOnly bool) int {
+func (a *app) renderBatchCIResults(results []ciPRResult, jsonOut, noColor, summaryOnly bool, tr i18n.Bundle) int {
 	hasErr := hasBatchCIErrors(results)
 	if jsonOut {
 		if code := a.writeJSON(results); code != 0 {
@@ -166,7 +175,7 @@ func (a *app) renderBatchCIResults(results []ciPRResult, jsonOut, noColor, summa
 
 	st := render.NewStyleFor(a.stdout, noColor)
 	if groups := buildCIGroups(results); len(groups) > 0 || summaryOnly {
-		a.renderCIRootCauseSummary(results, groups, st)
+		a.renderCIRootCauseSummary(results, groups, st, tr)
 		if summaryOnly {
 			a.logBatchCIErrors(results)
 			if hasErr {
@@ -174,16 +183,16 @@ func (a *app) renderBatchCIResults(results []ciPRResult, jsonOut, noColor, summa
 			}
 			return 0
 		}
-		a.outln(st.Dim("---"))
+		a.outln()
 	}
-	a.renderCIResultList(results, st)
+	a.renderCIResultList(results, st, tr)
 	if hasErr {
 		return 1
 	}
 	return 0
 }
 
-func (a *app) renderCIResultList(results []ciPRResult, st render.Style) {
+func (a *app) renderCIResultList(results []ciPRResult, st render.Style, tr i18n.Bundle) {
 	rendered := 0
 	for _, r := range results {
 		if r.err != nil {
@@ -191,48 +200,69 @@ func (a *app) renderCIResultList(results []ciPRResult, st render.Style) {
 			continue
 		}
 		if rendered > 0 {
-			a.outln(st.Dim("---"))
+			a.outln()
 		}
-		a.renderCIDiagnosis(r, st)
+		a.renderCIDiagnosis(r, st, tr)
 		rendered++
 	}
 }
 
-func (a *app) renderCIDiagnosis(res ciPRResult, st render.Style) {
-	a.outf("%s  %s — %s\n", st.Bold("CI Diagnosis"), st.Bold(res.PR), res.Title)
-	a.outf("  Review: %s | CI: %s | Changed files: %d\n\n",
-		render.Fallback(res.Review, "NONE"), res.CIState, res.Files)
+func (a *app) renderCIDiagnosis(res ciPRResult, st render.Style, tr i18n.Bundle) {
+	lbl := tr.CIDetail()
+	metaLine := fmt.Sprintf("%s: %s  ·  %s: %s  ·  %s: %d",
+		lbl.Review, render.Fallback(tr.ReviewLabel(res.Review), "NONE"),
+		lbl.CI, render.Fallback(res.CIState, "UNKNOWN"),
+		lbl.Files, res.Files,
+	)
+	cardLines := []string{render.TruncateWidth(res.Title, 80), st.Dim(metaLine)}
+	a.outstr(render.HeaderCardLines(st, "gh-prloop ci", res.PR, cardLines))
+	a.outln()
 
 	if len(res.Diagnoses) == 0 {
-		a.outln(st.Green("No failing CI checks found on current head."))
+		a.outln("  " + st.Green("✓ "+tr.CINoFailingChecks()))
 		return
 	}
 
-	for _, d := range res.Diagnoses {
-		badge := formatCIClassification(st, d.Classification)
-		a.outf("%s  [%s]\n", st.Bold(d.CheckName), badge)
-		a.outf("  Reason: %s\n", d.Reason)
-		if d.DetailsURL != "" {
-			a.outf("  URL:    %s\n", st.Dim(d.DetailsURL))
+	for i, d := range res.Diagnoses {
+		badge := formatCIClassification(st, d.Classification, tr)
+		a.outf("  %s  %s\n", st.Bold("● "+d.CheckName), st.Dim("[")+badge+st.Dim("]"))
+
+		hasURL := d.DetailsURL != ""
+		hasErrLines := len(d.ErrorLines) > 0
+		reasonBranch := "├─"
+		if !hasURL && !hasErrLines {
+			reasonBranch = "└─"
 		}
-		if len(d.ErrorLines) > 0 {
-			a.outln("  Key error lines:")
+		a.outf("  %s %s: %s\n", st.Dim(reasonBranch), st.Dim(lbl.Reason), tr.FormatFullCIReason(d.Reason))
+
+		if hasURL {
+			urlBranch := "├─"
+			if !hasErrLines {
+				urlBranch = "└─"
+			}
+			a.outf("  %s %s: %s\n", st.Dim(urlBranch), st.Dim(lbl.URL), st.Dim(d.DetailsURL))
+		}
+		if hasErrLines {
+			a.outf("  %s %s:\n", st.Dim("└─"), st.Dim(lbl.ErrorLines))
 			for _, l := range d.ErrorLines {
-				a.outf("    %s\n", l)
+				a.outf("     %s %s\n", st.Dim("│"), l)
 			}
 		}
-		a.outln()
+		if i < len(res.Diagnoses)-1 {
+			a.outln()
+		}
 	}
 }
 
-func formatCIClassification(st render.Style, c triage.CIClassification) string {
+func formatCIClassification(st render.Style, c triage.CIClassification, tr i18n.Bundle) string {
+	label := tr.CIClassBadge(c)
 	switch c {
 	case triage.CILikelyPRRegression:
-		return st.Red(string(c))
+		return st.Red(label)
 	case triage.CILikelyExternalFlake:
-		return st.Cyan(string(c))
+		return st.Cyan(label)
 	default:
-		return st.Yellow(string(c))
+		return st.Yellow(label)
 	}
 }
 

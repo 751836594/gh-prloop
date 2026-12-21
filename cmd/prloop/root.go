@@ -16,6 +16,7 @@ import (
 
 	"github.com/751836594/gh-prloop/internal/config"
 	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/i18n"
 )
 
 // Version is the CLI version string, injected at build time via -ldflags.
@@ -42,12 +43,14 @@ type githubService interface {
 }
 
 type app struct {
-	stdout    io.Writer
-	stderr    io.Writer
-	service   func(context.Context) (githubService, error)
-	currentPR func(context.Context, githubService) (github.PRRef, error)
-	configDir func() (string, error)
-	now       func() time.Time
+	stdout       io.Writer
+	stderr       io.Writer
+	service      func(context.Context) (githubService, error)
+	currentPR    func(context.Context, githubService) (github.PRRef, error)
+	configDir    func() (string, error)
+	now          func() time.Time
+	getenv       func(string) string
+	langOverride string
 }
 
 func defaultApp() *app {
@@ -67,6 +70,7 @@ func defaultApp() *app {
 		},
 		configDir: config.Dir,
 		now:       func() time.Time { return time.Now().UTC() },
+		getenv:    os.Getenv,
 	}
 }
 
@@ -78,6 +82,21 @@ func Run(args []string) int {
 }
 
 func (a *app) run(ctx context.Context, args []string) int {
+	a.langOverride = ""
+	leadingLang, rest, err := extractLeadingLang(args)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 2
+	}
+	if leadingLang != "" {
+		if _, err := i18n.NormalizeLang(leadingLang); err != nil {
+			a.errf("error: %v\n", err)
+			return 2
+		}
+		a.langOverride = leadingLang
+		args = rest
+	}
+
 	if len(args) == 0 {
 		return a.runInbox(ctx, nil)
 	}
@@ -97,16 +116,63 @@ func (a *app) run(ctx context.Context, args []string) int {
 		a.outf("gh-prloop %s\n", buildVersion())
 		return 0
 	case "help", "--help", "-h":
-		a.printUsage()
+		helpLang, _, err := extractLeadingLang(args[1:])
+		if err != nil {
+			a.errf("error: %v\n", err)
+			return 2
+		}
+		tr, code := a.resolveLang(helpLang, a.loadConfig())
+		if code != 0 {
+			return code
+		}
+		a.printUsage(tr)
 		return 0
 	default:
 		if args[0] != "" && args[0][0] == '-' {
 			return a.runInbox(ctx, args)
 		}
+		tr, _ := a.resolveLang("", a.loadConfig())
 		a.errf("unknown command %q\n\n", args[0])
-		a.printUsage()
+		a.printUsage(tr)
 		return 2
 	}
+}
+
+func extractLeadingLang(args []string) (langVal string, rest []string, err error) {
+	if len(args) == 0 {
+		return "", args, nil
+	}
+	arg := args[0]
+	switch {
+	case arg == "--lang" || arg == "-lang":
+		if len(args) < 2 || strings.HasPrefix(args[1], "-") {
+			return "", nil, errors.New("--lang requires a value (en, zh, auto)")
+		}
+		return args[1], args[2:], nil
+	case strings.HasPrefix(arg, "--lang="):
+		return strings.TrimPrefix(arg, "--lang="), args[1:], nil
+	case strings.HasPrefix(arg, "-lang="):
+		return strings.TrimPrefix(arg, "-lang="), args[1:], nil
+	default:
+		return "", args, nil
+	}
+}
+
+func (a *app) resolveLang(flagVal string, cfg config.Config) (bundle i18n.Bundle, exitCode int) {
+	effectiveFlag := strings.TrimSpace(flagVal)
+	if effectiveFlag == "" {
+		effectiveFlag = a.langOverride
+	}
+	getenv := a.getenv
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	lang, err := i18n.ResolveLang(effectiveFlag, getenv("GH_PRLOOP_LANG"), cfg.Lang, getenv)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return i18n.For(i18n.LangEN), 2
+	}
+	return i18n.For(lang), 0
 }
 
 func (a *app) outf(format string, args ...any) {
@@ -284,30 +350,6 @@ func parseFlagsInterspersed(fs *flag.FlagSet, args []string) error {
 	return fs.Parse(flags)
 }
 
-func (a *app) printUsage() {
-	a.outstr(`gh-prloop — Post-PR triage, CI flake diagnosis, and AI follow-up context packer.
-
-Usage:
-  gh prloop [command] [flags]
-
-Commands:
-  inbox    Triage open PRs into actionable buckets with bot noise filtered (default)
-  ci       Diagnose failing CI checks on a PR (extract errors + classify flake vs regression)
-  pack     Export a token-efficient Markdown prompt bundle for coding agents (Claude/Codex/etc.)
-  ack      Acknowledge a PR locally until new human activity arrives
-  stats    Show PR merge statistics and Pull Shark achievement progress
-  version  Print version information
-
-Examples:
-  gh prloop                                  # Show actionable open PRs
-  gh prloop inbox --changes                  # Show what changed since the last snapshot (merged, feedback, conflicts)
-  gh prloop inbox --all --verbose            # Show every bucket with full feedback previews
-  gh prloop ci                               # Diagnose current branch's PR
-  gh prloop ci owner/repo#123 owner/repo#456 # Diagnose one or more PRs concurrently
-  gh prloop ci --failed --summary            # Auto-scan all failing PRs grouped by root cause
-  gh prloop pack | pbcopy                    # Pack current branch's PR
-  gh prloop pack owner/repo#123 --diff | claude -p -
-  gh prloop ack owner/repo#123               # Silence non-blocking note until new activity
-  gh prloop stats
-`)
+func (a *app) printUsage(tr i18n.Bundle) {
+	a.outstr(tr.Usage())
 }

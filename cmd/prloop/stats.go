@@ -6,17 +6,20 @@ import (
 	"fmt"
 
 	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/i18n"
 	"github.com/751836594/gh-prloop/internal/render"
 )
 
 const (
 	statsProgressBarWidth = 24
 	statsTopReposLimit    = 10
+	statsRepoBarWidth     = 16
 )
 
 func (a *app) runStats(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("stats", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
+	langFlag := fs.String("lang", "", "Output language (en, zh, auto)")
 	jsonOut := fs.Bool("json", false, "Output machine-readable JSON")
 	noColor := fs.Bool("no-color", false, "Disable ANSI color output")
 	if handled, code := parseSubcommandFlags(fs, args, false); handled {
@@ -25,6 +28,11 @@ func (a *app) runStats(ctx context.Context, args []string) int {
 	if fs.NArg() > 0 {
 		a.errf("unexpected argument %q\n", fs.Arg(0))
 		return 2
+	}
+
+	tr, langCode := a.resolveLang(*langFlag, a.loadConfig())
+	if langCode != 0 {
+		return langCode
 	}
 
 	svc, err := a.service(ctx)
@@ -42,43 +50,70 @@ func (a *app) runStats(ctx context.Context, args []string) int {
 		return a.writeJSON(stats)
 	}
 
-	a.renderStats(stats, render.NewStyleFor(a.stdout, *noColor))
+	a.renderStats(stats, render.NewStyleFor(a.stdout, *noColor), tr)
 	return 0
 }
 
-func (a *app) renderStats(stats github.UserStats, st render.Style) {
+func (a *app) renderStats(stats github.UserStats, st render.Style, tr i18n.Bundle) {
+	lbl := tr.Stats()
 	name := stats.Login
 	if stats.Name != "" {
 		name = fmt.Sprintf("%s (%s)", stats.Login, stats.Name)
 	}
-	a.outf("%s  %s\n\n", st.Bold("gh-prloop stats"), st.Cyan(name))
 
 	finished := stats.MergedPRs + stats.ClosedPRs
 	mergeRate := 0.0
 	if finished > 0 {
 		mergeRate = float64(stats.MergedPRs) * 100 / float64(finished)
 	}
-	a.outf("  Total PRs:  %d\n", stats.TotalPRs)
-	a.outf("  Merged:     %s (%.1f%% of finalized PRs)\n", st.Green(fmt.Sprintf("%d", stats.MergedPRs)), mergeRate)
-	a.outf("  Open:       %s\n", st.Yellow(fmt.Sprintf("%d", stats.OpenPRs)))
-	a.outf("  Closed:     %d\n\n", stats.ClosedPRs)
+	summaryLine := fmt.Sprintf("%s %s  ·  %s %s %s  ·  %s %s  ·  %s %d",
+		st.Dim(lbl.Total), st.Bold(fmt.Sprintf("%d", stats.TotalPRs)),
+		st.Dim(lbl.Merged), st.Green(fmt.Sprintf("%d", stats.MergedPRs)),
+		st.Dim("("+fmt.Sprintf(lbl.MergedRateFmt, mergeRate)+")"),
+		st.Dim(lbl.Open), st.Yellow(fmt.Sprintf("%d", stats.OpenPRs)),
+		st.Dim(lbl.Closed), stats.ClosedPRs,
+	)
+	a.outstr(render.HeaderCardLines(st, "gh-prloop stats", name, []string{summaryLine}))
+	a.outln()
 
+	a.outln(render.SectionDivider(st, st.Cyan("● "+lbl.PullSharkHeader), ""))
+	a.outln()
 	tier, nextTarget, nextLabel := pullSharkProgress(stats.MergedPRs)
-	a.outf("  Pull Shark: %s\n", st.Bold(tier))
+	labelW := max(render.DisplayWidth(lbl.CurrentTier), render.DisplayWidth(lbl.NextTier))
+	a.outf("  %s  %s\n", st.Dim(render.PadRight(lbl.CurrentTier, labelW)), st.Bold(tier))
 	if nextTarget > 0 {
-		a.outf("  Next (%s): %s  (%d remaining)\n\n",
-			nextLabel, render.ProgressBar(stats.MergedPRs, nextTarget, statsProgressBarWidth), nextTarget-stats.MergedPRs)
+		rem := fmt.Sprintf(lbl.RemainingFmt, nextTarget-stats.MergedPRs)
+		a.outf("  %s  %s  %s  %s\n\n",
+			st.Dim(render.PadRight(lbl.NextTier, labelW)),
+			st.Bold(nextLabel),
+			render.ProgressBar(stats.MergedPRs, nextTarget, statsProgressBarWidth),
+			st.Dim("("+rem+")"),
+		)
 	} else {
-		a.outf("  %s\n\n", st.Green("Max tier unlocked (x4 Gold)!"))
+		a.outf("  %s\n\n", st.Green("✓ "+lbl.MaxTierUnlocked))
 	}
 
 	if len(stats.RecentRepos) == 0 {
 		return
 	}
-	a.outln(st.Bold("Top Repositories (last 100 merged PRs):"))
+	a.outln(render.SectionDivider(st, st.Bold("● "+lbl.TopReposHeader), lbl.TopReposSub))
+	a.outln()
 	limit := min(statsTopReposLimit, len(stats.RecentRepos))
-	for _, r := range stats.RecentRepos[:limit] {
-		a.outf("  %-38s  %3d merged  (%d ★)\n", r.Repo, r.Count, r.Stars)
+	top := stats.RecentRepos[:limit]
+	repoW, maxCount := 0, 0
+	for _, r := range top {
+		repoW = max(repoW, render.DisplayWidth(r.Repo))
+		maxCount = max(maxCount, r.Count)
+	}
+	for _, r := range top {
+		bar := render.InlineBar(r.Count, maxCount, statsRepoBarWidth, st)
+		a.outf("  %s  %3d %s  %s  %s\n",
+			render.PadRight(r.Repo, repoW),
+			r.Count,
+			st.Dim(lbl.MergedUnit),
+			bar,
+			st.Dim(fmt.Sprintf("%d ★", r.Stars)),
+		)
 	}
 }
 

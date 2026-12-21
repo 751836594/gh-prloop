@@ -110,9 +110,12 @@ Persistent defaults can be configured in `~/.config/gh-prloop/config.json` (or `
   "ignoreBots": ["custom-ci-bot"],
   "excludeDrafts": false,
   "maxDiffLines": 400,
-  "cacheTTL": "60s"
+  "cacheTTL": "60s",
+  "lang": "en"
 }
 ```
+
+Pass `--lang zh` (or `en` / `auto`) on any command, or set `GH_PRLOOP_LANG` / `"lang"` in `config.json`, when the user prefers localized Chinese or English terminal output (`--json` and `pack` remain canonical).
 
 ## 3. Safety Rules
 
