@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-21
+
 ### Added
 - Add `--file` diff filter (`gh prloop pack PR --file path/or/name`, implies `--diff`), per-file `(+add/-del)` annotations in `## Changed Files`, and omitted-file hints when `--max-diff-lines` truncates multi-file diffs.
 - Support batch PR arguments in `gh prloop ci PR1 PR2 ...` to fetch and diagnose multiple failing PRs concurrently while preserving single-PR `--json` compatibility.
@@ -55,7 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/751836594/gh-prloop/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/751836594/gh-prloop/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/751836594/gh-prloop/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/751836594/gh-prloop/releases/tag/v0.1.0
