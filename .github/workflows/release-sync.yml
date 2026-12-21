@@ -1,0 +1,50 @@
+name: Release Sync
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Target semantic version to prepare or sync (e.g. v0.5.0)"
+        required: true
+        type: string
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release-sync-${{ github.event.inputs.version || github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync Release Surfaces
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Sync release surfaces and open PR if needed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            TARGET_VERSION="${INPUT_VERSION}"
+          else
+            TARGET_VERSION="${RELEASE_TAG}"
+          fi
+          if [[ "${TARGET_VERSION}" != v* ]]; then
+            TARGET_VERSION="v${TARGET_VERSION}"
+          fi
+          if [[ ! "${TARGET_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Skipping sync for non-stable version: ${TARGET_VERSION}"
+            exit 0
+          fi
+          bash scripts/open-release-sync-pr.sh "${TARGET_VERSION}"

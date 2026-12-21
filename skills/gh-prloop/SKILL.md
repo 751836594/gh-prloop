@@ -1,6 +1,6 @@
 ---
 name: gh-prloop
-description: Close the post-PR follow-up loop with gh prloop — triage open PRs with bot noise filtered, diagnose flaky vs. real CI failures, protect approved PRs (APPROVED_CI_FAIL), pack clean review and diffHunk context for coding agents, and locally acknowledge non-blocking maintainer notes. Use whenever the user asks to check open PRs, handle PR review feedback, inspect failing PR CI jobs, or review PR contributor stats.
+description: Close the post-PR follow-up loop with gh prloop — triage authored or review-requested open PRs with bot noise filtered, diagnose flaky vs. real CI failures (including external checks such as CodeQL, Codecov, and Vercel), protect approved PRs (APPROVED_CI_FAIL), pack clean review/diffHunk/file:line anchor context for coding agents, and locally acknowledge non-blocking maintainer notes. Use whenever the user asks to check open PRs, triage PRs awaiting their review, handle PR review feedback, inspect failing PR CI jobs, or review PR contributor stats.
 ---
 
 # `gh-prloop` — Post-PR Follow-up Workflow
@@ -9,17 +9,19 @@ Use `gh prloop` (or standalone `gh-prloop`) to inspect, triage, and diagnose ope
 
 ## 1. Check Installation
 
-Verify the CLI is installed (prefer `v0.2.0+`):
+Verify the CLI is installed (prefer `v0.4.0+`):
 
 ```bash
 gh prloop version
 ```
 
-If unavailable, install as a precompiled `gh` CLI extension (no Go required) or standalone binary:
+If unavailable, install as a precompiled `gh` CLI extension (no Go required) or standalone binary, or upgrade an existing install:
 
 ```bash
 gh extension install 751836594/gh-prloop
-# or:
+# Upgrade an existing install:
+gh extension upgrade prloop
+# Or standalone with Go:
 go install github.com/751836594/gh-prloop@latest
 ```
 
@@ -47,20 +49,23 @@ gh prloop inbox --bucket ACTION_REQUIRED,CI_FAILED --no-drafts
 gh prloop inbox --all                             # Include APPROVED / AWAITING_RE_REVIEW / WAITING_REVIEW
 gh prloop inbox --json                            # Machine-readable triage output
 gh prloop inbox --no-acks                         # Temporarily ignore local acknowledgments
+gh prloop inbox --ignore-bots custom-ci-bot       # Ignore additional bot accounts (or --include-bots to disable bot filtering)
 ```
+
+In `--role reviewer` mode (`review-requested:@me`), `gh prloop` reuses the same canonical buckets from a reviewer's perspective (`ACTION_REQUIRED` for fresh review requests or post-review author updates, `WAITING_REVIEW` for drafts or waiting on the author, and `APPROVED` / `APPROVED_CI_FAIL` for PRs you already approved), with `--cache` and `--changes` snapshots isolated from author queues.
 
 Avoid running multiple uncached full-inbox fetches back-to-back on large queues: pass `--cache 60s` (or configure `"cacheTTL": "60s"` in `config.json`) when switching between `--bucket` / `--verbose` / post-`ack` views, and use `--repo owner/a,owner/b` to re-verify specific repositories after pushing.
 
 ### Step B — Act According to Triage Bucket
 
 1. **`ACTION_REQUIRED` (unaddressed human feedback)**
-   - Pull clean, bot-filtered review context including inline `diffHunk` snippets and CI diagnostics:
+   - Pull clean, bot-filtered review context including inline `diffHunk` snippets, automatically extracted `file:line` comment anchors, and CI diagnostics:
      ```bash
      gh prloop pack owner/repo#123
      # Or with no argument when checked out on the PR's git branch:
      gh prloop pack
      ```
-   - Pass `--diff` only when broader file context is needed (lockfiles and generated artifacts are skipped automatically, `## Changed Files` includes per-file `(+add/-del)` counts, and output is capped via `--max-diff-lines=400`; pass `--file path/to/file` to inspect a specific file's diff or `--max-diff-lines=0` for full diff).
+   - `pack` automatically extracts matching diff hunks for `file:line(-end)` / `#L` references in unaddressed comments without dumping the full diff (pass `--anchors=false` to disable anchor extraction or `--ci=false` to skip CI diagnostics). Pass `--diff` only when broader file context is needed (lockfiles and generated artifacts are skipped automatically, `## Changed Files` includes per-file `(+add/-del)` counts, and output is capped via `--max-diff-lines=400`; pass `--file path/to/file` to inspect a specific file's diff or `--max-diff-lines=0` for full diff).
    - Distinguish **real code/test change requests** from **non-blocking maintainer status updates** (e.g. "looks good, waiting for merge train", "nothing needed from you"):
      - If changes are requested: apply minimal, well-scoped edits, add/update regression tests, verify locally, and confirm with the user before pushing or commenting on GitHub.
      - If no action is needed: do **not** post noisy "thanks" replies just to clear the inbox; acknowledge one or more PRs locally in a single call instead:
@@ -79,6 +84,7 @@ Avoid running multiple uncached full-inbox fetches back-to-back on large queues:
      # Or inside the PR branch checkout:
      gh prloop ci
      ```
+   - `gh prloop ci` diagnoses both GitHub Actions failure logs and external `CheckRun` / `StatusContext` checks (CodeQL, Codecov, Vercel, SonarCloud, CircleCI, etc.) automatically when Actions logs are unavailable.
    - If classified `LIKELY_EXTERNAL_OR_FLAKE`: report the failure lines and flake reason to the user and recommend re-running the failed CI job without modifying commits.
    - Only propose code changes if classified `LIKELY_PR_REGRESSION` (or verified in extracted error lines) and get explicit user approval before pushing.
 
@@ -116,7 +122,7 @@ Persistent defaults can be configured in `~/.config/gh-prloop/config.json` (or `
 }
 ```
 
-Pass `--lang zh` (or `en` / `auto`) on any command, or set `GH_PRLOOP_LANG` / `"lang"` in `config.json`, when the user prefers localized Chinese or English terminal output (`--json` and `pack` remain canonical).
+Pass `--lang zh` (or `en` / `auto`) on any command, or set `GH_PRLOOP_LANG` / `"lang"` in `config.json`, when the user prefers localized Chinese or English terminal output (`--json` and `pack` remain canonical). Pass `--no-color` (or set `NO_COLOR=1`) to force plain uncolored text.
 
 ## 3. Safety Rules
 
