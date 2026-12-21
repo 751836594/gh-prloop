@@ -168,6 +168,7 @@ func (a *app) runWatchTick(
 	if opts.noDrafts {
 		prs = filterNonDrafts(prs)
 	}
+	prs = filterExcludedRepos(prs, cfg.IgnoreRepos)
 	var acks map[string]triage.AckInfo
 	if !opts.noAcks {
 		ackState := a.loadAckState()

@@ -68,7 +68,7 @@ func (a *app) renderInboxMarkdown(
 	viewer string,
 	triaged []triage.TriagedPR,
 	ackState config.State,
-	showAll, verbose, fromCache bool,
+	showAll, verbose, showStars, fromCache bool,
 	cacheAge time.Duration,
 	bucketFilter map[triage.Bucket]struct{},
 	st render.Style,
@@ -96,7 +96,7 @@ func (a *app) renderInboxMarkdown(
 		fmt.Fprintf(&sb, "## %s (%d)\n\n", secTitle, len(items))
 		for _, item := range items {
 			shown++
-			writeInboxMarkdownItem(&sb, role, b, item, ackState, verbose, lbl, tr)
+			writeInboxMarkdownItem(&sb, role, b, item, ackState, verbose, showStars, lbl, tr)
 		}
 		sb.WriteByte('\n')
 	}
@@ -111,12 +111,15 @@ func writeInboxMarkdownItem(
 	b triage.Bucket,
 	item triage.TriagedPR,
 	ackState config.State,
-	verbose bool,
+	verbose, showStars bool,
 	lbl i18n.MarkdownLabels,
 	tr i18n.Bundle,
 ) {
 	pr := item.PR
 	line := "- **" + formatMarkdownPRLink(pr.Repo, pr.Number, pr.URL) + "**"
+	if showStars && pr.RepoStars > 0 {
+		line += " (" + formatCompactStars(pr.RepoStars) + ")"
+	}
 	if title := cleanMarkdownInline(pr.Title); title != "" {
 		line += " — " + title
 	}

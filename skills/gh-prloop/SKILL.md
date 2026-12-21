@@ -46,6 +46,8 @@ gh prloop inbox --role reviewer --verbose         # Reviewer/maintainer mode: tr
 gh prloop inbox --changes                         # Show changes since the previous snapshot (merged, feedback, conflicts)
 gh prloop inbox --format md                       # Export paste-ready Markdown status summary (supports --changes and --lang zh)
 gh prloop inbox --repo owner/a,owner/b --verbose  # Fast server-side multi-repo GitHub search
+gh prloop inbox --sort stars --exclude-repo org/noisy,vendor/*  # Sort high-star repos first and exclude noisy repos
+gh prloop inbox --stale 14d                       # List untouched PRs older than 14d across all buckets (oldest first)
 gh prloop inbox --cache 60s --verbose             # Reuse local PR snapshot across consecutive bucket checks
 gh prloop inbox --limit 50 --verbose              # Fast triage of the 50 most recently updated PRs
 gh prloop inbox --bucket ACTION_REQUIRED,CI_FAILED --no-drafts
@@ -126,6 +128,7 @@ Persistent defaults can be configured in `~/.config/gh-prloop/config.json` (or `
 ```json
 {
   "ignoreBots": ["custom-ci-bot"],
+  "ignoreRepos": ["org/noisy-repo", "vendor/*"],
   "excludeDrafts": false,
   "maxDiffLines": 400,
   "cacheTTL": "60s",

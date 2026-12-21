@@ -347,6 +347,16 @@ func ParseUntil(raw string, now time.Time) (time.Time, error) {
 	return nowUTC.Add(dur), nil
 }
 
+// ParseDuration parses a positive duration string supporting Go units (h, m, s)
+// as well as days (d) and weeks (w), e.g. "14d", "2w", "72h".
+func ParseDuration(raw string) (time.Duration, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, nil
+	}
+	return parseRelativeDuration(s)
+}
+
 func parseRelativeDuration(s string) (time.Duration, error) {
 	lower := strings.ToLower(s)
 	if !strings.ContainsAny(lower, "dw") {
