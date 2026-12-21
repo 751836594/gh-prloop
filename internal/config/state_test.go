@@ -71,6 +71,17 @@ func TestStateLoadSaveAndMutations(t *testing.T) {
 	}
 
 	reloaded.SetAck("a/b#1", at)
+	reloaded.SetAck("a/b#2", at)
+	if removed := reloaded.PruneAcks(map[string]struct{}{"a/b#1": {}}); removed != 1 {
+		t.Fatalf("PruneAcks removed=%d, want 1", removed)
+	}
+	if _, ok := reloaded.Acks["a/b#2"]; ok {
+		t.Fatalf("expected stale ack a/b#2 to be pruned: %+v", reloaded.Acks)
+	}
+	if _, ok := reloaded.Acks["a/b#1"]; !ok {
+		t.Fatalf("expected active ack a/b#1 to remain: %+v", reloaded.Acks)
+	}
+
 	reloaded.ClearAcks()
 	if len(reloaded.Acks) != 0 {
 		t.Fatalf("expected empty acks after ClearAcks, got %+v", reloaded.Acks)

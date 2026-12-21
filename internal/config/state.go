@@ -169,3 +169,19 @@ func (s *State) DeleteAck(key string) bool {
 func (s *State) ClearAcks() {
 	s.Acks = make(map[string]time.Time)
 }
+
+// PruneAcks removes any acknowledgment whose canonical key is absent from openKeys
+// and returns the number of stale entries removed.
+func (s *State) PruneAcks(openKeys map[string]struct{}) int {
+	if len(s.Acks) == 0 {
+		return 0
+	}
+	removed := 0
+	for k := range s.Acks {
+		if _, ok := openKeys[k]; !ok {
+			delete(s.Acks, k)
+			removed++
+		}
+	}
+	return removed
+}

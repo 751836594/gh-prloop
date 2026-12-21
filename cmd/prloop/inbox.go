@@ -98,6 +98,7 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 	var acks map[string]time.Time
 	if !*noAcks {
 		acks = a.loadAcks()
+		a.pruneStaleAcks(acks, role, *repoFilter, *limit, fetched.fromCache, fetched.prs)
 	}
 
 	filter := triage.NewBotFilter(*includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(*extraBots)))
@@ -213,6 +214,50 @@ func (a *app) loadAcks() map[string]time.Time {
 	return st.Acks
 }
 
+func (a *app) pruneStaleAcks(
+	acks map[string]time.Time,
+	role triage.Role,
+	repoFilter string,
+	limit int,
+	fromCache bool,
+	openPRs []github.PullRequest,
+) {
+	if len(acks) == 0 || role != triage.RoleAuthor || strings.TrimSpace(repoFilter) != "" || limit != 0 || fromCache || a.configDir == nil {
+		return
+	}
+	openKeys := make(map[string]struct{}, len(openPRs))
+	for _, pr := range openPRs {
+		openKeys[config.AckKey(pr.Repo, pr.Number)] = struct{}{}
+	}
+	hasStale := false
+	for k := range acks {
+		if _, ok := openKeys[k]; !ok {
+			hasStale = true
+			break
+		}
+	}
+	if !hasStale {
+		return
+	}
+	dir, err := a.configDir()
+	if err != nil || dir == "" {
+		return
+	}
+	st, err := config.LoadState(dir)
+	if err != nil || st.PruneAcks(openKeys) == 0 {
+		return
+	}
+	if err := config.SaveState(dir, st); err != nil {
+		a.errf("warning: could not prune stale acks: %v\n", err)
+		return
+	}
+	for k := range acks {
+		if _, ok := openKeys[k]; !ok {
+			delete(acks, k)
+		}
+	}
+}
+
 func (a *app) renderInbox(
 	role triage.Role,
 	viewer string,
@@ -251,7 +296,9 @@ func (a *app) renderInbox(
 			{Label: tr.BucketShortLabel(triage.BucketWaitingReview), Count: counts[triage.BucketWaitingReview], Color: st.Dim, Passive: true},
 		},
 	})
-	a.outstr(render.HeaderCardLines(st, tr.InboxTitle(role), meta, gridRows))
+	cardTitle := tr.InboxTitle(role)
+	ruleWidth := render.CardWidth(cardTitle, meta, gridRows)
+	a.outstr(render.HeaderCardLines(st, cardTitle, meta, gridRows))
 	a.outln()
 
 	shown := 0
@@ -262,19 +309,20 @@ func (a *app) renderInbox(
 		}
 		title, sub := tr.BucketHeadingForRole(role, b)
 		badge := colorBucketBadge(st, b, fmt.Sprintf("● %s (%d)", title, len(items)))
-		a.outln(render.SectionDivider(st, badge, sub))
+		a.outln(render.SectionDividerWidth(st, badge, sub, ruleWidth))
 		a.outln()
+		compactBucket := role != triage.RoleReviewer && (b == triage.BucketWaitingReview || b == triage.BucketApproved)
 		for i, item := range items {
 			shown++
 			a.renderInboxItem(role, b, item, verbose, st, tr)
-			if i < len(items)-1 && b != triage.BucketWaitingReview {
+			if i < len(items)-1 && !compactBucket {
 				a.outln()
 			}
 		}
 		a.outln()
 	}
 
-	a.renderInboxFooter(shown, len(triaged), ackedCount, showAll, len(bucketFilter) > 0, st, tr)
+	a.renderInboxFooter(role, shown, len(triaged), ackedCount, showAll, len(bucketFilter) > 0, st, tr)
 }
 
 func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.TriagedPR, verbose bool, st render.Style, tr i18n.Bundle) {
@@ -289,7 +337,7 @@ func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.Tri
 	titleBudget := max(24, render.DefaultRuleWidth-4-render.DisplayWidth(ref)-render.DisplayWidth(authorPlain))
 	a.outf("  %s  %s%s\n", st.Bold(ref), render.TruncateWidth(pr.Title, titleBudget), authorTag)
 
-	if b == triage.BucketWaitingReview && role != triage.RoleReviewer {
+	if role != triage.RoleReviewer && (b == triage.BucketWaitingReview || b == triage.BucketApproved) {
 		if pr.URL != "" {
 			a.outf("  %s %s\n", st.Dim("└─"), st.Dim(pr.URL))
 		}
@@ -359,9 +407,9 @@ func formatVerboseLines(body string, maxLines, maxRunes int) []string {
 	return out
 }
 
-func (a *app) renderInboxFooter(shown, total, ackedCount int, showAll, filtered bool, st render.Style, tr i18n.Bundle) {
+func (a *app) renderInboxFooter(role triage.Role, shown, total, ackedCount int, showAll, filtered bool, st render.Style, tr i18n.Bundle) {
 	if shown == 0 {
-		a.renderEmptyInboxFooter(total, ackedCount, showAll, filtered, st, tr)
+		a.renderEmptyInboxFooter(role, total, ackedCount, showAll, filtered, st, tr)
 		return
 	}
 	if !showAll && !filtered && total > shown {
@@ -373,11 +421,11 @@ func (a *app) renderInboxFooter(shown, total, ackedCount int, showAll, filtered 
 	}
 }
 
-func (a *app) renderEmptyInboxFooter(total, ackedCount int, showAll, filtered bool, st render.Style, tr i18n.Bundle) {
+func (a *app) renderEmptyInboxFooter(role triage.Role, total, ackedCount int, showAll, filtered bool, st render.Style, tr i18n.Bundle) {
 	if filtered {
-		a.outln("  " + st.Dim(tr.InboxEmptyMessage(true)))
+		a.outln("  " + st.Dim(tr.InboxEmptyMessageForRole(role, total, true)))
 	} else {
-		a.outln("  " + st.Green("✓ "+tr.InboxEmptyMessage(false)))
+		a.outln("  " + st.Green("✓ "+tr.InboxEmptyMessageForRole(role, total, false)))
 	}
 	if tip := tr.InboxEmptyTip(total, ackedCount, showAll, filtered); tip != "" {
 		a.outln("  " + st.Dim(tip))

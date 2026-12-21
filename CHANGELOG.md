@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Unify `●`/`○` status dots across `ci --failed` and `inbox --changes` header metric strips, align section dividers dynamically to widened header card widths, and compact `APPROVED` entries under `inbox --all`.
+- Include per-file `(+add/-del)` counts directly from GraphQL in `gh prloop pack` `## Changed Files` even without `--diff`.
+- Refine Chinese UI wording ("真人" instead of "人类") and show role-aware empty-queue messages for `inbox --role reviewer` when zero review requests exist.
+
+### Fixed
+- Omit the redundant `"Inspect logs"` footer hint in `gh prloop ci --failed` detail mode when full logs are already printed inline (preserve it in `--summary` mode).
+- Automatically prune stale merged/closed PR entries from `~/.config/gh-prloop/state.json` on unfiltered full author `inbox` fetches so `ack --list` stays consistent with active open PRs.
+
 ## [0.4.0] - 2026-12-21
 
 ### Added

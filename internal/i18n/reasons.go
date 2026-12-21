@@ -197,7 +197,7 @@ func (b Bundle) FormatDeltaHeadline(ch triage.PRDelta) string {
 			return fmt.Sprintf("%s -> %s", ch.PrevBucket, ch.CurrBucket)
 		}
 		if b.IsZH() && ch.Kind == triage.DeltaNewFeedback {
-			return "收到新的人类评审反馈"
+			return "收到新的真人评审反馈"
 		}
 		return ch.Summary
 	case triage.DeltaCIChanged:

@@ -103,9 +103,11 @@ func (a *app) runCIFailed(
 	}
 
 	st := render.NewStyleFor(a.stdout, noColor)
-	a.renderCIRootCauseSummary(results, groups, st, tr)
+	printedFooter := a.renderCIRootCauseSummary(results, groups, summaryOnly, st, tr)
 	if !summaryOnly {
-		a.outln()
+		if printedFooter || len(groups) == 0 {
+			a.outln()
+		}
 		a.renderCIResultList(results, st, tr)
 	} else {
 		a.logBatchCIErrors(results)
@@ -165,7 +167,7 @@ func (a *app) logBatchCIErrors(results []ciPRResult) {
 	}
 }
 
-func (a *app) renderCIRootCauseSummary(results []ciPRResult, groups []triage.CIFailureGroup, st render.Style, tr i18n.Bundle) {
+func (a *app) renderCIRootCauseSummary(results []ciPRResult, groups []triage.CIFailureGroup, summaryOnly bool, st render.Style, tr i18n.Bundle) bool {
 	counts := map[triage.CIClassification]int{}
 	byClass := map[triage.CIClassification][]triage.CIFailureGroup{}
 	totalChecks := 0
@@ -191,12 +193,15 @@ func (a *app) renderCIRootCauseSummary(results []ciPRResult, groups []triage.CIF
 		{Label: tr.CIClassShortLabel(triage.CIUnknown), Count: counts[triage.CIUnknown], Color: st.Yellow},
 		{Label: tr.CIClassShortLabel(triage.CILikelyExternalFlake), Count: counts[triage.CILikelyExternalFlake], Color: st.Cyan},
 	}
-	a.outstr(render.HeaderCard(st, "gh-prloop ci", tr.CISummaryMeta(len(results), totalChecks), metrics))
+	meta := tr.CISummaryMeta(len(results), totalChecks)
+	strip := render.FormatMetricStrip(st, metrics)
+	ruleWidth := render.CardWidth("gh-prloop ci", meta, []string{strip})
+	a.outstr(render.HeaderCardLines(st, "gh-prloop ci", meta, []string{strip}))
 	a.outln()
 
 	if len(groups) == 0 {
 		a.outln("  " + st.Green("✓ "+tr.CINoFailingChecks()))
-		return
+		return false
 	}
 
 	order := []triage.CIClassification{
@@ -209,22 +214,28 @@ func (a *app) renderCIRootCauseSummary(results []ciPRResult, groups []triage.CIF
 		if len(sectionGroups) == 0 {
 			continue
 		}
-		a.renderCISection(class, counts[class], sectionGroups, st, tr)
+		a.renderCISection(class, counts[class], sectionGroups, ruleWidth, st, tr)
 	}
 
-	legend, nextStep := tr.CIFooterLegend(hasApproved, firstRegressionPR)
-	if legend != "" && nextStep != "" {
+	legend, nextStep := tr.CIFooterLegend(hasApproved, firstRegressionPR, summaryOnly)
+	switch {
+	case legend != "" && nextStep != "":
 		combined := legend + "  ·  " + nextStep
-		if render.DisplayWidth(combined) <= render.DefaultRuleWidth-2 {
+		if render.DisplayWidth(combined) <= ruleWidth-2 {
 			a.outln("  " + st.Dim(combined))
 		} else {
 			a.outln("  " + st.Dim(legend))
 			a.outln("  " + st.Dim(nextStep))
 		}
-		return
-	}
-	if nextStep != "" {
+		return true
+	case legend != "":
+		a.outln("  " + st.Dim(legend))
+		return true
+	case nextStep != "":
 		a.outln("  " + st.Dim(nextStep))
+		return true
+	default:
+		return false
 	}
 }
 
@@ -232,12 +243,13 @@ func (a *app) renderCISection(
 	class triage.CIClassification,
 	total int,
 	groups []triage.CIFailureGroup,
+	ruleWidth int,
 	st render.Style,
 	tr i18n.Bundle,
 ) {
 	title, sub := tr.CIClassHeading(class)
 	badge := colorCIClassBadge(st, class, fmt.Sprintf("● %s (%d)", title, total))
-	a.outln(render.SectionDivider(st, badge, sub))
+	a.outln(render.SectionDividerWidth(st, badge, sub, ruleWidth))
 	a.outln()
 
 	if class == triage.CILikelyExternalFlake {

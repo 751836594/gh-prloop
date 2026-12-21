@@ -117,4 +117,23 @@ func TestRenderMarkdown(t *testing.T) {
 			t.Fatalf("expected effective APPROVED review in pack header:\n%s", out)
 		}
 	})
+
+	t.Run("renders GraphQL FileStats additions and deletions without --diff", func(t *testing.T) {
+		out := RenderMarkdown(triage.TriagedPR{
+			PR: github.PullRequest{
+				Repo:         "o/r",
+				Number:       4,
+				Title:        "stats",
+				ChangedFiles: []string{"pkg/a.go", "pkg/b.go"},
+				FileStats: []github.ChangedFile{
+					{Path: "pkg/a.go", Additions: 14, Deletions: 3},
+					{Path: "pkg/b.go", Additions: 28, Deletions: 0},
+				},
+			},
+			Bucket: triage.BucketWaitingReview,
+		}, Options{})
+		if !strings.Contains(out, "- `pkg/a.go` (+14/-3)") || !strings.Contains(out, "- `pkg/b.go` (+28/-0)") {
+			t.Fatalf("expected (+add/-del) counts without --diff:\n%s", out)
+		}
+	})
 }

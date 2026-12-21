@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/751836594/gh-prloop/internal/config"
 	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/render"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
@@ -983,7 +985,7 @@ func TestAppCIFailedAutoScanAndGrouping(t *testing.T) {
 		t.Fatalf("expected REGRESSION before FLAKE:\n%s", out)
 	}
 	assertContainsAll(t, out,
-		"REGRESSION 1  ·  UNKNOWN 0  ·  FLAKE 2",
+		"● REGRESSION 1  ·  ○ UNKNOWN 0  ·  ● FLAKE 2",
 		"TestFormFill  [2 PRs · timeout]",
 		"#1*",
 		"Test Builds / windows-latest",
@@ -1189,4 +1191,121 @@ func TestAppInboxReviewerRole(t *testing.T) {
 		t.Fatalf("zh reviewer changes code=%d err=%q", code, h.stderr.String())
 	}
 	assertContainsAll(t, h.stdout.String(), "gh-prloop changes · 审稿视图", "已保存基线快照")
+
+	// Empty reviewer queue renders reviewer-specific copy in EN and ZH.
+	svc.reviewPRs = nil
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--role", "reviewer", "--no-color"}); code != 0 {
+		t.Fatalf("empty reviewer en code=%d", code)
+	}
+	assertContainsAll(t, h.stdout.String(), "No open pull requests are currently requesting your review.")
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--role", "reviewer", "--lang", "zh", "--no-color"}); code != 0 {
+		t.Fatalf("empty reviewer zh code=%d", code)
+	}
+	assertContainsAll(t, h.stdout.String(), "当前没有请求你评审的 Open PR。")
+}
+
+func TestAppInboxAutoPrunesStaleAcksAndAlignsDividers(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+
+	st := config.State{}
+	st.SetAck("org/app#1", t0)
+	st.SetAck("org/old#999", t0)
+	if err := config.SaveState(dir, st); err != nil {
+		t.Fatalf("SaveState: %v", err)
+	}
+
+	svc := &fakeService{
+		viewer: "me",
+		openPRs: []github.PullRequest{
+			{
+				Repo: "org/app", Number: 1, Title: "fix: approved item", URL: "https://github.com/org/app/pull/1",
+				Mergeable: "MERGEABLE", ReviewDecision: "APPROVED", CIState: "SUCCESS", HeadCommitDate: t0,
+			},
+		},
+	}
+
+	h := newTestHarness(svc, nil)
+	h.app.configDir = func() (string, error) { return dir, nil }
+
+	// Filtered --repo inbox must NOT prune stale acks from other repos.
+	if code := h.app.run(context.Background(), []string{"inbox", "--repo", "org/app", "--no-color"}); code != 0 {
+		t.Fatalf("filtered inbox code=%d", code)
+	}
+	afterFiltered, err := config.LoadState(dir)
+	if err != nil || len(afterFiltered.Acks) != 2 {
+		t.Fatalf("filtered inbox should not prune acks: err=%v acks=%+v", err, afterFiltered.Acks)
+	}
+
+	// Full unfiltered author inbox prunes stale merged ack (org/old#999), aligns EN dividers to card width,
+	// and omits redundant "approved and ready to merge" line under APPROVED.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--all", "--no-color"}); code != 0 {
+		t.Fatalf("full inbox --all code=%d", code)
+	}
+	afterFull, err := config.LoadState(dir)
+	if err != nil || len(afterFull.Acks) != 1 || afterFull.Acks["org/app#1"].IsZero() {
+		t.Fatalf("expected stale ack pruned leaving only org/app#1: err=%v acks=%+v", err, afterFull.Acks)
+	}
+	inboxOut := h.stdout.String()
+	if strings.Contains(inboxOut, "approved and ready to merge") {
+		t.Fatalf("expected compact APPROVED item without redundant reason:\n%s", inboxOut)
+	}
+	assertCardAndDividerMatch(t, inboxOut, "── ● APPROVED")
+}
+
+func assertCardAndDividerMatch(t *testing.T, out, dividerPrefix string) {
+	t.Helper()
+	var cardW, divW int
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "╰") && cardW == 0 {
+			cardW = render.DisplayWidth(line)
+		}
+		if strings.HasPrefix(line, dividerPrefix) {
+			divW = render.DisplayWidth(line)
+		}
+	}
+	if cardW == 0 || divW != cardW {
+		t.Fatalf("expected divider width (%d) to match header card width (%d):\n%s", divW, cardW, out)
+	}
+}
+
+func TestAppCIFailedDetailModeOmitsInspectHint(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	svc := &fakeService{
+		viewer: "me",
+		openPRs: []github.PullRequest{
+			{
+				Repo: "org/app", Number: 2, Title: "fix: flake", URL: "https://github.com/org/app/pull/2",
+				Mergeable: "MERGEABLE", ReviewDecision: "APPROVED", CIState: "FAILURE", HeadCommitDate: t0,
+				Checks: []github.CheckContext{{Name: "unit", Conclusion: "FAILURE", JobID: 1}},
+			},
+		},
+		prsByRef: map[string]github.PullRequest{
+			"org/app#2": {
+				Repo: "org/app", Number: 2, Title: "fix: flake", ReviewDecision: "APPROVED", CIState: "FAILURE",
+				ChangedFiles: []string{"a.go"},
+				Checks:       []github.CheckContext{{Name: "unit", Conclusion: "FAILURE", JobID: 1}},
+			},
+		},
+		jobLogs: map[int64]string{1: "--- FAIL: TestFlaky (0.1s)\ncontext deadline exceeded\n"},
+	}
+
+	h := newTestHarness(svc, nil)
+	if code := h.app.run(context.Background(), []string{"ci", "--failed", "--no-color"}); code != 0 {
+		t.Fatalf("ci --failed detail code=%d", code)
+	}
+	detailOut := h.stdout.String()
+	if strings.Contains(detailOut, "Inspect logs:") {
+		t.Fatalf("detail mode should omit Inspect logs hint:\n%s", detailOut)
+	}
+	assertContainsAll(t, detailOut, "* = approved PR (do not force-push)", "Key error lines:")
+
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ci", "--failed", "--summary", "--no-color"}); code != 0 {
+		t.Fatalf("ci --failed summary code=%d", code)
+	}
+	assertContainsAll(t, h.stdout.String(), "Inspect logs: gh prloop ci <owner/repo#number>")
 }

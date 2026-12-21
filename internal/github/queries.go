@@ -144,7 +144,7 @@ query($owner: String!, $repo: String!, $num: Int!) {
       headRepository { nameWithOwner }
       repository { nameWithOwner stargazerCount }
       files(first: 100) {
-        nodes { path }
+        nodes { path additions deletions }
       }
       commits(last: 1) {
         nodes {
@@ -334,7 +334,9 @@ type gqlPRNode struct {
 	} `json:"repository"`
 	Files *struct {
 		Nodes []struct {
-			Path string `json:"path"`
+			Path      string `json:"path"`
+			Additions int    `json:"additions"`
+			Deletions int    `json:"deletions"`
 		} `json:"nodes"`
 	} `json:"files"`
 	Commits struct {
@@ -395,6 +397,11 @@ func convertPRNode(n gqlPRNode, defaultAuthor string) PullRequest {
 	if n.Files != nil {
 		for _, f := range n.Files.Nodes {
 			pr.ChangedFiles = append(pr.ChangedFiles, f.Path)
+			pr.FileStats = append(pr.FileStats, ChangedFile{
+				Path:      f.Path,
+				Additions: f.Additions,
+				Deletions: f.Deletions,
+			})
 		}
 	}
 	if len(n.Commits.Nodes) > 0 {

@@ -148,6 +148,8 @@ func TestBilingualMessagesAndFormatters(t *testing.T) {
 		_ = b.InboxAckedFooter(2)
 		_ = b.InboxEmptyMessage(false)
 		_ = b.InboxEmptyMessage(true)
+		_ = b.InboxEmptyMessageForRole(triage.RoleReviewer, 0, false)
+		_ = b.InboxEmptyMessageForRole(triage.RoleAuthor, 0, false)
 		_ = b.InboxEmptyTip(5, 0, false, false)
 		_ = b.InboxEmptyTip(5, 2, false, false)
 		_ = b.InboxEmptyTip(0, 0, true, false)
@@ -161,8 +163,12 @@ func TestBilingualMessagesAndFormatters(t *testing.T) {
 		_ = b.CISingleFlakesTitle(4)
 		_ = b.CIGroupCount(1)
 		_ = b.CIGroupCount(3)
-		_, _ = b.CIFooterLegend(true, "o/r#1")
-		_, _ = b.CIFooterLegend(false, "")
+		_, _ = b.CIFooterLegend(true, "o/r#1", true)
+		_, _ = b.CIFooterLegend(true, "o/r#1", false)
+		_, _ = b.CIFooterLegend(false, "", true)
+		if _, next := b.CIFooterLegend(true, "", false); next != "" {
+			t.Errorf("expected empty nextStep when showInspectHint=false and no regression, got %q", next)
+		}
 		_ = b.CIDetail()
 		for _, rev := range []string{"APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED", ""} {
 			_ = b.ReviewLabel(rev)
@@ -175,6 +181,7 @@ func TestBilingualMessagesAndFormatters(t *testing.T) {
 		_ = b.AckMissing("o/r#1")
 		_ = b.AckSaved("o/r#1", "2026-12-21T00:00:00Z")
 		_ = b.AckListHeader(2)
+		_ = b.AckListSubtitle()
 		_ = b.AckListTimestampLabel()
 	}
 }

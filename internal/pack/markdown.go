@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/751836594/gh-prloop/internal/github"
 	"github.com/751836594/gh-prloop/internal/render"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
@@ -19,14 +20,9 @@ type Options struct {
 
 // RenderMarkdown produces a token-efficient, coding-agent-ready Markdown prompt bundle.
 func RenderMarkdown(item triage.TriagedPR, opts Options) string {
-	var (
-		b         strings.Builder
-		diffStats map[string]diffFileStats
-	)
+	var b strings.Builder
 	hasDiff := opts.IncludeDiff && strings.TrimSpace(opts.DiffText) != ""
-	if hasDiff {
-		diffStats = parseDiffFileStats(opts.DiffText)
-	}
+	diffStats := buildFileStatsMap(item.PR.FileStats, opts.DiffText, hasDiff)
 	anchorDiff := ""
 	if !opts.DisableAnchors {
 		anchorDiff = opts.DiffText
@@ -40,6 +36,24 @@ func RenderMarkdown(item triage.TriagedPR, opts Options) string {
 	}
 	writeNextSteps(&b, item)
 	return b.String()
+}
+
+func buildFileStatsMap(prStats []github.ChangedFile, diffText string, hasDiff bool) map[string]diffFileStats {
+	stats := make(map[string]diffFileStats, len(prStats))
+	for _, f := range prStats {
+		if f.Path != "" {
+			stats[f.Path] = diffFileStats{additions: f.Additions, deletions: f.Deletions}
+		}
+	}
+	if hasDiff {
+		for path, st := range parseDiffFileStats(diffText) {
+			stats[path] = st
+		}
+	}
+	if len(stats) == 0 {
+		return nil
+	}
+	return stats
 }
 
 func writeHeader(b *strings.Builder, item triage.TriagedPR) {
