@@ -801,3 +801,61 @@ func TestAppPackFileFilter(t *testing.T) {
 		t.Fatalf("unexpected pack --file output:\n%s", out)
 	}
 }
+
+func TestAppInboxChanges(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
+	now := t0.Add(time.Hour)
+	dir := t.TempDir()
+
+	svc := &fakeService{
+		viewer: "me",
+		openPRs: []github.PullRequest{
+			{Repo: "org/a", Number: 1, Title: "ready pr", URL: "https://github.com/org/a/pull/1", Mergeable: "MERGEABLE", ReviewDecision: "APPROVED", CIState: "SUCCESS", HeadCommitDate: t0},
+			{Repo: "org/a", Number: 2, Title: "clean pr", URL: "https://github.com/org/a/pull/2", Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0},
+		},
+		prsByRef: map[string]github.PullRequest{
+			"org/a#1": {Repo: "org/a", Number: 1, State: "MERGED", Title: "ready pr"},
+		},
+	}
+
+	h := newTestHarness(svc, nil)
+	h.app.configDir = func() (string, error) { return dir, nil }
+	h.app.now = func() time.Time { return now }
+
+	// First run saves baseline snapshot.
+	if code := h.app.run(context.Background(), []string{"inbox", "--changes", "--no-color"}); code != 0 {
+		t.Fatalf("baseline --changes code=%d err=%q", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stdout.String(), "Saved baseline snapshot (2 open PRs)") {
+		t.Fatalf("expected baseline notice, got:\n%s", h.stdout.String())
+	}
+
+	// Simulate #1 merged (removed from openPRs), #2 developed conflict, and #3 opened.
+	now = now.Add(45 * time.Minute)
+	svc.openPRs = []github.PullRequest{
+		{Repo: "org/a", Number: 2, Title: "clean pr", URL: "https://github.com/org/a/pull/2", BaseRef: "main", Mergeable: "CONFLICTING", CIState: "SUCCESS", HeadCommitDate: t0},
+		{Repo: "org/a", Number: 3, Title: "fresh pr", URL: "https://github.com/org/a/pull/3", Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: now},
+	}
+
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--changes", "--no-color"}); code != 0 {
+		t.Fatalf("second --changes code=%d err=%q", code, h.stderr.String())
+	}
+	out := h.stdout.String()
+	for _, want := range []string{"[MERGED]", "org/a#1", "[STATUS]", "WAITING_REVIEW -> CONFLICTING", "[NEW_PR]", "org/a#3"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("changes output missing %q:\n%s", want, out)
+		}
+	}
+
+	// Immediate re-run with no further edits reports no changes in JSON mode too.
+	now = now.Add(5 * time.Minute)
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--changes", "--json"}); code != 0 {
+		t.Fatalf("third --changes json code=%d err=%q", code, h.stderr.String())
+	}
+	var decoded triage.InboxDelta
+	if err := json.Unmarshal(h.stdout.Bytes(), &decoded); err != nil || len(decoded.Changes) != 0 || decoded.CurrentOpen != 2 {
+		t.Fatalf("unexpected no-change json: err=%v decoded=%+v", err, decoded)
+	}
+}

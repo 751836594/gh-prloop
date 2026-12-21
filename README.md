@@ -42,6 +42,7 @@ Authentication uses `GH_TOKEN`, `GITHUB_TOKEN`, or automatically falls back to y
 ### 1. Triage your open PR inbox (bot noise filtered)
 ```bash
 gh prloop                    # Show only actionable PRs + approved-with-CI-fail warnings
+gh prloop inbox --changes    # Show changes since the previous snapshot (merged, new feedback, conflicts, CI)
 gh prloop inbox --all        # Show every bucket including waiting/approved PRs
 gh prloop inbox --verbose    # Show full unaddressed feedback bodies for ACTION_REQUIRED PRs
 gh prloop inbox --no-drafts --bucket ACTION_REQUIRED,CI_FAILED
@@ -116,7 +117,7 @@ gh prloop stats
 gh prloop stats --json
 ```
 
-Run `gh prloop <command> --help` to see all flags (`--no-color`, `--verbose`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--file`, `--max-diff-lines`, etc.).
+Run `gh prloop <command> --help` to see all flags (`--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--file`, `--max-diff-lines`, etc.).
 
 ### Optional configuration (`~/.config/gh-prloop/config.json`)
 Set persistent defaults (overridden by CLI flags and configurable via `GH_PRLOOP_CONFIG_DIR` or `XDG_CONFIG_HOME`):
@@ -177,7 +178,7 @@ gh prloop pack owner/repo#123 --diff | pbcopy
 By default, `pack` excludes bot chatter, includes compact inline `diffHunk` snippets for unaddressed review threads, and extracts key failing CI lines. Passing `--diff` skips noisy lockfiles/generated files (`go.sum`, `package-lock.json`, `*.pb.go`, etc.) and caps output to `--max-diff-lines` (default `400`, `0` for unlimited). You can also install the official Agent Skill with `npx skills add 751836594/gh-prloop`.
 
 ### Does `gh-prloop` make any write changes to GitHub?
-No. `gh-prloop` is strictly read-only against GitHub—it never pushes branches, merges or closes PRs, or posts comments/reviews. The only local files it writes are `~/.config/gh-prloop/state.json` (when running `gh prloop ack`) and optionally `~/.config/gh-prloop/inbox-cache.json` (only when `--cache` or `cacheTTL` is explicitly enabled).
+No. `gh-prloop` is strictly read-only against GitHub—it never pushes branches, merges or closes PRs, or posts comments/reviews. Local files are written under `~/.config/gh-prloop/` only when you opt in (`state.json` via `ack`, `inbox-cache.json` via `--cache` / `cacheTTL`, or `snapshot.json` via `--changes`).
 
 ### How do I silence non-blocking maintainer comments without replying on GitHub?
 Run `gh prloop ack owner/repo#123` (or batch multiple PRs: `gh prloop ack owner/repo#123 owner/repo#456`). Acknowledged PRs leave `ACTION_REQUIRED` locally and automatically resurface as soon as newer human activity arrives. Local acknowledgments never suppress `CONFLICTING`, `CI_FAILED`, or `APPROVED_CI_FAIL`, and can be reversed with `gh prloop ack --undo` or bypassed with `gh prloop inbox --no-acks`.

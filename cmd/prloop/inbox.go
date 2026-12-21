@@ -37,6 +37,7 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 	bucketArg := fs.String("bucket", "", "Comma-separated buckets to show (e.g. ACTION_REQUIRED,CI_FAILED)")
 	noDrafts := fs.Bool("no-drafts", false, "Exclude draft PRs from inbox results")
 	verbose := fs.Bool("verbose", false, "Show full unaddressed feedback bodies for ACTION_REQUIRED PRs")
+	changes := fs.Bool("changes", false, "Show changes since the previous --changes snapshot and update snapshot")
 	noAcks := fs.Bool("no-acks", false, "Ignore local acknowledgments saved by `gh prloop ack`")
 	cacheTTL := fs.Duration("cache", 0, "Reuse cached inbox snapshot newer than this duration (e.g. 60s; 0 disables)")
 	includeBots := fs.Bool("include-bots", false, "Do not filter out automated bot comments/reviews")
@@ -88,6 +89,9 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 
 	filter := triage.NewBotFilter(*includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(*extraBots)))
 	triaged := triage.TriageAllWithAcks(prs, fetched.viewer, filter, acks)
+	if *changes {
+		return a.runInboxChanges(ctx, *repoFilter, *limit, fetched, triaged, bucketFilter, *jsonOut, *noColor)
+	}
 	if *jsonOut {
 		if len(bucketFilter) > 0 {
 			triaged = filterTriagedByBuckets(triaged, bucketFilter)
