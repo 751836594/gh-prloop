@@ -11,7 +11,7 @@ import (
 	"github.com/751836594/gh-prloop/internal/github"
 )
 
-func newAckFlakesFixture(t *testing.T) (h testHarness, cfgDir string, flakyHeadSHA string) {
+func newAckFlakesFixture(t *testing.T) (h testHarness, cfgDir, flakyHeadSHA string) {
 	t.Helper()
 	t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
 	flakyPR := github.PullRequest{
