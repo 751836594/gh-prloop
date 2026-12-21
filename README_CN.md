@@ -45,7 +45,8 @@ gh prloop                    # 默认只展示需要关注的 PR（含 APPROVED_
 gh prloop inbox --all        # 展示全部分组（含纯等待 Review 与已 Approved）
 gh prloop inbox --verbose    # 展开展示 ACTION_REQUIRED PR 的完整未处理反馈正文
 gh prloop inbox --no-drafts --bucket ACTION_REQUIRED,CI_FAILED
-gh prloop inbox --repo owner/repo --limit 20
+gh prloop inbox --repo owner/a,owner/b --limit 20
+gh prloop inbox --cache 60s --bucket ACTION_REQUIRED
 gh prloop inbox --ignore-bots custom-ci-bot --json
 ```
 
@@ -113,7 +114,7 @@ gh prloop stats
 gh prloop stats --json
 ```
 
-运行 `gh prloop <command> --help` 可查看完整参数（`--no-color`、`--verbose`、`--no-acks`、`--no-drafts`、`--bucket`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--max-diff-lines` 等）。
+运行 `gh prloop <command> --help` 可查看完整参数（`--no-color`、`--verbose`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--max-diff-lines` 等）。
 
 ### 可选配置文件（`~/.config/gh-prloop/config.json`）
 可通过 JSON 持久化默认配置（命令行参数始终优先生效，支持 `GH_PRLOOP_CONFIG_DIR` 与 `XDG_CONFIG_HOME`）：
@@ -121,7 +122,8 @@ gh prloop stats --json
 {
   "ignoreBots": ["custom-ci-bot"],
   "excludeDrafts": false,
-  "maxDiffLines": 400
+  "maxDiffLines": 400,
+  "cacheTTL": "60s"
 }
 ```
 
@@ -173,7 +175,7 @@ gh prloop pack owner/repo#123 --diff | pbcopy
 `pack` 默认会剔除 Bot 噪音、为每条未处理行内评论附带精简的 `diffHunk` 上下文，并抽取失败 CI 的核心报错行。开启 `--diff` 时会自动跳过 `go.sum`、`package-lock.json`、`*.pb.go` 等噪音文件，并通过 `--max-diff-lines` 控制长度（默认 `400`，`0` 表示不截断）。你也可以运行 `npx skills add 751836594/gh-prloop` 安装官方 Agent Skill，让 Agent 自动执行整套流程。
 
 ### `gh-prloop` 会对 GitHub 执行任何写操作吗？
-不会。`gh-prloop` 对 GitHub 严格保持只读——不会推送分支、合并或关闭 PR，也不会代发评论或 Review。唯一会写入本地文件的命令是 `gh prloop ack`，仅更新本机的 `~/.config/gh-prloop/state.json`。
+不会。`gh-prloop` 对 GitHub 严格保持只读——不会推送分支、合并或关闭 PR，也不会代发评论或 Review。仅在执行 `gh prloop ack` 时写入本机 `~/.config/gh-prloop/state.json`，或在显式开启 `--cache` / `cacheTTL` 时写入本机 `~/.config/gh-prloop/inbox-cache.json`。
 
 ### 维护者发了无需修改的进度说明，怎样在不回复 GitHub 的情况下把它清出待办？
 运行 `gh prloop ack owner/repo#123`（也支持一次批量标记多个：`gh prloop ack owner/repo#123 owner/repo#456`）。被本地标记已读的 PR 会移出 `ACTION_REQUIRED`，一旦后续出现新的真人活动会自动重新浮出。本地已读永远不会压制 `CONFLICTING`、`CI_FAILED` 或 `APPROVED_CI_FAIL`，随时可用 `gh prloop ack --undo` 撤销或通过 `gh prloop inbox --no-acks` 临时忽略。

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestLoadConfig(t *testing.T) {
@@ -25,12 +26,13 @@ func TestLoadConfig(t *testing.T) {
 }
 
 func TestLoadConfigValuesAndErrors(t *testing.T) {
-	t.Run("loads ignoreBots, excludeDrafts, and explicit zero maxDiffLines", func(t *testing.T) {
+	t.Run("loads ignoreBots, excludeDrafts, cacheTTL, and explicit zero maxDiffLines", func(t *testing.T) {
 		dir := t.TempDir()
 		raw := `{
 			"ignoreBots": ["  custom-bot ", "CUSTOM-BOT", "", "ci-helper"],
 			"excludeDrafts": true,
-			"maxDiffLines": 0
+			"maxDiffLines": 0,
+			"cacheTTL": "90s"
 		}`
 		if err := os.WriteFile(filepath.Join(dir, configFileName), []byte(raw), 0o600); err != nil {
 			t.Fatalf("write config: %v", err)
@@ -42,24 +44,20 @@ func TestLoadConfigValuesAndErrors(t *testing.T) {
 		if len(cfg.IgnoreBots) != 2 || cfg.IgnoreBots[0] != "custom-bot" || cfg.IgnoreBots[1] != "ci-helper" {
 			t.Fatalf("unexpected ignoreBots: %v", cfg.IgnoreBots)
 		}
-		if !cfg.ExcludeDrafts || cfg.MaxDiffLines == nil || *cfg.MaxDiffLines != 0 {
+		if !cfg.ExcludeDrafts || cfg.MaxDiffLines == nil || *cfg.MaxDiffLines != 0 || cfg.CacheTTLDuration != 90*time.Second {
 			t.Fatalf("unexpected config values: %+v", cfg)
 		}
 	})
 
-	t.Run("rejects malformed JSON and negative maxDiffLines", func(t *testing.T) {
+	t.Run("rejects malformed JSON, negative maxDiffLines, and invalid cacheTTL", func(t *testing.T) {
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, configFileName), []byte("{bad"), 0o600); err != nil {
-			t.Fatalf("write corrupt config: %v", err)
-		}
-		if _, err := LoadConfig(dir); err == nil {
-			t.Fatal("expected error for malformed JSON")
-		}
-		if err := os.WriteFile(filepath.Join(dir, configFileName), []byte(`{"maxDiffLines": -5}`), 0o600); err != nil {
-			t.Fatalf("write negative maxDiffLines: %v", err)
-		}
-		if _, err := LoadConfig(dir); err == nil {
-			t.Fatal("expected error for negative maxDiffLines")
+		for _, raw := range []string{`{bad`, `{"maxDiffLines": -5}`, `{"cacheTTL": "not-a-duration"}`, `{"cacheTTL": "-10s"}`} {
+			if err := os.WriteFile(filepath.Join(dir, configFileName), []byte(raw), 0o600); err != nil {
+				t.Fatalf("write config %q: %v", raw, err)
+			}
+			if _, err := LoadConfig(dir); err == nil {
+				t.Errorf("expected error for config %s", raw)
+			}
 		}
 	})
 }

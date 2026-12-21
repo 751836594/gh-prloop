@@ -429,15 +429,16 @@ func convertCheckNode(ctx gqlCheckNode) CheckContext {
 const defaultOpenPRsPageSize = 75
 
 // ListOpenPRs fetches open PRs authored by the authenticated viewer, up to limit (0 = all).
-// When repoFilter is non-empty ("owner/repo"), a server-side search query is used instead of
-// paging through all open PRs. Optional onProgress is invoked after each fetched page.
+// When repoFilter is non-empty ("owner/repo" or comma-separated "owner/a,owner/b"), a server-side
+// search query is used instead of paging through all open PRs. Optional onProgress is invoked
+// after each fetched page.
 func (c *Client) ListOpenPRs(
 	ctx context.Context,
 	repoFilter string,
 	limit int,
 	onProgress func(loaded int),
 ) (string, []PullRequest, error) {
-	cleanedRepo, err := validateRepoFilter(repoFilter)
+	repos, err := parseRepoFilters(repoFilter)
 	if err != nil {
 		return "", nil, err
 	}
@@ -445,22 +446,34 @@ func (c *Client) ListOpenPRs(
 	if limit > 0 && limit < pageSize {
 		pageSize = limit
 	}
-	if cleanedRepo != "" {
-		return c.listRepoOpenPRs(ctx, cleanedRepo, limit, pageSize, onProgress)
+	if len(repos) > 0 {
+		return c.listRepoOpenPRs(ctx, repos, limit, pageSize, onProgress)
 	}
 	return c.listAllOpenPRs(ctx, limit, pageSize, onProgress)
 }
 
-func validateRepoFilter(raw string) (string, error) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return "", nil
+func parseRepoFilters(raw string) ([]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
 	}
-	owner, repo, ok := strings.Cut(s, "/")
-	if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") || strings.ContainsAny(s, " \t\r\n\"'") {
-		return "", fmt.Errorf("invalid repo filter %q (expected owner/repo)", raw)
+	parts := strings.Split(raw, ",")
+	seen := make(map[string]struct{}, len(parts))
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		s := strings.TrimSpace(part)
+		owner, repo, ok := strings.Cut(s, "/")
+		if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") || strings.ContainsAny(s, " \t\r\n\"'") {
+			return nil, fmt.Errorf("invalid repo filter %q (expected owner/repo[,owner/repo...])", raw)
+		}
+		cleaned := owner + "/" + repo
+		key := strings.ToLower(cleaned)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, cleaned)
 	}
-	return owner + "/" + repo, nil
+	return out, nil
 }
 
 func (c *Client) listAllOpenPRs(
@@ -513,7 +526,7 @@ func (c *Client) listAllOpenPRs(
 
 func (c *Client) listRepoOpenPRs(
 	ctx context.Context,
-	repoFilter string,
+	repos []string,
 	limit, pageSize int,
 	onProgress func(loaded int),
 ) (string, []PullRequest, error) {
@@ -522,7 +535,7 @@ func (c *Client) listRepoOpenPRs(
 		prs         []PullRequest
 		cursor      *string
 	)
-	searchQuery := "is:pr is:open author:@me sort:updated-desc repo:" + repoFilter
+	searchQuery := "is:pr is:open author:@me sort:updated-desc repo:" + strings.Join(repos, " repo:")
 	for {
 		vars := map[string]any{"q": searchQuery, "pageSize": pageSize}
 		if cursor != nil {

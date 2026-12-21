@@ -232,15 +232,18 @@ func TestListOpenPRsRepoSearch(t *testing.T) {
 	defer srv.Close()
 
 	c := NewClientWithEndpoints("tok", srv.URL, srv.URL, srv.Client())
-	viewer, prs, err := c.ListOpenPRs(context.Background(), "ORG/BETA", 1, nil)
+	viewer, prs, err := c.ListOpenPRs(context.Background(), "ORG/BETA, org/alpha, org/beta", 1, nil)
 	if err != nil {
 		t.Fatalf("ListOpenPRs filtered error: %v", err)
 	}
 	if viewer != "steven" || len(prs) != 1 || prs[0].Repo != "org/beta" {
 		t.Fatalf("unexpected filtered PRs: viewer=%q prs=%+v", viewer, prs)
 	}
-	if !strings.Contains(gotQuery, "is:pr is:open author:@me") || !strings.Contains(gotQuery, "repo:ORG/BETA") {
+	if !strings.Contains(gotQuery, "is:pr is:open author:@me") || !strings.Contains(gotQuery, "repo:ORG/BETA repo:org/alpha") {
 		t.Fatalf("unexpected search query: %q", gotQuery)
+	}
+	if strings.Count(gotQuery, "repo:") != 2 {
+		t.Fatalf("expected duplicate repo deduplicated, got query %q", gotQuery)
 	}
 	if len(gotPageSizes) != 1 || gotPageSizes[0] != 1 {
 		t.Fatalf("expected server-side pageSize=1, got %v", gotPageSizes)
@@ -250,7 +253,7 @@ func TestListOpenPRsRepoSearch(t *testing.T) {
 func TestListOpenPRsValidationAndLimit(t *testing.T) {
 	t.Run("rejects malformed repoFilter", func(t *testing.T) {
 		c := NewClientWithEndpoints("tok", "http://127.0.0.1:0", "http://127.0.0.1:0", http.DefaultClient)
-		for _, bad := range []string{"only-owner", "a/b/c", "org/repo extra", "/repo", "owner/"} {
+		for _, bad := range []string{"only-owner", "a/b/c", "org/repo extra", "/repo", "owner/", ",", "org/a,", "org/a, invalid"} {
 			if _, _, err := c.ListOpenPRs(context.Background(), bad, 0, nil); err == nil {
 				t.Errorf("expected error for invalid repoFilter %q", bad)
 			}

@@ -38,13 +38,16 @@ gh prloop inbox --verbose
 Use targeted flags when the user mentions a specific repo, bucket, has a large PR backlog (100+ open PRs), or wants structured output:
 
 ```bash
-gh prloop inbox --repo owner/repo --verbose   # Fast server-side GitHub search
-gh prloop inbox --limit 50 --verbose          # Fast triage of the 50 most recently updated PRs
+gh prloop inbox --repo owner/a,owner/b --verbose  # Fast server-side multi-repo GitHub search
+gh prloop inbox --cache 60s --verbose             # Reuse local PR snapshot across consecutive bucket checks
+gh prloop inbox --limit 50 --verbose              # Fast triage of the 50 most recently updated PRs
 gh prloop inbox --bucket ACTION_REQUIRED,CI_FAILED --no-drafts
-gh prloop inbox --all                         # Include APPROVED / AWAITING_RE_REVIEW / WAITING_REVIEW
-gh prloop inbox --json                        # Machine-readable triage output
-gh prloop inbox --no-acks                     # Temporarily ignore local acknowledgments
+gh prloop inbox --all                             # Include APPROVED / AWAITING_RE_REVIEW / WAITING_REVIEW
+gh prloop inbox --json                            # Machine-readable triage output
+gh prloop inbox --no-acks                         # Temporarily ignore local acknowledgments
 ```
+
+Avoid running multiple uncached full-inbox fetches back-to-back on large queues: pass `--cache 60s` (or configure `"cacheTTL": "60s"` in `config.json`) when switching between `--bucket` / `--verbose` / post-`ack` views, and use `--repo owner/a,owner/b` to re-verify specific repositories after pushing.
 
 ### Step B — Act According to Triage Bucket
 
@@ -103,13 +106,15 @@ Persistent defaults can be configured in `~/.config/gh-prloop/config.json` (or `
 {
   "ignoreBots": ["custom-ci-bot"],
   "excludeDrafts": false,
-  "maxDiffLines": 400
+  "maxDiffLines": 400,
+  "cacheTTL": "60s"
 }
 ```
 
 ## 3. Safety Rules
 
-- `gh prloop` commands are strictly read-only on GitHub (`ack` writes only local `~/.config/gh-prloop/state.json`).
+- `gh prloop` commands are strictly read-only on GitHub (`ack` writes only local `~/.config/gh-prloop/state.json`; optional `--cache` / `cacheTTL` writes only local `~/.config/gh-prloop/inbox-cache.json`).
 - Never push commits, force-push, close PRs, merge PRs, or post GitHub comments without explicit user approval.
+- Before committing in any fresh or temporary clone of a PR repository, inspect the PR's existing commit author (`git log -1 --format='%an <%ae>'`) and set repo-local `user.name` / `user.email` to match so personal or corporate global Git emails are never accidentally leaked into public open-source PRs.
 - Never print, echo, or serialize GitHub tokens or `Authorization` headers.
 - Always run `gh prloop ci` before touching any `APPROVED_CI_FAIL` pull request.

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Support comma-separated multi-repository server-side filtering in `gh prloop inbox --repo owner/a,owner/b`.
+- Add optional TTL inbox snapshot cache (`gh prloop inbox --cache 60s` and `cacheTTL` in `~/.config/gh-prloop/config.json`, stored in `~/.config/gh-prloop/inbox-cache.json`, disabled by default) so consecutive `--bucket`, `--verbose`, and post-`ack` queries run instantaneously without re-paging GitHub.
+- Strengthen official Agent Skill (`skills/gh-prloop/SKILL.md`) with Git author identity hygiene rules (match existing PR commit author in fresh clones) and cache/multi-repo inbox guidance.
+
+### Fixed
+- Always display local `ack` count hints in `gh prloop inbox` footers when `--bucket` filtering is active.
+
 ## [0.2.1] - 2026-12-21
 
 ### Added
