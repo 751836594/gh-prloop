@@ -143,47 +143,81 @@ func (a *app) renderInboxDelta(viewer string, delta triage.InboxDelta, fromCache
 	if fromCache {
 		cacheNote = " " + st.Dim(fmt.Sprintf("[cached %s ago]", cacheAge.Round(time.Second)))
 	}
-	a.outf("%s  %s (%d open PRs)%s\n", st.Bold("gh-prloop changes"), st.Dim("@"+viewer), delta.CurrentOpen, cacheNote)
-
 	if delta.Baseline {
+		a.outf("%s  %s (%d open PRs)%s\n", st.Bold("gh-prloop changes"), st.Dim("@"+viewer), delta.CurrentOpen, cacheNote)
 		a.outln(st.Green(fmt.Sprintf("Saved baseline snapshot (%d open PRs).", delta.CurrentOpen)))
 		a.outln(st.Dim("Run `gh prloop inbox --changes` again later to see merged PRs, new feedback, conflicts, and CI shifts."))
 		return
 	}
 
 	since := formatRelativeDuration(delta.CurrentAt.Sub(delta.PreviousAt))
-	a.outf("  %s\n\n", st.Dim(fmt.Sprintf("Compared against snapshot from %s ago (%d -> %d open PRs)", since, delta.PreviousOpen, delta.CurrentOpen)))
+	a.outf("%s  %s  %s%s\n",
+		st.Bold("gh-prloop changes"),
+		st.Dim("@"+viewer),
+		st.Dim(fmt.Sprintf("(%d -> %d open PRs, vs %s ago)", delta.PreviousOpen, delta.CurrentOpen, since)),
+		cacheNote,
+	)
+
+	grouped := map[triage.DeltaKind][]triage.PRDelta{}
+	for _, ch := range delta.Changes {
+		grouped[ch.Kind] = append(grouped[ch.Kind], ch)
+	}
+	closedTotal := len(grouped[triage.DeltaClosed]) + len(grouped[triage.DeltaRemoved])
+	a.outf("  %s %d  |  %s %d  |  %s %d  |  %s %d  |  %s %d  |  %s %d\n\n",
+		st.Red("NEW_FEEDBACK:"), len(grouped[triage.DeltaNewFeedback]),
+		st.Green("MERGED:"), len(grouped[triage.DeltaMerged]),
+		st.Yellow("STATUS:"), len(grouped[triage.DeltaBucketChanged]),
+		st.Cyan("CI:"), len(grouped[triage.DeltaCIChanged]),
+		st.Cyan("NEW:"), len(grouped[triage.DeltaNewPR]),
+		st.Dim("CLOSED:"), closedTotal,
+	)
 
 	if len(delta.Changes) == 0 {
 		a.outln(st.Green("No changes since the previous snapshot."))
 		return
 	}
 
-	for _, ch := range delta.Changes {
-		a.outf("  %s  %-42s  %s\n",
-			formatDeltaBadge(st, ch.Kind),
-			st.Bold(fmt.Sprintf("%s#%d", ch.Repo, ch.Number)),
-			render.Truncate(ch.Title, 66))
-		a.outf("    %s  %s\n", st.Dim("↳ "+ch.Summary), st.Dim(ch.URL))
+	order := []triage.DeltaKind{
+		triage.DeltaNewFeedback,
+		triage.DeltaMerged,
+		triage.DeltaBucketChanged,
+		triage.DeltaCIChanged,
+		triage.DeltaNewPR,
+		triage.DeltaClosed,
+		triage.DeltaRemoved,
+	}
+	for _, kind := range order {
+		items := grouped[kind]
+		if len(items) == 0 {
+			continue
+		}
+		a.outf("%s (%d)\n", formatDeltaSectionHeader(st, kind), len(items))
+		for _, ch := range items {
+			a.outf("  %-42s  %s\n",
+				st.Bold(fmt.Sprintf("%s#%d", ch.Repo, ch.Number)),
+				render.Truncate(ch.Title, 78))
+			a.outf("    %s  %s\n", st.Dim("↳ "+ch.Summary), st.Dim(ch.URL))
+		}
+		a.outln()
 	}
 }
 
-func formatDeltaBadge(st render.Style, kind triage.DeltaKind) string {
+func formatDeltaSectionHeader(st render.Style, kind triage.DeltaKind) string {
 	switch kind {
 	case triage.DeltaNewFeedback:
-		return st.Red("[NEW_FEEDBACK]")
+		return st.Red("● NEW FEEDBACK — unaddressed human comments")
 	case triage.DeltaMerged:
-		return st.Green("[MERGED]")
+		return st.Green("● MERGED")
 	case triage.DeltaBucketChanged:
-		return st.Yellow("[STATUS]")
+		return st.Yellow("● STATUS CHANGES")
 	case triage.DeltaCIChanged:
-		return st.Cyan("[CI]")
+		return st.Cyan("● CI CHANGES")
 	case triage.DeltaNewPR:
-		return st.Cyan("[NEW_PR]")
+		return st.Cyan("● NEW PRs")
 	case triage.DeltaClosed:
-		return st.Dim("[CLOSED]")
+		return st.Dim("● CLOSED")
 	default:
-		return st.Dim("[REMOVED]")
+		return st.Dim("● REMOVED FROM OPEN QUEUE")
 	}
 }
 

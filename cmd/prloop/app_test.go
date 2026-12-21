@@ -842,7 +842,7 @@ func TestAppInboxChanges(t *testing.T) {
 		t.Fatalf("second --changes code=%d err=%q", code, h.stderr.String())
 	}
 	out := h.stdout.String()
-	for _, want := range []string{"[MERGED]", "org/a#1", "[STATUS]", "WAITING_REVIEW -> CONFLICTING", "[NEW_PR]", "org/a#3"} {
+	for _, want := range []string{"● MERGED (1)", "org/a#1", "● STATUS CHANGES (1)", "WAITING_REVIEW -> CONFLICTING", "● NEW PRs (1)", "org/a#3"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("changes output missing %q:\n%s", want, out)
 		}
@@ -929,9 +929,12 @@ func TestAppCIFailedAutoScanAndGrouping(t *testing.T) {
 		t.Fatalf("ci --failed --summary code=%d err=%q", code, h.stderr.String())
 	}
 	out := h.stdout.String()
-	idxReg := strings.Index(out, "TestAuthToken")
-	idxFlake := strings.Index(out, "TestFormFill (2 check(s))")
-	if idxReg < 0 || idxFlake <= idxReg || strings.Contains(out, "CI Diagnosis  org/app#3") {
+	idxReg := strings.Index(out, "● REGRESSION")
+	idxFlake := strings.Index(out, "● FLAKE")
+	if idxReg < 0 || idxFlake <= idxReg ||
+		!strings.Contains(out, "REGRESSION: 1  |  UNKNOWN: 0  |  FLAKE: 2") ||
+		!strings.Contains(out, "TestFormFill (2)  — timeout") ||
+		strings.Contains(out, "CI Diagnosis  org/app#3") {
 		t.Fatalf("unexpected --failed --summary output:\n%s", out)
 	}
 
