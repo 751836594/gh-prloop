@@ -49,6 +49,7 @@ type HumanEvent struct {
 	Path     string    `json:"path,omitempty"`
 	Line     int       `json:"line,omitempty"`
 	Body     string    `json:"body"`
+	DiffHunk string    `json:"diffHunk,omitempty"`
 	Resolved bool      `json:"resolved,omitempty"`
 }
 
@@ -279,12 +280,13 @@ func makeThreadEvent(th github.ReviewThread, c github.Comment) HumanEvent {
 		line = *th.Line
 	}
 	return HumanEvent{
-		Time:   c.CreatedAt,
-		Author: c.Author.Login,
-		Kind:   "thread",
-		Path:   th.Path,
-		Line:   line,
-		Body:   strings.TrimSpace(c.Body),
+		Time:     c.CreatedAt,
+		Author:   c.Author.Login,
+		Kind:     "thread",
+		Path:     th.Path,
+		Line:     line,
+		Body:     strings.TrimSpace(c.Body),
+		DiffHunk: c.DiffHunk,
 	}
 }
 

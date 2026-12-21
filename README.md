@@ -86,9 +86,10 @@ Concurrently fetches failing GitHub Actions job logs, strips timestamps/ANSI noi
 ### 3. Pack clean follow-up context for your coding agent
 ```bash
 gh prloop pack                              # Auto-detect current git branch's PR
-gh prloop pack owner/repo#123               # Print Markdown bundle
+gh prloop pack owner/repo#123               # Print Markdown bundle (includes inline diffHunk context)
 gh prloop pack owner/repo#123 | pbcopy      # Copy for Cursor / Antigravity / Chat
 gh prloop pack owner/repo#123 --diff | claude -p -
+gh prloop pack owner/repo#123 --diff --max-diff-lines=0  # Include full unfiltered-length diff
 ```
 
 ### 4. Contributor & Pull Shark progress stats
@@ -97,7 +98,7 @@ gh prloop stats
 gh prloop stats --json
 ```
 
-Run `gh prloop <command> --help` to see all flags (`--no-color`, `--include-bots`, `--ignore-bots`, `--ci=false`, etc.).
+Run `gh prloop <command> --help` to see all flags (`--no-color`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--max-diff-lines`, etc.).
 
 ---
 

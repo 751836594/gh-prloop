@@ -11,6 +11,7 @@ type Comment struct {
 	Author    *Author   `json:"author"`
 	CreatedAt time.Time `json:"createdAt"`
 	Body      string    `json:"body"`
+	DiffHunk  string    `json:"diffHunk,omitempty"`
 }
 
 type Review struct {

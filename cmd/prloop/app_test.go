@@ -340,6 +340,30 @@ func TestAppAutoDetectCurrentPR(t *testing.T) {
 	}
 }
 
+func TestAppPackDiffOptions(t *testing.T) {
+	svc := &fakeService{
+		viewer: "me",
+		pr: github.PullRequest{
+			Repo: "org/app", Number: 9, Title: "fix: cap diff",
+			Mergeable: "MERGEABLE", CIState: "SUCCESS",
+		},
+		diff: "diff --git a/go.sum b/go.sum\n+mod\ndiff --git a/main.go b/main.go\n+a\n+b\n+c\n",
+	}
+
+	h := newTestHarness(svc, nil)
+	if code := h.app.run(context.Background(), []string{"pack", "org/app#9", "--diff", "--max-diff-lines=2", "--ci=false"}); code != 0 {
+		t.Fatalf("pack code=%d err=%q", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stdout.String(), "Skipped lockfile/generated diff(s)") || !strings.Contains(h.stdout.String(), "diff truncated") {
+		t.Fatalf("expected filtered/truncated diff output:\n%s", h.stdout.String())
+	}
+
+	hNeg := newTestHarness(svc, nil)
+	if code := hNeg.app.run(context.Background(), []string{"pack", "org/app#9", "--max-diff-lines=-1"}); code != 2 {
+		t.Fatalf("expected exit code 2 on negative --max-diff-lines, got %d", code)
+	}
+}
+
 func TestAppStatsAndPullSharkProgress(t *testing.T) {
 	svc := &fakeService{
 		stats: github.UserStats{
