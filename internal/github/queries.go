@@ -850,8 +850,10 @@ func (c *Client) CheckHealth(ctx context.Context) (APIHealth, error) {
 	return health, nil
 }
 
+const maxRateLimitBodyBytes = 64 << 10 // 64 KiB
+
 func (c *Client) fetchRESTCoreRateLimit(ctx context.Context) *RateLimitBucket {
-	body, err := c.doAuthenticatedGET(ctx, c.restBase+"/rate_limit", "application/vnd.github+json", maxErrorBodyBytes, "rate limit")
+	body, err := c.doAuthenticatedGET(ctx, c.restBase+"/rate_limit", "application/vnd.github+json", maxRateLimitBodyBytes, "rate limit")
 	if err != nil {
 		return nil
 	}

@@ -846,7 +846,7 @@ func (b Bundle) AckCISaved(ref, headSHA string, checkCount int, untilStr, note s
 	if b.IsZH() {
 		details := fmt.Sprintf("绑定提交 %s", short)
 		if checkCount > 0 {
-			details += fmt.Sprintf("（%d 项失败检查）", checkCount)
+			details += fmt.Sprintf(" · %d 项失败检查", checkCount)
 		}
 		if untilStr != "" {
 			details += fmt.Sprintf("，到期 %s 或有新提交/新失败时自动恢复", untilStr)
