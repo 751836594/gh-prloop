@@ -25,32 +25,39 @@ func ParsePRRef(input string) (PRRef, error) {
 		return PRRef{}, fmt.Errorf("empty PR reference")
 	}
 	if strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") {
-		u, err := url.Parse(s)
-		if err != nil || u.Host == "" {
-			return PRRef{}, fmt.Errorf("invalid PR URL %q", input)
-		}
-		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-		if len(parts) < 4 || !isValidRepoSegment(parts[0]) || !isValidRepoSegment(parts[1]) || (parts[2] != "pull" && parts[2] != "pulls") {
-			return PRRef{}, fmt.Errorf("invalid GitHub PR URL %q", input)
-		}
-		num, err := strconv.Atoi(parts[3])
-		if err != nil || num <= 0 {
-			return PRRef{}, fmt.Errorf("invalid PR number in %q", input)
-		}
-		return PRRef{Owner: parts[0], Repo: parts[1], Number: num}, nil
+		return parsePRURL(s, input)
 	}
+	return parsePRShortRef(s, input)
+}
 
+func parsePRURL(s, raw string) (PRRef, error) {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return PRRef{}, fmt.Errorf("invalid PR URL %q", raw)
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) < 4 || !isValidRepoSegment(parts[0]) || !isValidRepoSegment(parts[1]) || (parts[2] != "pull" && parts[2] != "pulls") {
+		return PRRef{}, fmt.Errorf("invalid GitHub PR URL %q", raw)
+	}
+	num, err := strconv.Atoi(parts[3])
+	if err != nil || num <= 0 {
+		return PRRef{}, fmt.Errorf("invalid PR number in %q", raw)
+	}
+	return PRRef{Owner: parts[0], Repo: parts[1], Number: num}, nil
+}
+
+func parsePRShortRef(s, raw string) (PRRef, error) {
 	repoPart, numPart, ok := strings.Cut(s, "#")
 	if !ok {
-		return PRRef{}, fmt.Errorf("invalid PR reference %q (expected owner/repo#123 or GitHub URL)", input)
+		return PRRef{}, fmt.Errorf("invalid PR reference %q (expected owner/repo#123 or GitHub URL)", raw)
 	}
 	owner, repo, ok := strings.Cut(repoPart, "/")
 	if !ok || !isValidRepoSegment(owner) || !isValidRepoSegment(repo) {
-		return PRRef{}, fmt.Errorf("invalid repo in %q (expected owner/repo#123)", input)
+		return PRRef{}, fmt.Errorf("invalid repo in %q (expected owner/repo#123)", raw)
 	}
 	num, err := strconv.Atoi(numPart)
 	if err != nil || num <= 0 {
-		return PRRef{}, fmt.Errorf("invalid PR number in %q", input)
+		return PRRef{}, fmt.Errorf("invalid PR number in %q", raw)
 	}
 	return PRRef{Owner: owner, Repo: repo, Number: num}, nil
 }
