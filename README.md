@@ -1,6 +1,7 @@
 # gh-prloop
 
 [![CI](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml/badge.svg)](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/751836594/gh-prloop)](https://github.com/751836594/gh-prloop/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **English** | [简体中文](README_CN.md)
@@ -20,7 +21,7 @@
 
 ## Install
 
-### As a `gh` CLI extension (recommended — no Go required once precompiled releases are published)
+### As a `gh` CLI extension (recommended — precompiled binaries, no Go required)
 ```bash
 gh extension install 751836594/gh-prloop
 ```

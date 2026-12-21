@@ -1,6 +1,7 @@
 # gh-prloop
 
 [![CI](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml/badge.svg)](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/751836594/gh-prloop)](https://github.com/751836594/gh-prloop/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 [English](README.md) | **简体中文**
@@ -20,7 +21,7 @@
 
 ## 安装
 
-### 作为 `gh` CLI 扩展安装（推荐，发布预编译包后无需本机安装 Go）
+### 作为 `gh` CLI 扩展安装（推荐，提供预编译二进制，无需本机安装 Go）
 ```bash
 gh extension install 751836594/gh-prloop
 ```
