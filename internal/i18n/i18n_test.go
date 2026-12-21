@@ -207,7 +207,14 @@ func TestBilingualMessagesAndFormatters(t *testing.T) {
 		_ = b.CIRerunForbiddenHint("ext/repo")
 		_ = b.CIRerunDryRunTip(2)
 		_ = b.CIRerunUntouchedNote(1)
-		_ = b.HelpHint("inbox")
+	}
+}
+
+func TestSubcommandHelpSpecs(t *testing.T) {
+	for _, b := range []Bundle{For(LangEN), For(LangZH)} {
+		if b.HelpHint("inbox") == "" {
+			t.Error("empty HelpHint")
+		}
 		for _, spec := range Commands() {
 			txt, ok := b.SubcommandHelp(spec.Name)
 			if !ok || !strings.Contains(txt, "gh prloop "+spec.Name) {

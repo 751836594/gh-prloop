@@ -118,42 +118,7 @@ func TestCompletionGenerationAndFlagParity(t *testing.T) {
 
 	// Verify 1-to-1 flag parity between live FlagSets, bilingual help specs, and all 3 shell scripts.
 	for _, spec := range specs {
-		fs := captured[spec.Name]
-		if fs == nil {
-			t.Fatalf("did not capture FlagSet for %q", spec.Name)
-		}
-		specFlags := make(map[string]i18n.FlagSpec, len(spec.Flags))
-		for _, f := range spec.Flags {
-			specFlags[f.Name] = f
-		}
-		liveFlags := make(map[string]bool)
-		fs.VisitAll(func(f *flag.Flag) {
-			liveFlags[f.Name] = true
-			sf, ok := specFlags[f.Name]
-			if !ok {
-				t.Errorf("%s: registered flag --%s is missing from i18n.CommandSpec", spec.Name, f.Name)
-				return
-			}
-			bf, isBool := f.Value.(boolFlag)
-			actualBool := isBool && bf.IsBoolFlag()
-			if sf.IsBool != actualBool {
-				t.Errorf("%s: flag --%s IsBool=%v, live FlagSet bool=%v", spec.Name, f.Name, sf.IsBool, actualBool)
-			}
-			for shell, script := range scripts {
-				needle := "--" + f.Name
-				if shell == "fish" {
-					needle = "-l " + f.Name
-				}
-				if !strings.Contains(script, needle) {
-					t.Errorf("%s completion missing flag %q for %s", shell, needle, spec.Name)
-				}
-			}
-		})
-		for name := range specFlags {
-			if !liveFlags[name] {
-				t.Errorf("%s: i18n.CommandSpec documents unknown flag --%s", spec.Name, name)
-			}
-		}
+		assertCommandFlagParity(t, spec, captured[spec.Name], scripts)
 	}
 
 	// Verify key enum values and `gh prloop` wrapper exist in all 3 shell scripts.
@@ -162,6 +127,50 @@ func TestCompletionGenerationAndFlagParity(t *testing.T) {
 			if !strings.Contains(script, want) {
 				t.Errorf("%s completion script missing %q", shell, want)
 			}
+		}
+	}
+}
+
+func assertCommandFlagParity(t *testing.T, spec i18n.CommandSpec, fs *flag.FlagSet, scripts map[string]string) {
+	t.Helper()
+	if fs == nil {
+		t.Fatalf("did not capture FlagSet for %q", spec.Name)
+	}
+	specFlags := make(map[string]i18n.FlagSpec, len(spec.Flags))
+	for _, f := range spec.Flags {
+		specFlags[f.Name] = f
+	}
+	liveFlags := make(map[string]bool)
+	fs.VisitAll(func(f *flag.Flag) {
+		liveFlags[f.Name] = true
+		sf, ok := specFlags[f.Name]
+		if !ok {
+			t.Errorf("%s: registered flag --%s is missing from i18n.CommandSpec", spec.Name, f.Name)
+			return
+		}
+		bf, isBool := f.Value.(boolFlag)
+		actualBool := isBool && bf.IsBoolFlag()
+		if sf.IsBool != actualBool {
+			t.Errorf("%s: flag --%s IsBool=%v, live FlagSet bool=%v", spec.Name, f.Name, sf.IsBool, actualBool)
+		}
+		assertFlagInCompletionScripts(t, spec.Name, f.Name, scripts)
+	})
+	for name := range specFlags {
+		if !liveFlags[name] {
+			t.Errorf("%s: i18n.CommandSpec documents unknown flag --%s", spec.Name, name)
+		}
+	}
+}
+
+func assertFlagInCompletionScripts(t *testing.T, cmdName, flagName string, scripts map[string]string) {
+	t.Helper()
+	for shell, script := range scripts {
+		needle := "--" + flagName
+		if shell == "fish" {
+			needle = "-l " + flagName
+		}
+		if !strings.Contains(script, needle) {
+			t.Errorf("%s completion missing flag %q for %s", shell, needle, cmdName)
 		}
 	}
 }
