@@ -111,12 +111,18 @@ func TestListOpenPRsPagination(t *testing.T) {
 	defer srv.Close()
 
 	c := NewClientWithEndpoints("tok", srv.URL, srv.URL, srv.Client())
-	viewer, prs, err := c.ListOpenPRs(context.Background(), "", 0)
+	var progress []int
+	viewer, prs, err := c.ListOpenPRs(context.Background(), "", 0, func(loaded int) {
+		progress = append(progress, loaded)
+	})
 	if err != nil {
 		t.Fatalf("ListOpenPRs error: %v", err)
 	}
 	if viewer != "steven" || len(prs) != 2 {
 		t.Fatalf("viewer=%q len=%d", viewer, len(prs))
+	}
+	if len(progress) != 2 || progress[0] != 1 || progress[1] != 2 {
+		t.Fatalf("unexpected progress counts: %v", progress)
 	}
 	if len(prs[0].Checks) != 2 || prs[0].Checks[0].JobID != 222 || prs[0].Checks[1].Name != "codecov/patch" {
 		t.Fatalf("unexpected checks: %+v", prs[0].Checks)
@@ -158,30 +164,84 @@ func TestExtractCommitLogin(t *testing.T) {
 	}
 }
 
-func TestListOpenPRsFilterAndLimit(t *testing.T) {
-	var seenPageSizes []int
-	srv := newOpenPRsTestServer(t, &seenPageSizes)
+func TestListOpenPRsRepoSearch(t *testing.T) {
+	var (
+		gotQuery     string
+		gotPageSizes []int
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req graphQLRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode request: %v", err)
+			http.Error(w, "bad req", http.StatusBadRequest)
+			return
+		}
+		gotQuery, _ = req.Variables["q"].(string)
+		if ps, ok := req.Variables["pageSize"].(float64); ok {
+			gotPageSizes = append(gotPageSizes, int(ps))
+		}
+		_, _ = w.Write([]byte(`{
+			"data": {
+				"viewer": {"login": "steven"},
+				"search": {
+					"pageInfo": {"hasNextPage": false, "endCursor": ""},
+					"nodes": [
+						{},
+						{
+							"number": 20,
+							"state": "OPEN",
+							"title": "feat: beta",
+							"url": "https://github.com/org/beta/pull/20",
+							"mergeable": "MERGEABLE",
+							"updatedAt": "2026-12-20T12:00:00Z",
+							"baseRefName": "main",
+							"headRefName": "feat/beta",
+							"repository": {"nameWithOwner": "org/beta", "stargazerCount": 99},
+							"commits": {"nodes": []},
+							"comments": {"nodes": []},
+							"reviews": {"nodes": []},
+							"reviewThreads": {"nodes": []}
+						}
+					]
+				}
+			}
+		}`))
+	}))
 	defer srv.Close()
 
 	c := NewClientWithEndpoints("tok", srv.URL, srv.URL, srv.Client())
+	viewer, prs, err := c.ListOpenPRs(context.Background(), "ORG/BETA", 1, nil)
+	if err != nil {
+		t.Fatalf("ListOpenPRs filtered error: %v", err)
+	}
+	if viewer != "steven" || len(prs) != 1 || prs[0].Repo != "org/beta" {
+		t.Fatalf("unexpected filtered PRs: viewer=%q prs=%+v", viewer, prs)
+	}
+	if !strings.Contains(gotQuery, "is:pr is:open author:@me") || !strings.Contains(gotQuery, "repo:ORG/BETA") {
+		t.Fatalf("unexpected search query: %q", gotQuery)
+	}
+	if len(gotPageSizes) != 1 || gotPageSizes[0] != 1 {
+		t.Fatalf("expected server-side pageSize=1, got %v", gotPageSizes)
+	}
+}
 
-	t.Run("keeps full pageSize when repoFilter is set with small limit", func(t *testing.T) {
-		seenPageSizes = nil
-		_, prs, err := c.ListOpenPRs(context.Background(), "ORG/BETA", 1)
-		if err != nil {
-			t.Fatalf("ListOpenPRs filtered error: %v", err)
-		}
-		if len(prs) != 1 || prs[0].Repo != "org/beta" {
-			t.Fatalf("unexpected filtered PRs: %+v", prs)
-		}
-		if len(seenPageSizes) != 2 || seenPageSizes[0] != 40 {
-			t.Fatalf("expected pageSize=40 with repoFilter, got %v", seenPageSizes)
+func TestListOpenPRsValidationAndLimit(t *testing.T) {
+	t.Run("rejects malformed repoFilter", func(t *testing.T) {
+		c := NewClientWithEndpoints("tok", "http://127.0.0.1:0", "http://127.0.0.1:0", http.DefaultClient)
+		for _, bad := range []string{"only-owner", "a/b/c", "org/repo extra", "/repo", "owner/"} {
+			if _, _, err := c.ListOpenPRs(context.Background(), bad, 0, nil); err == nil {
+				t.Errorf("expected error for invalid repoFilter %q", bad)
+			}
 		}
 	})
 
 	t.Run("shrinks pageSize when repoFilter is empty and limit is small", func(t *testing.T) {
-		seenPageSizes = nil
-		_, prs, err := c.ListOpenPRs(context.Background(), "", 1)
+		var seenPageSizes []int
+		srv := newOpenPRsTestServer(t, &seenPageSizes)
+		defer srv.Close()
+
+		c := NewClientWithEndpoints("tok", srv.URL, srv.URL, srv.Client())
+		_, prs, err := c.ListOpenPRs(context.Background(), "", 1, nil)
 		if err != nil {
 			t.Fatalf("ListOpenPRs limited error: %v", err)
 		}

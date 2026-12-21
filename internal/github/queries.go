@@ -24,13 +24,7 @@ func extractJobID(rawURL string) int64 {
 	return id
 }
 
-const openPRsQuery = `
-query($cursor: String, $pageSize: Int!) {
-  viewer {
-    login
-    pullRequests(states: [OPEN], first: $pageSize, after: $cursor, orderBy: {field: UPDATED_AT, direction: DESC}) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
+const prListFields = `
         number
         state
         title
@@ -103,7 +97,27 @@ query($cursor: String, $pageSize: Int!) {
             }
           }
         }
-      }
+`
+
+const openPRsQuery = `
+query($cursor: String, $pageSize: Int!) {
+  viewer {
+    login
+    pullRequests(states: [OPEN], first: $pageSize, after: $cursor, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {` + prListFields + `      }
+    }
+  }
+}
+`
+
+const repoOpenPRsQuery = `
+query($q: String!, $cursor: String, $pageSize: Int!) {
+  viewer { login }
+  search(query: $q, type: ISSUE, first: $pageSize, after: $cursor) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      ... on PullRequest {` + prListFields + `      }
     }
   }
 }
@@ -411,18 +425,53 @@ func convertCheckNode(ctx gqlCheckNode) CheckContext {
 	}
 }
 
+const defaultOpenPRsPageSize = 40
+
 // ListOpenPRs fetches open PRs authored by the authenticated viewer, up to limit (0 = all).
-func (c *Client) ListOpenPRs(ctx context.Context, repoFilter string, limit int) (string, []PullRequest, error) {
+// When repoFilter is non-empty ("owner/repo"), a server-side search query is used instead of
+// paging through all open PRs. Optional onProgress is invoked after each fetched page.
+func (c *Client) ListOpenPRs(
+	ctx context.Context,
+	repoFilter string,
+	limit int,
+	onProgress func(loaded int),
+) (string, []PullRequest, error) {
+	cleanedRepo, err := validateRepoFilter(repoFilter)
+	if err != nil {
+		return "", nil, err
+	}
+	pageSize := defaultOpenPRsPageSize
+	if limit > 0 && limit < pageSize {
+		pageSize = limit
+	}
+	if cleanedRepo != "" {
+		return c.listRepoOpenPRs(ctx, cleanedRepo, limit, pageSize, onProgress)
+	}
+	return c.listAllOpenPRs(ctx, limit, pageSize, onProgress)
+}
+
+func validateRepoFilter(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	owner, repo, ok := strings.Cut(s, "/")
+	if !ok || owner == "" || repo == "" || strings.Contains(repo, "/") || strings.ContainsAny(s, " \t\r\n\"'") {
+		return "", fmt.Errorf("invalid repo filter %q (expected owner/repo)", raw)
+	}
+	return owner + "/" + repo, nil
+}
+
+func (c *Client) listAllOpenPRs(
+	ctx context.Context,
+	limit, pageSize int,
+	onProgress func(loaded int),
+) (string, []PullRequest, error) {
 	var (
 		viewerLogin string
 		prs         []PullRequest
 		cursor      *string
 	)
-	pageSize := 40
-	if repoFilter == "" && limit > 0 && limit < pageSize {
-		pageSize = limit
-	}
-
 	for {
 		vars := map[string]any{"pageSize": pageSize}
 		if cursor != nil {
@@ -445,15 +494,13 @@ func (c *Client) ListOpenPRs(ctx context.Context, repoFilter string, limit int) 
 		}
 		viewerLogin = resp.Viewer.Login
 		for _, node := range resp.Viewer.PullRequests.Nodes {
-			pr := convertPRNode(node, viewerLogin)
-			if repoFilter != "" && !strings.EqualFold(pr.Repo, repoFilter) {
-				continue
-			}
-			prs = append(prs, pr)
+			prs = append(prs, convertPRNode(node, viewerLogin))
 			if limit > 0 && len(prs) >= limit {
+				notifyProgress(onProgress, len(prs))
 				return viewerLogin, prs, nil
 			}
 		}
+		notifyProgress(onProgress, len(prs))
 		if !resp.Viewer.PullRequests.PageInfo.HasNextPage {
 			break
 		}
@@ -461,6 +508,65 @@ func (c *Client) ListOpenPRs(ctx context.Context, repoFilter string, limit int) 
 		cursor = &end
 	}
 	return viewerLogin, prs, nil
+}
+
+func (c *Client) listRepoOpenPRs(
+	ctx context.Context,
+	repoFilter string,
+	limit, pageSize int,
+	onProgress func(loaded int),
+) (string, []PullRequest, error) {
+	var (
+		viewerLogin string
+		prs         []PullRequest
+		cursor      *string
+	)
+	searchQuery := "is:pr is:open author:@me sort:updated-desc repo:" + repoFilter
+	for {
+		vars := map[string]any{"q": searchQuery, "pageSize": pageSize}
+		if cursor != nil {
+			vars["cursor"] = *cursor
+		}
+		var resp struct {
+			Viewer struct {
+				Login string `json:"login"`
+			} `json:"viewer"`
+			Search struct {
+				PageInfo struct {
+					HasNextPage bool   `json:"hasNextPage"`
+					EndCursor   string `json:"endCursor"`
+				} `json:"pageInfo"`
+				Nodes []gqlPRNode `json:"nodes"`
+			} `json:"search"`
+		}
+		if err := c.DoGraphQL(ctx, repoOpenPRsQuery, vars, &resp); err != nil {
+			return "", nil, err
+		}
+		viewerLogin = resp.Viewer.Login
+		for _, node := range resp.Search.Nodes {
+			if node.Number == 0 {
+				continue
+			}
+			prs = append(prs, convertPRNode(node, viewerLogin))
+			if limit > 0 && len(prs) >= limit {
+				notifyProgress(onProgress, len(prs))
+				return viewerLogin, prs, nil
+			}
+		}
+		notifyProgress(onProgress, len(prs))
+		if !resp.Search.PageInfo.HasNextPage {
+			break
+		}
+		end := resp.Search.PageInfo.EndCursor
+		cursor = &end
+	}
+	return viewerLogin, prs, nil
+}
+
+func notifyProgress(fn func(loaded int), loaded int) {
+	if fn != nil {
+		fn(loaded)
+	}
 }
 
 // GetPullRequest fetches rich details for a single PR including changed files and threads.

@@ -89,3 +89,26 @@ func TestProgressBar(t *testing.T) {
 		t.Fatalf("ProgressBar default width = %q", got)
 	}
 }
+
+func TestStatusLine(t *testing.T) {
+	var nonTTY bytes.Buffer
+	st := NewStatusLine(&nonTTY)
+	st.Update("Fetching...")
+	st.Clear()
+	if nonTTY.Len() != 0 {
+		t.Fatalf("expected no output on non-TTY writer, got %q", nonTTY.String())
+	}
+
+	var buf bytes.Buffer
+	active := &StatusLine{w: &buf, enabled: true}
+	active.Clear() // no-op before first Update
+	if buf.Len() != 0 {
+		t.Fatalf("expected empty buffer before Update, got %q", buf.String())
+	}
+	active.Update("Fetching open PRs... 40 loaded")
+	active.Clear()
+	want := "\r\x1b[2KFetching open PRs... 40 loaded\r\x1b[2K"
+	if buf.String() != want {
+		t.Fatalf("got %q, want %q", buf.String(), want)
+	}
+}

@@ -34,7 +34,12 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		return 1
 	}
 
-	viewer, prs, err := svc.ListOpenPRs(ctx, *repoFilter, *limit)
+	status := render.NewStatusLine(a.stderr)
+	status.Update("Fetching open PRs...")
+	viewer, prs, err := svc.ListOpenPRs(ctx, *repoFilter, *limit, func(loaded int) {
+		status.Update(fmt.Sprintf("Fetching open PRs... %d loaded", loaded))
+	})
+	status.Clear()
 	if err != nil {
 		a.errf("error fetching open PRs: %v\n", err)
 		return 1
