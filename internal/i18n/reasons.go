@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/751836594/gh-prloop/internal/render"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
@@ -15,7 +16,7 @@ func (b Bundle) FormatTriageReason(item triage.TriagedPR) string {
 // FormatTriageReasonForRole renders a human-friendly reason for author or reviewer mode.
 func (b Bundle) FormatTriageReasonForRole(role triage.Role, item triage.TriagedPR) string {
 	if !b.IsZH() {
-		return item.Reason
+		return formatENTriageReason(item)
 	}
 	if role == triage.RoleReviewer {
 		return formatZHReviewerReason(item)
@@ -28,10 +29,8 @@ func (b Bundle) FormatTriageReasonForRole(role triage.Role, item triage.TriagedP
 			return fmt.Sprintf("与目标分支 %s 存在合并冲突", item.PR.BaseRef)
 		}
 		return "存在合并冲突"
-	case triage.BucketApprovedCIFail:
-		return fmt.Sprintf("已审批，但有 %d 项 CI 失败%s（请勿盲目强推）", max(1, len(item.FailingChecks)), formatZHCheckList(item.FailingChecks))
-	case triage.BucketCIFailed:
-		return fmt.Sprintf("有 %d 项 CI 失败%s", max(1, len(item.FailingChecks)), formatZHCheckList(item.FailingChecks))
+	case triage.BucketApprovedCIFail, triage.BucketCIFailed:
+		return formatZHCIFailReason(item.FailingChecks)
 	case triage.BucketApproved:
 		return "已获审批，随时可合并"
 	case triage.BucketAwaitingReReview:
@@ -39,6 +38,29 @@ func (b Bundle) FormatTriageReasonForRole(role triage.Role, item triage.TriagedP
 	default:
 		return "状态干净，等待评审"
 	}
+}
+
+func formatENTriageReason(item triage.TriagedPR) string {
+	if item.Bucket != triage.BucketCIFailed && item.Bucket != triage.BucketApprovedCIFail {
+		return item.Reason
+	}
+	if len(item.FailingChecks) == 0 {
+		return item.Reason
+	}
+	if len(item.FailingChecks) == 1 {
+		return "failing check: " + render.CleanCheckLabel(item.FailingChecks[0])
+	}
+	return fmt.Sprintf("%d failing checks%s", len(item.FailingChecks), formatENCheckList(item.FailingChecks))
+}
+
+func formatZHCIFailReason(checks []string) string {
+	if len(checks) == 0 {
+		return "存在失败的 CI 检查"
+	}
+	if len(checks) == 1 {
+		return "CI 失败：" + render.CleanCheckLabel(checks[0])
+	}
+	return fmt.Sprintf("%d 项 CI 失败%s", len(checks), formatZHCheckList(checks))
 }
 
 func formatZHReviewerReason(item triage.TriagedPR) string {
@@ -61,10 +83,8 @@ func formatZHReviewerReason(item triage.TriagedPR) string {
 			return fmt.Sprintf("与目标分支 %s 存在合并冲突（需作者 rebase）", item.PR.BaseRef)
 		}
 		return "存在合并冲突（需作者 rebase）"
-	case triage.BucketApprovedCIFail:
-		return fmt.Sprintf("你已审批，但有 %d 项 CI 失败%s", max(1, len(item.FailingChecks)), formatZHCheckList(item.FailingChecks))
-	case triage.BucketCIFailed:
-		return fmt.Sprintf("有 %d 项 CI 失败%s", max(1, len(item.FailingChecks)), formatZHCheckList(item.FailingChecks))
+	case triage.BucketApprovedCIFail, triage.BucketCIFailed:
+		return formatZHCIFailReason(item.FailingChecks)
 	case triage.BucketApproved:
 		return "你已审批，随时可合并"
 	case triage.BucketAwaitingReReview:
@@ -124,10 +144,26 @@ func formatZHCheckList(checks []string) string {
 	if len(checks) == 0 {
 		return ""
 	}
-	if len(checks) <= maxPreview {
-		return "：" + strings.Join(checks, "、")
+	cleaned := make([]string, 0, min(len(checks), maxPreview))
+	for _, ch := range checks[:min(len(checks), maxPreview)] {
+		cleaned = append(cleaned, render.CleanCheckLabel(ch))
 	}
-	return fmt.Sprintf("：%s（另有 %d 项）", strings.Join(checks[:maxPreview], "、"), len(checks)-maxPreview)
+	if len(checks) <= maxPreview {
+		return "：" + strings.Join(cleaned, "、")
+	}
+	return fmt.Sprintf("：%s（另有 %d 项）", strings.Join(cleaned, "、"), len(checks)-maxPreview)
+}
+
+func formatENCheckList(checks []string) string {
+	const maxPreview = 2
+	cleaned := make([]string, 0, min(len(checks), maxPreview))
+	for _, ch := range checks[:min(len(checks), maxPreview)] {
+		cleaned = append(cleaned, render.CleanCheckLabel(ch))
+	}
+	if len(checks) <= maxPreview {
+		return ": " + strings.Join(cleaned, ", ")
+	}
+	return fmt.Sprintf(": %s (+%d more)", strings.Join(cleaned, ", "), len(checks)-maxPreview)
 }
 
 // FormatDeltaHeadline renders a concise transition label placed beside the PR ref in `inbox --changes`.

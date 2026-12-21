@@ -54,23 +54,31 @@ gh prloop inbox --ignore-bots custom-ci-bot --json
 
 Example output:
 ```text
-gh-prloop inbox  @you (18 open PRs)
-  ACTION_REQUIRED: 1  |  CONFLICTING: 1  |  CI_FAILED: 0  |  APPROVED_CI_FAIL: 1  |  APPROVED: 5  |  AWAITING_RE_REVIEW: 3  |  WAITING_REVIEW: 7
+╭─ gh-prloop inbox ─────────────────────────────────────────────────────── @you · 18 open PRs
+│  ● ACTION_REQUIRED 1   ● CONFLICTING 1          ○ CI_FAILED 0         ● APPROVED_CI_FAIL 1
+│  ● APPROVED 5          ● AWAITING_RE_REVIEW 3   ○ WAITING_REVIEW 7
+╰────────────────────────────────────────────────────────────────────────────────────────────
 
-● ACTION_REQUIRED — unaddressed human feedback (1)
-  owner/project#142                           fix(oauth): handle slash in token68 header
-    ↳ new feedback from @maintainer on src/oauth.ts  https://github.com/owner/project/pull/142
-      "Please also add a test case for trailing padding characters."
+── ● ACTION_REQUIRED (1)  unaddressed human feedback ───────────────────────────────
 
-● CONFLICTING — rebase needed (1)
-  owner/other#88                              feat: add structured retry backoff
-    ↳ merge conflicts against main  https://github.com/owner/other/pull/88
+  owner/project#142  fix(oauth): handle slash in token68 header
+  ├─ new feedback from @maintainer on src/oauth.ts
+  │  "Please also add a test case for trailing padding characters."
+  └─ https://github.com/owner/project/pull/142
 
-● APPROVED_CI_FAIL — approved with failing CI (check before pushing) (1)
-  owner/service#305                           fix: avoid nil dereference in worker pool
-    ↳ approved, but 1 CI check(s) failing (do not force-push blindly)  https://github.com/owner/service/pull/305
+── ● CONFLICTING (1)  rebase needed ────────────────────────────────────────────────
 
-(15 approved / awaiting-review PRs hidden; pass --all to view)
+  owner/other#88  feat: add structured retry backoff
+  ├─ merge conflicts against main
+  └─ https://github.com/owner/other/pull/88
+
+── ● APPROVED_CI_FAIL (1)  approved with failing CI — check before pushing ─────────
+
+  owner/service#305  fix: avoid nil dereference in worker pool
+  ├─ failing check: Test Builds / windows-latest
+  └─ https://github.com/owner/service/pull/305
+
+  15 approved / awaiting-review PRs hidden · pass --all to view
 ```
 
 Buckets:

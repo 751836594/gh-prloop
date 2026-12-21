@@ -34,16 +34,68 @@ func TestDisplayWidthAndPadding(t *testing.T) {
 	if got := PadRight("abcdef", 4); got != "abcdef" {
 		t.Fatalf("PadRight wider = %q", got)
 	}
+	if got := PadLeft("42", 5); got != "   42" {
+		t.Fatalf("PadLeft = %q", got)
+	}
+	if got := PadLeft("abcdef", 4); got != "abcdef" {
+		t.Fatalf("PadLeft wider = %q", got)
+	}
 
 	if got := TruncateWidth("  中文标题测试字符串  ", 9); got != "中文标题…" {
 		t.Fatalf("TruncateWidth CJK = %q, want 中文标题…", got)
+	}
+	if got := TruncateWidth("synchronize HTTPServer Start and Stop access to process and logWriter", 55); got != "synchronize HTTPServer Start and Stop access to…" {
+		t.Fatalf("TruncateWidth word boundary = %q", got)
 	}
 	if got := TruncateWidth("short", 10); got != "short" {
 		t.Fatalf("TruncateWidth short = %q", got)
 	}
 }
 
-func TestHeaderCardAndSectionDivider(t *testing.T) {
+func TestWrapTextAndFormatIntCommas(t *testing.T) {
+	lines := WrapText("alpha beta gamma delta epsilon zeta", 16)
+	if len(lines) < 2 {
+		t.Fatalf("expected wrapped lines, got %v", lines)
+	}
+	for _, l := range lines {
+		if DisplayWidth(l) > 16 {
+			t.Errorf("wrapped line %q exceeds width 16", l)
+		}
+	}
+
+	hard := WrapText("aaaaaaaaaaaaaaaaaaaaaaaaa", 12)
+	if len(hard) != 3 {
+		t.Fatalf("expected unbreakable token split into 3 lines, got %v", hard)
+	}
+	tabbed := WrapText("Error Trace:\t/home/runner/work/repo/pkg/index_test.go:163", 50)
+	if len(tabbed) != 2 || tabbed[0] != "Error Trace:" || tabbed[1] != "/home/runner/work/repo/pkg/index_test.go:163" {
+		t.Fatalf("expected tab break to keep path intact, got %q", tabbed)
+	}
+	if WrapText("   ", 20) != nil {
+		t.Fatal("blank WrapText should return nil")
+	}
+
+	for _, tc := range []struct {
+		in   int
+		want string
+	}{
+		{0, "0"},
+		{1, "1"},
+		{999, "999"},
+		{1000, "1,000"},
+		{4880, "4,880"},
+		{41235, "41,235"},
+		{1234567, "1,234,567"},
+		{-12345, "-12,345"},
+		{-42, "-42"},
+	} {
+		if got := FormatIntCommas(tc.in); got != tc.want {
+			t.Errorf("FormatIntCommas(%d) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestHeaderCardMetricGridAndSectionDivider(t *testing.T) {
 	plain := Style{Color: false}
 	card := HeaderCard(plain, "gh-prloop ci", "11 PR · 11 项失败检查", []Metric{
 		{Label: "回归", Count: 0, Color: plain.Red},
@@ -55,6 +107,20 @@ func TestHeaderCardAndSectionDivider(t *testing.T) {
 	}
 	if DisplayWidth(lines[0]) != DefaultRuleWidth || DisplayWidth(lines[2]) != DefaultRuleWidth {
 		t.Fatalf("card top/bottom widths = %d/%d, want %d:\n%s", DisplayWidth(lines[0]), DisplayWidth(lines[2]), DefaultRuleWidth, card)
+	}
+
+	grid := FormatMetricGrid(plain, [][]Metric{
+		{
+			{Label: "待处理", Count: 1, Color: plain.Red},
+			{Label: "有冲突", Count: 0, Color: plain.Yellow},
+		},
+		{
+			{Label: "已审批", Count: 14, Color: plain.Green},
+			{Label: "待评审", Count: 144, Color: plain.Dim, Passive: true},
+		},
+	})
+	if len(grid) != 2 || !strings.Contains(grid[0], "● 待处理 1") || !strings.Contains(grid[0], "○ 有冲突 0") || !strings.Contains(grid[1], "○ 待评审 144") {
+		t.Fatalf("unexpected metric grid: %q", grid)
 	}
 
 	noMeta := HeaderCardLines(plain, "title", "", nil)

@@ -52,25 +52,33 @@ gh prloop inbox --cache 60s --bucket ACTION_REQUIRED
 gh prloop inbox --ignore-bots custom-ci-bot --json
 ```
 
-示例输出：
+示例输出（`gh prloop --lang zh`）：
 ```text
-gh-prloop inbox  @you (18 open PRs)
-  ACTION_REQUIRED: 1  |  CONFLICTING: 1  |  CI_FAILED: 0  |  APPROVED_CI_FAIL: 1  |  APPROVED: 5  |  AWAITING_RE_REVIEW: 3  |  WAITING_REVIEW: 7
+╭─ gh-prloop inbox ───────────────────────────────────────────── @you · 18 个 Open PR
+│  ● 待处理 1      ● 有冲突 1      ○ CI 失败 0      ● 已批 CI 挂 1
+│  ● 已审批 5      ● 待复审 3      ○ 待评审 7
+╰───────────────────────────────────────────────────────────────────────────────────
 
-● ACTION_REQUIRED — unaddressed human feedback (1)
-  owner/project#142                           fix(oauth): handle slash in token68 header
-    ↳ new feedback from @maintainer on src/oauth.ts  https://github.com/owner/project/pull/142
-      "Please also add a test case for trailing padding characters."
+── ● 待处理反馈 (1)  有未回复的人类评审意见 ────────────────────────────────────────
 
-● CONFLICTING — rebase needed (1)
-  owner/other#88                              feat: add structured retry backoff
-    ↳ merge conflicts against main  https://github.com/owner/other/pull/88
+  owner/project#142  fix(oauth): handle slash in token68 header
+  ├─ @maintainer 在 src/oauth.ts 留下新评审意见
+  │  "Please also add a test case for trailing padding characters."
+  └─ https://github.com/owner/project/pull/142
 
-● APPROVED_CI_FAIL — approved with failing CI (check before pushing) (1)
-  owner/service#305                           fix: avoid nil dereference in worker pool
-    ↳ approved, but 1 CI check(s) failing (do not force-push blindly)  https://github.com/owner/service/pull/305
+── ● 合并冲突 (1)  需要 rebase 解决冲突 ────────────────────────────────────────────
 
-(15 approved / awaiting-review PRs hidden; pass --all to view)
+  owner/other#88  feat: add structured retry backoff
+  ├─ 与目标分支 main 存在合并冲突
+  └─ https://github.com/owner/other/pull/88
+
+── ● 已审批但 CI 失败 (1)  先排查是否为偶发波动，切勿盲目 force-push ───────────────
+
+  owner/service#305  fix: avoid nil dereference in worker pool
+  ├─ CI 失败：Test Builds / windows-latest
+  └─ https://github.com/owner/service/pull/305
+
+  已隐藏 15 个已审批 / 等待评审 PR · 加 --all 查看全部
 ```
 
 分诊分组说明：

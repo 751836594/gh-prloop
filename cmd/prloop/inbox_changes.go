@@ -220,7 +220,7 @@ func (a *app) renderDeltaItem(ch triage.PRDelta, st render.Style, tr i18n.Bundle
 		if ch.URL == "" {
 			prefix = "└─"
 		}
-		a.outf("  %s %s\n", st.Dim(prefix), render.TruncateWidth(ch.Title, 80))
+		a.outf("  %s %s\n", st.Dim(prefix), render.TruncateWidth(ch.Title, render.DefaultRuleWidth-5))
 	}
 	if ch.URL != "" {
 		a.outf("  %s %s\n", st.Dim("└─"), st.Dim(ch.URL))

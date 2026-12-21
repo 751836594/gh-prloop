@@ -71,7 +71,7 @@ func (a *app) runAckList(dir string, extraArgs int, jsonOut bool, style render.S
 		keyW = max(keyW, render.DisplayWidth(k))
 	}
 	sort.Strings(keys)
-	a.outstr(render.HeaderCardLines(style, "gh-prloop ack", tr.AckListHeader(len(keys)), nil))
+	a.outstr(render.HeaderCardLines(style, "gh-prloop ack", tr.AckListHeader(len(keys)), []string{style.Dim(tr.AckListSubtitle())}))
 	a.outln()
 	tsLabel := tr.AckListTimestampLabel()
 	for i, k := range keys {
@@ -82,7 +82,7 @@ func (a *app) runAckList(dir string, extraArgs int, jsonOut bool, style render.S
 		a.outf("  %s %s  %s\n",
 			style.Dim(branch),
 			style.Bold(render.PadRight(k, keyW)),
-			style.Dim(tsLabel+" "+st.Acks[k].UTC().Format(time.RFC3339)),
+			style.Dim(tsLabel+" "+st.Acks[k].UTC().Format("2006-01-02 15:04 UTC")),
 		)
 	}
 	return 0

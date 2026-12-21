@@ -708,6 +708,14 @@ func (b Bundle) AckListHeader(count int) string {
 	return fmt.Sprintf("%d locally acknowledged PR(s)", count)
 }
 
+// AckListSubtitle returns the concise description line inside the `ack --list` header card.
+func (b Bundle) AckListSubtitle() string {
+	if b.IsZH() {
+		return "本地静默记录 · 有新人类动态时自动恢复提醒"
+	}
+	return "Locally silenced PRs · automatically resurface on new human activity"
+}
+
 // AckListTimestampLabel returns the timestamp prefix for `ack --list`.
 func (b Bundle) AckListTimestampLabel() string {
 	if b.IsZH() {

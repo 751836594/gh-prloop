@@ -3,6 +3,7 @@ package render
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -12,11 +13,12 @@ const DefaultRuleWidth = 84
 
 var ansiSeqRe = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 
-// Metric represents a single labeled count inside a dashboard summary strip.
+// Metric represents a single labeled count inside a dashboard summary strip or grid.
 type Metric struct {
-	Label string
-	Count int
-	Color func(string) string
+	Label   string
+	Count   int
+	Color   func(string) string
+	Passive bool
 }
 
 // StripANSI removes ANSI CSI escape sequences from s.
@@ -79,40 +81,198 @@ func PadRight(s string, width int) string {
 	return s + strings.Repeat(" ", width-w)
 }
 
-// TruncateWidth collapses whitespace and truncates s to fit within maxCols terminal columns.
+// PadLeft pads s on the left with ASCII spaces until its display width reaches width.
+func PadLeft(s string, width int) string {
+	w := DisplayWidth(s)
+	if w >= width {
+		return s
+	}
+	return strings.Repeat(" ", width-w) + s
+}
+
+// TruncateWidth collapses whitespace and truncates s to fit within maxCols terminal columns,
+// backtracking to the nearest word boundary for ASCII prose when doing so keeps at least half the budget.
 func TruncateWidth(s string, maxCols int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if maxCols <= 3 || DisplayWidth(s) <= maxCols {
 		return s
 	}
-	var b strings.Builder
-	cols := 0
 	limit := maxCols - 1 // reserve 1 column for "…"
-	for _, r := range s {
+	runes := []rune(s)
+	cols := 0
+	cutIdx := 0
+	lastSpaceIdx := -1
+	lastSpaceCols := 0
+
+	for i, r := range runes {
 		rw := runeDisplayWidth(r)
 		if cols+rw > limit {
+			cutIdx = i
 			break
 		}
-		b.WriteRune(r)
+		if r == ' ' {
+			lastSpaceIdx = i
+			lastSpaceCols = cols
+		}
+		cols += rw
+		cutIdx = i + 1
+	}
+
+	if cutIdx < len(runes) && isASCIIWordRune(runes[cutIdx]) && lastSpaceIdx > 0 && lastSpaceCols >= limit/2 {
+		cutIdx = lastSpaceIdx
+	}
+	trimmed := strings.TrimRight(string(runes[:cutIdx]), " ,;:-(")
+	return trimmed + "…"
+}
+
+func isASCIIWordRune(r rune) bool {
+	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_'
+}
+
+// WrapText soft-wraps s into lines fitting within maxCols terminal columns,
+// normalizing tabs to two spaces, breaking on spaces when possible, and cleanly splitting unbreakable tokens.
+func WrapText(s string, maxCols int) []string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "\t", "  "))
+	if s == "" {
+		return nil
+	}
+	if maxCols < 12 || DisplayWidth(s) <= maxCols {
+		return []string{s}
+	}
+	runes := []rune(s)
+	var lines []string
+	for len(runes) > 0 {
+		chunk, rest := takeWrappedLine(runes, maxCols)
+		lines = append(lines, chunk)
+		runes = trimLeadingSpaces(rest)
+	}
+	return lines
+}
+
+func takeWrappedLine(runes []rune, maxCols int) (line string, rest []rune) {
+	cols := 0
+	lastSpace := -1
+	for i, r := range runes {
+		rw := runeDisplayWidth(r)
+		if cols+rw > maxCols {
+			if lastSpace > 0 {
+				return strings.TrimRight(string(runes[:lastSpace]), " "), runes[lastSpace+1:]
+			}
+			if i == 0 {
+				return string(runes[:1]), runes[1:]
+			}
+			return string(runes[:i]), runes[i:]
+		}
+		if r == ' ' {
+			lastSpace = i
+		}
 		cols += rw
 	}
-	b.WriteRune('…')
+	return strings.TrimRight(string(runes), " "), nil
+}
+
+func trimLeadingSpaces(runes []rune) []rune {
+	i := 0
+	for i < len(runes) && runes[i] == ' ' {
+		i++
+	}
+	return runes[i:]
+}
+
+// FormatIntCommas formats an integer with ASCII comma thousands separators (e.g. 41235 -> "41,235").
+func FormatIntCommas(n int) string {
+	neg := n < 0
+	raw := strconv.Itoa(n)
+	if neg {
+		raw = raw[1:]
+	}
+	if len(raw) <= 3 {
+		if neg {
+			return "-" + raw
+		}
+		return raw
+	}
+	var b strings.Builder
+	if neg {
+		b.WriteByte('-')
+	}
+	lead := len(raw) % 3
+	if lead == 0 {
+		lead = 3
+	}
+	b.WriteString(raw[:lead])
+	for i := lead; i < len(raw); i += 3 {
+		b.WriteByte(',')
+		b.WriteString(raw[i : i+3])
+	}
 	return b.String()
 }
 
 // FormatMetricStrip renders a compact horizontal strip of labeled counters.
-// Active (non-zero) counts use their accent color; zero counts render dimmed.
+// Active (non-zero, non-passive) counts use their accent color; zero/passive counts render dimmed.
 func FormatMetricStrip(st Style, metrics []Metric) string {
 	parts := make([]string, 0, len(metrics))
 	for _, m := range metrics {
 		txt := fmt.Sprintf("%s %d", m.Label, m.Count)
-		if m.Count > 0 && m.Color != nil {
+		if m.Count > 0 && !m.Passive && m.Color != nil {
 			parts = append(parts, m.Color(txt))
 			continue
 		}
 		parts = append(parts, st.Dim(txt))
 	}
 	return strings.Join(parts, st.Dim("  ·  "))
+}
+
+// FormatMetricGrid renders multi-row labeled metrics aligned in vertical columns with ●/○ status dots.
+func FormatMetricGrid(st Style, rows [][]Metric) []string {
+	if len(rows) == 0 {
+		return nil
+	}
+	maxCols := 0
+	for _, row := range rows {
+		maxCols = max(maxCols, len(row))
+	}
+	rendered := make([][]string, len(rows))
+	colW := make([]int, maxCols)
+	for r, row := range rows {
+		rendered[r] = make([]string, len(row))
+		for c, m := range row {
+			cell := formatGridMetricCell(st, m)
+			rendered[r][c] = cell
+			colW[c] = max(colW[c], DisplayWidth(cell))
+		}
+	}
+
+	gap := 3
+	totalWidth := 3 + (maxCols-1)*gap
+	for _, w := range colW {
+		totalWidth += w
+	}
+	if totalWidth > DefaultRuleWidth {
+		gap = 2
+	}
+
+	out := make([]string, 0, len(rows))
+	for _, row := range rendered {
+		var b strings.Builder
+		for c, cell := range row {
+			if c < len(row)-1 {
+				b.WriteString(PadRight(cell, colW[c]+gap))
+			} else {
+				b.WriteString(cell)
+			}
+		}
+		out = append(out, b.String())
+	}
+	return out
+}
+
+func formatGridMetricCell(st Style, m Metric) string {
+	txt := fmt.Sprintf("%s %d", m.Label, m.Count)
+	if m.Count > 0 && !m.Passive && m.Color != nil {
+		return m.Color("● " + txt)
+	}
+	return st.Dim("○ " + txt)
 }
 
 // HeaderCard renders an open-right rounded header card with a single metric strip line.
