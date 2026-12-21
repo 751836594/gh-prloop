@@ -61,7 +61,7 @@ func (a *app) runCIFailed(
 		effectiveCacheTTL = cacheTTL
 	}
 
-	fetched, code := a.fetchInboxPRs(ctx, repoFilter, limit, effectiveCacheTTL, tr)
+	fetched, code := a.fetchInboxPRs(ctx, triage.RoleAuthor, repoFilter, limit, effectiveCacheTTL, tr)
 	if code != 0 {
 		return code
 	}

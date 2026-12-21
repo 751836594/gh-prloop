@@ -42,6 +42,7 @@ Authentication uses `GH_TOKEN`, `GITHUB_TOKEN`, or automatically falls back to y
 ### 1. Triage your open PR inbox (bot noise filtered)
 ```bash
 gh prloop                    # Show only actionable PRs + approved-with-CI-fail warnings
+gh prloop inbox --role reviewer  # Reviewer/maintainer mode: triage PRs requesting your review
 gh prloop inbox --changes    # Show changes since the previous snapshot (merged, new feedback, conflicts, CI)
 gh prloop inbox --all        # Show every bucket including waiting/approved PRs
 gh prloop inbox --verbose    # Show full unaddressed feedback bodies for ACTION_REQUIRED PRs
@@ -120,7 +121,7 @@ gh prloop stats
 gh prloop stats --json
 ```
 
-Run `gh prloop <command> --help` to see all flags (`--lang`, `--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--file`, `--max-diff-lines`, etc.).
+Run `gh prloop <command> --help` to see all flags (`--lang`, `--role`, `--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--anchors=false`, `--file`, `--max-diff-lines`, etc.).
 
 ### Language selection (`en` / `zh` / `auto`)
 Switch terminal output between English (default) and Simplified Chinese using `--lang`, the `GH_PRLOOP_LANG` environment variable, or `"lang"` in `config.json` (priority: `--lang` > `GH_PRLOOP_LANG` > `config.json` > `en`):

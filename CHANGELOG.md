@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Add dual-role inbox support via `gh prloop inbox --role reviewer` (fetches `review-requested:@me`, triages fresh review requests and post-review author updates into `ACTION_REQUIRED`, separates drafts / waiting-on-author PRs, and isolates reviewer cache and `--changes` snapshots from author queues).
 - Automatically extract `file:line(-end)` / `#L` references and GitHub blob line links from unaddressed comments in `gh prloop pack` and embed matching diff context snippets inline without dumping the full PR diff (disable with `--anchors=false`).
 - Diagnose non-GitHub Actions checks (CodeQL, Codecov, CircleCI, Vercel, etc.) by extracting GraphQL `CheckRun` output (`title`, `summary`, `annotations` with `file:line`) and `StatusContext.description`, with automatic fallback when Actions logs are unavailable or empty.
 - Add bilingual terminal UI language selection (`--lang en|zh|auto`, `GH_PRLOOP_LANG`, and `"lang"` in `~/.config/gh-prloop/config.json`) across `inbox`, `inbox --changes`, `ci`, `stats`, `ack`, and `help` while keeping `--json` and `pack` output stable.

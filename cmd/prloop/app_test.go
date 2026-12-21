@@ -16,17 +16,19 @@ import (
 )
 
 type fakeService struct {
-	viewer     string
-	openPRs    []github.PullRequest
-	listCalls  int
-	pr         github.PullRequest
-	prsByRef   map[string]github.PullRequest
-	prErrByRef map[string]error
-	jobLogs    map[int64]string
-	diff       string
-	diffErr    error
-	stats      github.UserStats
-	err        error
+	viewer      string
+	openPRs     []github.PullRequest
+	reviewPRs   []github.PullRequest
+	listCalls   int
+	reviewCalls int
+	pr          github.PullRequest
+	prsByRef    map[string]github.PullRequest
+	prErrByRef  map[string]error
+	jobLogs     map[int64]string
+	diff        string
+	diffErr     error
+	stats       github.UserStats
+	err         error
 }
 
 func (f *fakeService) ListOpenPRs(_ context.Context, _ string, _ int, onProgress func(int)) (string, []github.PullRequest, error) {
@@ -35,6 +37,14 @@ func (f *fakeService) ListOpenPRs(_ context.Context, _ string, _ int, onProgress
 		onProgress(len(f.openPRs))
 	}
 	return f.viewer, f.openPRs, f.err
+}
+
+func (f *fakeService) ListReviewRequestedPRs(_ context.Context, _ string, _ int, onProgress func(int)) (string, []github.PullRequest, error) {
+	f.reviewCalls++
+	if f.err == nil && onProgress != nil {
+		onProgress(len(f.reviewPRs))
+	}
+	return f.viewer, f.reviewPRs, f.err
 }
 
 func (f *fakeService) GetPullRequest(_ context.Context, ref github.PRRef) (string, github.PullRequest, error) {
@@ -1125,4 +1135,58 @@ func TestAppExternalCheckDiagnostics(t *testing.T) {
 		"Actions fallback",
 		"pkg/auth.go:10: unused var",
 	)
+}
+
+func TestAppInboxReviewerRole(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	svc := &fakeService{
+		viewer: "reviewer",
+		openPRs: []github.PullRequest{
+			{Repo: "org/mine", Number: 1, Title: "my authored PR", Author: "reviewer", Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0},
+		},
+		reviewPRs: []github.PullRequest{
+			{
+				Repo: "org/team", Number: 55, Title: "feat: rate limiter", Author: "alice",
+				URL: "https://github.com/org/team/pull/55", Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0,
+			},
+			{
+				Repo: "org/team", Number: 56, Title: "wip: draft refactor", Author: "bob",
+				URL: "https://github.com/org/team/pull/56", IsDraft: true, Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0,
+			},
+		},
+	}
+
+	h := newTestHarness(svc, nil)
+	h.app.configDir = func() (string, error) { return dir, nil }
+
+	// Invalid --role returns exit code 2.
+	if code := h.app.run(context.Background(), []string{"inbox", "--role", "owner"}); code != 2 {
+		t.Fatalf("invalid --role code=%d, want 2", code)
+	}
+
+	// Reviewer inbox shows requested PRs with author tag in English & Chinese, isolated from author cache/snapshots.
+	if code := h.app.run(context.Background(), []string{"inbox", "--role", "reviewer", "--cache", "60s", "--no-color"}); code != 0 {
+		t.Fatalf("reviewer inbox code=%d err=%q", code, h.stderr.String())
+	}
+	assertContainsAll(t, h.stdout.String(), "gh-prloop inbox (reviewer)", "org/team#55", "(@alice)", "initial review requested by @alice")
+	if svc.reviewCalls != 1 || svc.listCalls != 0 {
+		t.Fatalf("expected reviewCalls=1 listCalls=0, got %d/%d", svc.reviewCalls, svc.listCalls)
+	}
+
+	// Author inbox does NOT reuse reviewer cache key.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--cache", "60s", "--all", "--no-color"}); code != 0 {
+		t.Fatalf("author inbox code=%d err=%q", code, h.stderr.String())
+	}
+	if svc.listCalls != 1 || !strings.Contains(h.stdout.String(), "org/mine#1") {
+		t.Fatalf("expected separate author fetch, listCalls=%d out:\n%s", svc.listCalls, h.stdout.String())
+	}
+
+	// Chinese reviewer inbox + --changes baseline use reviewer title.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--role", "reviewer", "--changes", "--lang", "zh", "--no-color"}); code != 0 {
+		t.Fatalf("zh reviewer changes code=%d err=%q", code, h.stderr.String())
+	}
+	assertContainsAll(t, h.stdout.String(), "gh-prloop changes · 审稿视图", "已保存基线快照")
 }

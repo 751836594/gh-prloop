@@ -38,6 +38,7 @@ gh prloop inbox --verbose
 Use targeted flags when the user mentions a specific repo, bucket, has a large PR backlog (100+ open PRs), or wants structured output:
 
 ```bash
+gh prloop inbox --role reviewer --verbose         # Reviewer/maintainer mode: triage review-requested:@me PRs
 gh prloop inbox --changes                         # Show changes since the previous snapshot (merged, feedback, conflicts)
 gh prloop inbox --repo owner/a,owner/b --verbose  # Fast server-side multi-repo GitHub search
 gh prloop inbox --cache 60s --verbose             # Reuse local PR snapshot across consecutive bucket checks

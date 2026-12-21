@@ -24,6 +24,7 @@ func (b Bundle) Usage() string {
 
 常用示例:
   gh prloop --lang zh                        # 中文界面查看待处理 PR
+  gh prloop inbox --role reviewer --lang zh  # 审稿人视图：查看请求我评审的 Open PR
   gh prloop inbox --changes --lang zh        # 对比上次快照的增量变更（合并/新反馈/冲突/CI）
   gh prloop inbox --all --verbose            # 查看全部分桶及完整评审留言
   gh prloop ci                               # 诊断当前分支关联的 PR
@@ -53,6 +54,7 @@ Commands:
 
 Examples:
   gh prloop                                  # Show actionable open PRs
+  gh prloop inbox --role reviewer            # Reviewer mode: triage PRs requesting your review
   gh prloop inbox --changes                  # Show what changed since the last snapshot (merged, feedback, conflicts)
   gh prloop inbox --all --verbose            # Show every bucket with full feedback previews
   gh prloop ci                               # Diagnose current branch's PR
@@ -70,6 +72,23 @@ Language:
 
 // FetchingStatus returns the transient TTY status line while paginating open PRs.
 func (b Bundle) FetchingStatus(loaded int) string {
+	return b.FetchingStatusForRole(triage.RoleAuthor, loaded)
+}
+
+// FetchingStatusForRole returns the transient TTY status line for author or reviewer inbox paging.
+func (b Bundle) FetchingStatusForRole(role triage.Role, loaded int) string {
+	if role == triage.RoleReviewer {
+		if b.IsZH() {
+			if loaded <= 0 {
+				return "正在拉取待评审 PR..."
+			}
+			return fmt.Sprintf("正在拉取待评审 PR... 已加载 %d 个", loaded)
+		}
+		if loaded <= 0 {
+			return "Fetching review-requested PRs..."
+		}
+		return fmt.Sprintf("Fetching review-requested PRs... %d loaded", loaded)
+	}
 	if b.IsZH() {
 		if loaded <= 0 {
 			return "正在拉取 Open PR..."
@@ -80,6 +99,28 @@ func (b Bundle) FetchingStatus(loaded int) string {
 		return "Fetching open PRs..."
 	}
 	return fmt.Sprintf("Fetching open PRs... %d loaded", loaded)
+}
+
+// InboxTitle returns the header card title for the inbox dashboard.
+func (b Bundle) InboxTitle(role triage.Role) string {
+	if role == triage.RoleReviewer {
+		if b.IsZH() {
+			return "gh-prloop inbox · 审稿视图"
+		}
+		return "gh-prloop inbox (reviewer)"
+	}
+	return "gh-prloop inbox"
+}
+
+// ChangesTitle returns the header card title for `inbox --changes`.
+func (b Bundle) ChangesTitle(role triage.Role) string {
+	if role == triage.RoleReviewer {
+		if b.IsZH() {
+			return "gh-prloop changes · 审稿视图"
+		}
+		return "gh-prloop changes (reviewer)"
+	}
+	return "gh-prloop changes"
 }
 
 // OpenPRsCount formats an open PR count for headers.
@@ -133,6 +174,14 @@ func (b Bundle) BucketShortLabel(bucket triage.Bucket) string {
 
 // BucketHeading returns the localized section title and subtitle for a triage bucket.
 func (b Bundle) BucketHeading(bucket triage.Bucket) (title, subtitle string) {
+	return b.BucketHeadingForRole(triage.RoleAuthor, bucket)
+}
+
+// BucketHeadingForRole returns the localized section title and subtitle tailored to author or reviewer mode.
+func (b Bundle) BucketHeadingForRole(role triage.Role, bucket triage.Bucket) (title, subtitle string) {
+	if role == triage.RoleReviewer {
+		return b.reviewerBucketHeading(bucket)
+	}
 	if b.IsZH() {
 		switch bucket {
 		case triage.BucketActionRequired:
@@ -166,6 +215,43 @@ func (b Bundle) BucketHeading(bucket triage.Bucket) (title, subtitle string) {
 		return "AWAITING_RE_REVIEW", "already replied or pushed"
 	default:
 		return "WAITING_REVIEW", "clean queue"
+	}
+}
+
+func (b Bundle) reviewerBucketHeading(bucket triage.Bucket) (title, subtitle string) {
+	if b.IsZH() {
+		switch bucket {
+		case triage.BucketActionRequired:
+			return "待你评审", "初次请求评审或作者已更新"
+		case triage.BucketConflicting:
+			return "合并冲突", "需作者先 rebase 解决冲突"
+		case triage.BucketCIFailed:
+			return "CI 失败", "作者提交存在失败的检查项"
+		case triage.BucketApprovedCIFail:
+			return "你已审批但 CI 失败", "已批准但存在失败的检查项"
+		case triage.BucketApproved:
+			return "你已审批", "随时可合并"
+		case triage.BucketAwaitingReReview:
+			return "等待作者回应", "已评审，等待作者修改或回复"
+		default:
+			return "草稿 / 暂缓", "草稿 PR 或暂无需介入"
+		}
+	}
+	switch bucket {
+	case triage.BucketActionRequired:
+		return "ACTION_REQUIRED", "needs your review or re-review"
+	case triage.BucketConflicting:
+		return "CONFLICTING", "author needs to resolve merge conflicts"
+	case triage.BucketCIFailed:
+		return "CI_FAILED", "failing checks on PR head"
+	case triage.BucketApprovedCIFail:
+		return "APPROVED_CI_FAIL", "approved by you with failing CI"
+	case triage.BucketApproved:
+		return "APPROVED", "approved by you; ready to merge"
+	case triage.BucketAwaitingReReview:
+		return "AWAITING_RE_REVIEW", "waiting on PR author"
+	default:
+		return "WAITING_REVIEW", "draft or queued"
 	}
 }
 

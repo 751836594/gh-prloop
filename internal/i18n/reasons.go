@@ -9,8 +9,16 @@ import (
 
 // FormatTriageReason renders a human-friendly reason for a triaged PR in the active language.
 func (b Bundle) FormatTriageReason(item triage.TriagedPR) string {
+	return b.FormatTriageReasonForRole(triage.RoleAuthor, item)
+}
+
+// FormatTriageReasonForRole renders a human-friendly reason for author or reviewer mode.
+func (b Bundle) FormatTriageReasonForRole(role triage.Role, item triage.TriagedPR) string {
 	if !b.IsZH() {
 		return item.Reason
+	}
+	if role == triage.RoleReviewer {
+		return formatZHReviewerReason(item)
 	}
 	switch item.Bucket {
 	case triage.BucketActionRequired:
@@ -30,6 +38,45 @@ func (b Bundle) FormatTriageReason(item triage.TriagedPR) string {
 		return formatZHAwaitingReason(item)
 	default:
 		return "状态干净，等待评审"
+	}
+}
+
+func formatZHReviewerReason(item triage.TriagedPR) string {
+	author := item.PR.Author
+	if author == "" {
+		author = "作者"
+	}
+	switch item.Bucket {
+	case triage.BucketActionRequired:
+		if strings.Contains(item.Reason, "pushed updates") {
+			return fmt.Sprintf("@%s 在你评审后推送了新提交", author)
+		}
+		if len(item.UnaddressedFeedback) > 0 && strings.Contains(item.Reason, "after your review") {
+			latest := item.UnaddressedFeedback[len(item.UnaddressedFeedback)-1]
+			return fmt.Sprintf("@%s 在你评审后留下新%s", latest.Author, formatZHEventKind(latest.Kind))
+		}
+		return fmt.Sprintf("@%s 请求你评审", author)
+	case triage.BucketConflicting:
+		if item.PR.BaseRef != "" {
+			return fmt.Sprintf("与目标分支 %s 存在合并冲突（需作者 rebase）", item.PR.BaseRef)
+		}
+		return "存在合并冲突（需作者 rebase）"
+	case triage.BucketApprovedCIFail:
+		return fmt.Sprintf("你已审批，但有 %d 项 CI 失败%s", max(1, len(item.FailingChecks)), formatZHCheckList(item.FailingChecks))
+	case triage.BucketCIFailed:
+		return fmt.Sprintf("有 %d 项 CI 失败%s", max(1, len(item.FailingChecks)), formatZHCheckList(item.FailingChecks))
+	case triage.BucketApproved:
+		return "你已审批，随时可合并"
+	case triage.BucketAwaitingReReview:
+		if item.AckedLocally {
+			return fmt.Sprintf("已在本地确认，等待 @%s 新动态", author)
+		}
+		return fmt.Sprintf("已评审，等待 @%s 回应", author)
+	default:
+		if item.PR.IsDraft {
+			return fmt.Sprintf("@%s 的草稿 PR", author)
+		}
+		return "暂无需介入"
 	}
 }
 
