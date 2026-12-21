@@ -124,6 +124,19 @@ Set persistent defaults (overridden by CLI flags and configurable via `GH_PRLOOP
 
 ---
 
+## Use with Coding Agents (Official Skill)
+
+This repository includes an official Agent Skill at [skills/gh-prloop/SKILL.md](skills/gh-prloop/SKILL.md) that teaches coding agents (`Claude Code`, `Codex`, `Antigravity`, `Cursor`, `OpenCode`, etc.) how to triage your PR inbox, protect `APPROVED_CI_FAIL` PRs from blind force-pushes, diagnose CI failures, pack `diffHunk` context, and locally `ack` non-blocking maintainer notes.
+
+Install with the Agent Skills CLI:
+```bash
+npx skills add 751836594/gh-prloop
+```
+
+Or copy [skills/gh-prloop/SKILL.md](skills/gh-prloop/SKILL.md) manually into your agent's skills directory (for example `~/.agents/skills/gh-prloop/SKILL.md` or `~/.claude/skills/gh-prloop/SKILL.md`).
+
+---
+
 ## Contributing, Standards & Security
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) — workflow, PR rules, and AI-assisted contribution guidelines.

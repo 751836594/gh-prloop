@@ -1,0 +1,114 @@
+---
+name: gh-prloop
+description: Close the post-PR follow-up loop with gh prloop — triage open PRs with bot noise filtered, diagnose flaky vs. real CI failures, protect approved PRs (APPROVED_CI_FAIL), pack clean review and diffHunk context for coding agents, and locally acknowledge non-blocking maintainer notes. Use whenever the user asks to check open PRs, handle PR review feedback, inspect failing PR CI jobs, or review PR contributor stats.
+---
+
+# `gh-prloop` — Post-PR Follow-up Workflow
+
+Use `gh prloop` (or standalone `gh-prloop`) to inspect, triage, and diagnose open GitHub pull requests without pulling raw bot spam or full GitHub Actions logs into context.
+
+## 1. Check Installation
+
+Verify the CLI is installed (prefer `v0.2.0+`):
+
+```bash
+gh prloop version
+```
+
+If unavailable, install as a precompiled `gh` CLI extension (no Go required) or standalone binary:
+
+```bash
+gh extension install 751836594/gh-prloop
+# or:
+go install github.com/751836594/gh-prloop@latest
+```
+
+Authentication automatically uses `GH_TOKEN`, `GITHUB_TOKEN`, or the active `gh auth token` session. Never print or log token values.
+
+## 2. Core Post-PR Playbook
+
+### Step A — Triage Open PRs (`inbox`)
+
+Start by triaging actionable PRs with full feedback previews:
+
+```bash
+gh prloop inbox --verbose
+```
+
+Use targeted flags when the user mentions a specific repo, bucket, or wants structured output:
+
+```bash
+gh prloop inbox --repo owner/repo --verbose   # Fast server-side GitHub search
+gh prloop inbox --bucket ACTION_REQUIRED,CI_FAILED --no-drafts
+gh prloop inbox --all                         # Include APPROVED / AWAITING_RE_REVIEW / WAITING_REVIEW
+gh prloop inbox --json                        # Machine-readable triage output
+gh prloop inbox --no-acks                     # Temporarily ignore local acknowledgments
+```
+
+### Step B — Act According to Triage Bucket
+
+1. **`ACTION_REQUIRED` (unaddressed human feedback)**
+   - Pull clean, bot-filtered review context including inline `diffHunk` snippets and CI diagnostics:
+     ```bash
+     gh prloop pack owner/repo#123
+     # Or with no argument when checked out on the PR's git branch:
+     gh prloop pack
+     ```
+   - Pass `--diff` only when broader file context is needed (lockfiles and generated artifacts are skipped automatically, and output is capped via `--max-diff-lines=400`; pass `--max-diff-lines=0` for full diff).
+   - Distinguish **real code/test change requests** from **non-blocking maintainer status updates** (e.g. "looks good, waiting for merge train", "nothing needed from you"):
+     - If changes are requested: apply minimal, well-scoped edits, add/update regression tests, verify locally, and confirm with the user before pushing or commenting on GitHub.
+     - If no action is needed: do **not** post noisy "thanks" replies just to clear the inbox; acknowledge it locally instead:
+       ```bash
+       gh prloop ack owner/repo#123
+       ```
+       Local acknowledgments live in `~/.config/gh-prloop/state.json` and automatically resurface the PR if a maintainer posts newer feedback.
+
+2. **`APPROVED_CI_FAIL` (approval-safe CI alert)**
+   - **Never push or force-push blindly** — this PR is already approved, and pushing commits may dismiss existing approvals.
+   - Always diagnose the failing job first:
+     ```bash
+     gh prloop ci owner/repo#123
+     # Or inside the PR branch checkout:
+     gh prloop ci
+     ```
+   - If classified `LIKELY_EXTERNAL_OR_FLAKE`: report the failure lines and flake reason to the user and recommend re-running the failed CI job without modifying commits.
+   - Only propose code changes if classified `LIKELY_PR_REGRESSION` (or verified in extracted error lines) and get explicit user approval before pushing.
+
+3. **`CI_FAILED` (failing checks on unapproved PR)**
+   - Run `gh prloop ci [owner/repo#123]` (or `gh prloop pack [owner/repo#123]`).
+   - If `LIKELY_PR_REGRESSION`: fix locally and run the affected test suite.
+   - If `LIKELY_EXTERNAL_OR_FLAKE`: summarize the transient error and suggest re-triggering CI.
+
+4. **`CONFLICTING` (rebase needed)**
+   - Before rebasing, check whether upstream already fixed or ported the change.
+   - Rebase cleanly onto the latest base branch without dropping upstream commits, re-run tests/linters, and confirm with the user before `git push --force-with-lease`.
+
+5. **`APPROVED` / `AWAITING_RE_REVIEW` / `WAITING_REVIEW`**
+   - No blocking action required; report status briefly.
+
+### Step C — Managing Local Acknowledgments, Config & Stats
+
+```bash
+gh prloop ack --list                # Show locally acknowledged PRs
+gh prloop ack --undo owner/repo#123 # Restore PR to normal triage
+gh prloop ack --clear               # Clear all local acknowledgments
+gh prloop stats                     # Contributor merge rate & Pull Shark progress
+gh prloop stats --json
+```
+
+Persistent defaults can be configured in `~/.config/gh-prloop/config.json` (or `$GH_PRLOOP_CONFIG_DIR/config.json`):
+
+```json
+{
+  "ignoreBots": ["custom-ci-bot"],
+  "excludeDrafts": false,
+  "maxDiffLines": 400
+}
+```
+
+## 3. Safety Rules
+
+- `gh prloop` commands are strictly read-only on GitHub (`ack` writes only local `~/.config/gh-prloop/state.json`).
+- Never push commits, force-push, close PRs, merge PRs, or post GitHub comments without explicit user approval.
+- Never print, echo, or serialize GitHub tokens or `Authorization` headers.
+- Always run `gh prloop ci` before touching any `APPROVED_CI_FAIL` pull request.

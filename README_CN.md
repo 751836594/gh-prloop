@@ -124,6 +124,19 @@ gh prloop stats --json
 
 ---
 
+## 配合 Coding Agent 使用（内置官方 Skill）
+
+本仓库内置了官方 Agent Skill：[skills/gh-prloop/SKILL.md](skills/gh-prloop/SKILL.md)，让 Coding Agent（Claude Code / Codex / Antigravity / Cursor / OpenCode 等）自动掌握 Post-PR 跟进流程——包括分诊收件箱、避免误强推 `APPROVED_CI_FAIL` PR、诊断 CI 失败原因、导出带 `diffHunk` 的精简上下文，以及对无需修改的维护者播报执行本地 `ack`。
+
+使用 Agent Skills CLI 一键安装：
+```bash
+npx skills add 751836594/gh-prloop
+```
+
+或手动将 [skills/gh-prloop/SKILL.md](skills/gh-prloop/SKILL.md) 复制到你的 Agent Skills 目录（例如 `~/.agents/skills/gh-prloop/SKILL.md` 或 `~/.claude/skills/gh-prloop/SKILL.md`）。
+
+---
+
 ## 参与贡献、工程规范与安全说明
 
 - [CONTRIBUTING.md](CONTRIBUTING.md)：PR 流程、提交规范、依赖约束与 AI 辅助贡献准则。
