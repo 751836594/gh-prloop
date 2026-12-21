@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Derive effective human approval from non-bot `APPROVED` reviews when GitHub returns an empty `reviewDecision` (repositories without branch-protection review rules), preventing approved PRs from falsely landing in `ACTION_REQUIRED` or missing `APPROVED_CI_FAIL` protection.
 - Ignore maintainer-pushed commits when computing `LastSelfActionAt` by inspecting commit author/committer logins across recent PR commits.
+- Capture failure lines printed immediately before `--- FAIL:` in Go test logs, stop bleeding trailing `--- PASS:` subtests into extracted CI errors, and generalize error/flake extraction patterns across Go, TypeScript, and Rust logs.
 
 ## [0.1.0] - 2026-12-21
 

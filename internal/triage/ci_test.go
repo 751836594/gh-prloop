@@ -62,6 +62,71 @@ func TestDiagnoseJob(t *testing.T) {
 	})
 }
 
+func TestDiagnoseJobExtractionAndPatterns(t *testing.T) {
+	t.Run("captures Go failure lines before --- FAIL and skips trailing --- PASS subtests", func(t *testing.T) {
+		log := strings.Join([]string{
+			"2026-12-20T04:39:20Z go: downloading github.com/example/mod v1.0.0",
+			"2026-12-20T04:39:20Z ok  \tgithub.com/org/repo/pkg/other\t(cached)",
+			"2026-12-20T04:39:21Z === RUN   TestIntegrationSuites/http",
+			"2026-12-20T04:39:24Z     runner_test.go:97: integration failures remaining after reruns:",
+			"2026-12-20T04:39:24Z === NAME  TestIntegrationSuites",
+			"2026-12-20T04:39:24Z         - [javascript] protocols/javascript/grpc-health.yaml: failed after 3 attempts: exit status 4",
+			"2026-12-20T04:39:24Z --- FAIL: TestIntegrationSuites (234.28s)",
+			"2026-12-20T04:39:24Z     --- PASS: TestIntegrationSuites/http (0.01s)",
+			"2026-12-20T04:39:24Z     --- PASS: TestIntegrationSuites/fuzz/fuzz-cookie-error-sqli (0.97s)",
+			"2026-12-20T04:39:34Z FAIL\tgithub.com/org/repo/internal/tests/integration\t388.920s",
+		}, "\n")
+
+		diag := DiagnoseJob("Integration tests (windows-latest)", 904, "", log, []string{"pkg/utils/http_probe.go", "pkg/utils/http_probe_test.go"})
+		if diag.Classification != CILikelyExternalFlake {
+			t.Fatalf("got %s (%s), want %s (lines=%v)", diag.Classification, diag.Reason, CILikelyExternalFlake, diag.ErrorLines)
+		}
+		joined := strings.Join(diag.ErrorLines, "\n")
+		if !strings.Contains(joined, "runner_test.go:97") || !strings.Contains(joined, "grpc-health.yaml") {
+			t.Fatalf("expected pre-FAIL failure details in ErrorLines, got %v", diag.ErrorLines)
+		}
+		for _, noise := range []string{"--- PASS:", "=== NAME", "go: downloading", "ok  \t"} {
+			if strings.Contains(joined, noise) {
+				t.Fatalf("did not expect %q in ErrorLines, got %v", noise, diag.ErrorLines)
+			}
+		}
+	})
+
+	t.Run("respects explicit upstream staleness note even when modified test file appears in log", func(t *testing.T) {
+		log := strings.Join([]string{
+			"2026-12-20T04:00:00Z --- FAIL: TestFeedFreshness (0.00s)",
+			"2026-12-20T04:00:00Z     index_test.go:163:",
+			"2026-12-20T04:00:00Z     Error: feed is stale; wait for an upstream update",
+		}, "\n")
+		diag := DiagnoseJob("feed-check", 905, "", log, []string{"pkg/feed/index_test.go"})
+		if diag.Classification != CILikelyExternalFlake {
+			t.Fatalf("got %s (%s), want %s", diag.Classification, diag.Reason, CILikelyExternalFlake)
+		}
+	})
+
+	t.Run("extracts TypeScript and Rust errors while ignoring passing tests and linter setup chatter", func(t *testing.T) {
+		log := strings.Join([]string{
+			"2026-12-20T04:00:00Z Installing golangci-lint binary v2.16.0...",
+			"2026-12-20T04:00:00Z === RUN   TestErrorHandling",
+			"2026-12-20T04:00:00Z     helper_test.go:12: starting test fixture",
+			"2026-12-20T04:00:00Z --- PASS: TestErrorHandling (0.01s)",
+			"2026-12-20T04:00:01Z src/auth.ts(42,5): error TS2322: Type 'string' is not assignable to type 'number'",
+			"2026-12-20T04:00:02Z error[E0308]: mismatched types",
+		}, "\n")
+		diag := DiagnoseJob("Typecheck", 906, "", log, []string{"src/auth.ts"})
+		if diag.Classification != CILikelyPRRegression {
+			t.Fatalf("got %s (%s), want %s", diag.Classification, diag.Reason, CILikelyPRRegression)
+		}
+		joined := strings.Join(diag.ErrorLines, "\n")
+		if strings.Contains(joined, "TestErrorHandling") || strings.Contains(joined, "starting test fixture") || strings.Contains(joined, "Installing golangci-lint") {
+			t.Fatalf("unexpected non-error lines captured: %v", diag.ErrorLines)
+		}
+		if !strings.Contains(joined, "error TS2322") || !strings.Contains(joined, "error[E0308]") {
+			t.Fatalf("missing compiler error lines: %v", diag.ErrorLines)
+		}
+	})
+}
+
 func TestExtractErrorLinesLimitsAndTruncation(t *testing.T) {
 	longErr := "##[error]" + strings.Repeat("x", 300)
 	raw := strings.Join([]string{
