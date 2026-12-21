@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-21
+
 ### Added
 - Add read-only `gh prloop watch` polling monitor (`--interval`, `--count`, `--notify` for safe macOS/Linux desktop notifications, `--json` NDJSON streaming, plus full `--role`/`--repo`/`--bucket` filtering) built on the local snapshot diff engine.
 - Add `--note` and `--until` (durations like `3d`, `12h`, `1w`, or dates like `2026-12-27`) to `gh prloop ack` so local acknowledgments can store context notes and automatically resurface when expired, with notes and expiry status surfaced in `ack --list`, `ack --list --json`, and `inbox --all`.
@@ -91,7 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/751836594/gh-prloop/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/751836594/gh-prloop/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/751836594/gh-prloop/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/751836594/gh-prloop/compare/v0.2.1...v0.3.0

@@ -9,7 +9,7 @@ Use `gh prloop` (or standalone `gh-prloop`) to inspect, triage, and diagnose ope
 
 ## 1. Check Installation
 
-Verify the CLI is installed (prefer `v0.4.1+`):
+Verify the CLI is installed (prefer `v0.5.0+`):
 
 ```bash
 gh prloop version
