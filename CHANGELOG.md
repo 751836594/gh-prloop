@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Automatically extract `file:line(-end)` / `#L` references and GitHub blob line links from unaddressed comments in `gh prloop pack` and embed matching diff context snippets inline without dumping the full PR diff (disable with `--anchors=false`).
 - Diagnose non-GitHub Actions checks (CodeQL, Codecov, CircleCI, Vercel, etc.) by extracting GraphQL `CheckRun` output (`title`, `summary`, `annotations` with `file:line`) and `StatusContext.description`, with automatic fallback when Actions logs are unavailable or empty.
 - Add bilingual terminal UI language selection (`--lang en|zh|auto`, `GH_PRLOOP_LANG`, and `"lang"` in `~/.config/gh-prloop/config.json`) across `inbox`, `inbox --changes`, `ci`, `stats`, `ack`, and `help` while keeping `--json` and `pack` output stable.
 - Add `gh prloop ci --failed` (with `--bucket`, `--repo`, `--limit`, `--cache`, `--summary`, and `--json`) plus normalized failure signature extraction and root-cause clustering across multi-PR CI diagnostics.

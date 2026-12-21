@@ -802,6 +802,44 @@ func TestAppPackFileFilter(t *testing.T) {
 	}
 }
 
+func TestAppPackSmartAnchors(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	svc := &fakeService{
+		viewer: "me",
+		pr: github.PullRequest{
+			Repo: "org/app", Number: 15, Title: "fix: anchor context", Author: "me",
+			Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0,
+			ChangedFiles: []string{"internal/server.go"},
+			Comments: []github.Comment{
+				{
+					Author: &github.Author{Login: "maint", TypeName: "User"}, CreatedAt: t0.Add(time.Hour),
+					Body: "Please check `server.go:11-12` for nil guard.",
+				},
+			},
+		},
+		diff: "diff --git a/internal/server.go b/internal/server.go\n--- a/internal/server.go\n+++ b/internal/server.go\n@@ -10,2 +10,4 @@\n func run() {\n+\tif s == nil {\n+\t\treturn\n+\t}\n }\n",
+	}
+
+	// Without --diff, pack auto-fetches diff for comment anchors and embeds only the referenced hunk.
+	h := newTestHarness(svc, nil)
+	if code := h.app.run(context.Background(), []string{"pack", "org/app#15", "--ci=false"}); code != 0 {
+		t.Fatalf("pack anchors code=%d err=%q", code, h.stderr.String())
+	}
+	assertContainsAll(t, h.stdout.String(), "Referenced diff context (`internal/server.go:11-12`)", "+	if s == nil {")
+	if strings.Contains(h.stdout.String(), "## Current PR Diff") {
+		t.Fatalf("did not expect full diff section without --diff:\n%s", h.stdout.String())
+	}
+
+	// --anchors=false disables automatic anchor snippet extraction.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"pack", "org/app#15", "--ci=false", "--anchors=false"}); code != 0 {
+		t.Fatalf("pack --anchors=false code=%d err=%q", code, h.stderr.String())
+	}
+	if strings.Contains(h.stdout.String(), "Referenced diff context") {
+		t.Fatalf("expected no anchor snippet with --anchors=false:\n%s", h.stdout.String())
+	}
+}
+
 func TestAppInboxChanges(t *testing.T) {
 	t0 := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
 	now := t0.Add(time.Hour)
