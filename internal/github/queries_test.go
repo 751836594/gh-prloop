@@ -1,0 +1,250 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func newOpenPRsTestServer(t *testing.T, pageSizes *[]int) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req graphQLRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode request: %v", err)
+			http.Error(w, "bad req", http.StatusBadRequest)
+			return
+		}
+		if ps, ok := req.Variables["pageSize"].(float64); ok {
+			*pageSizes = append(*pageSizes, int(ps))
+		}
+
+		if req.Variables["cursor"] == nil {
+			_, _ = w.Write([]byte(`{
+				"data": {
+					"viewer": {
+						"login": "steven",
+						"pullRequests": {
+							"pageInfo": {"hasNextPage": true, "endCursor": "cursor-1"},
+							"nodes": [{
+								"number": 10,
+								"state": "OPEN",
+								"title": "fix: first",
+								"url": "https://github.com/org/alpha/pull/10",
+								"mergeable": "MERGEABLE",
+								"reviewDecision": "",
+								"updatedAt": "2026-12-20T10:00:00Z",
+								"baseRefName": "main",
+								"headRefName": "fix/first",
+								"headRepository": {"nameWithOwner": "steven/alpha"},
+								"repository": {"nameWithOwner": "org/alpha", "stargazerCount": 42},
+								"commits": {"nodes": [{"commit": {
+									"oid": "abc123",
+									"committedDate": "2026-12-20T09:00:00Z",
+									"messageHeadline": "fix: first",
+									"statusCheckRollup": {
+										"state": "FAILURE",
+										"contexts": {"nodes": [
+											{"__typename": "CheckRun", "name": "test", "conclusion": "FAILURE", "status": "COMPLETED", "detailsUrl": "https://github.com/org/alpha/actions/runs/11/job/222"},
+											{"__typename": "StatusContext", "context": "codecov/patch", "state": "FAILURE", "targetUrl": "https://codecov.io/1"}
+										]}
+									}
+								}}]},
+								"comments": {"nodes": []},
+								"reviews": {"nodes": []},
+								"reviewThreads": {"nodes": [{
+									"isResolved": false,
+									"isOutdated": false,
+									"path": "main.go",
+									"line": 12,
+									"comments": {"nodes": [{"author": {"login": "rev", "__typename": "User"}, "createdAt": "2026-12-20T11:00:00Z", "body": "nit"}]}
+								}]}
+							}]
+						}
+					}
+				}
+			}`))
+			return
+		}
+
+		_, _ = w.Write([]byte(`{
+			"data": {
+				"viewer": {
+					"login": "steven",
+					"pullRequests": {
+						"pageInfo": {"hasNextPage": false, "endCursor": ""},
+						"nodes": [{
+							"number": 20,
+							"state": "OPEN",
+							"title": "feat: beta",
+							"url": "https://github.com/org/beta/pull/20",
+							"mergeable": "MERGEABLE",
+							"updatedAt": "2026-12-20T12:00:00Z",
+							"baseRefName": "main",
+							"headRefName": "feat/beta",
+							"repository": {"nameWithOwner": "org/beta", "stargazerCount": 99},
+							"commits": {"nodes": [{"commit": {"oid": "def456", "committedDate": "2026-12-20T11:00:00Z", "messageHeadline": "feat: beta"}}]},
+							"comments": {"nodes": []},
+							"reviews": {"nodes": []},
+							"reviewThreads": {"nodes": []}
+						}]
+					}
+				}
+			}
+		}`))
+	}))
+}
+
+func TestListOpenPRsPagination(t *testing.T) {
+	var seenPageSizes []int
+	srv := newOpenPRsTestServer(t, &seenPageSizes)
+	defer srv.Close()
+
+	c := NewClientWithEndpoints("tok", srv.URL, srv.URL, srv.Client())
+	viewer, prs, err := c.ListOpenPRs(context.Background(), "", 0)
+	if err != nil {
+		t.Fatalf("ListOpenPRs error: %v", err)
+	}
+	if viewer != "steven" || len(prs) != 2 {
+		t.Fatalf("viewer=%q len=%d", viewer, len(prs))
+	}
+	if len(prs[0].Checks) != 2 || prs[0].Checks[0].JobID != 222 || prs[0].Checks[1].Name != "codecov/patch" {
+		t.Fatalf("unexpected checks: %+v", prs[0].Checks)
+	}
+	if len(prs[0].ReviewThreads) != 1 || *prs[0].ReviewThreads[0].Line != 12 {
+		t.Fatalf("unexpected threads: %+v", prs[0].ReviewThreads)
+	}
+	if prs[1].CIState != "NO_CI" {
+		t.Fatalf("expected NO_CI default, got %q", prs[1].CIState)
+	}
+}
+
+func TestListOpenPRsFilterAndLimit(t *testing.T) {
+	var seenPageSizes []int
+	srv := newOpenPRsTestServer(t, &seenPageSizes)
+	defer srv.Close()
+
+	c := NewClientWithEndpoints("tok", srv.URL, srv.URL, srv.Client())
+
+	t.Run("keeps full pageSize when repoFilter is set with small limit", func(t *testing.T) {
+		seenPageSizes = nil
+		_, prs, err := c.ListOpenPRs(context.Background(), "ORG/BETA", 1)
+		if err != nil {
+			t.Fatalf("ListOpenPRs filtered error: %v", err)
+		}
+		if len(prs) != 1 || prs[0].Repo != "org/beta" {
+			t.Fatalf("unexpected filtered PRs: %+v", prs)
+		}
+		if len(seenPageSizes) != 2 || seenPageSizes[0] != 40 {
+			t.Fatalf("expected pageSize=40 with repoFilter, got %v", seenPageSizes)
+		}
+	})
+
+	t.Run("shrinks pageSize when repoFilter is empty and limit is small", func(t *testing.T) {
+		seenPageSizes = nil
+		_, prs, err := c.ListOpenPRs(context.Background(), "", 1)
+		if err != nil {
+			t.Fatalf("ListOpenPRs limited error: %v", err)
+		}
+		if len(prs) != 1 || len(seenPageSizes) != 1 || seenPageSizes[0] != 1 {
+			t.Fatalf("prs=%d pageSizes=%v", len(prs), seenPageSizes)
+		}
+	})
+}
+
+func TestGetPullRequest(t *testing.T) {
+	t.Run("fetches PR details including author and changed files", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{
+				"data": {
+					"viewer": {"login": "viewer-user"},
+					"repository": {
+						"pullRequest": {
+							"number": 7,
+							"state": "OPEN",
+							"title": "fix: demo",
+							"body": "details",
+							"url": "https://github.com/o/r/pull/7",
+							"author": {"login": "pr-author"},
+							"mergeable": "MERGEABLE",
+							"repository": {"nameWithOwner": "o/r", "stargazerCount": 5},
+							"files": {"nodes": [{"path": "a.go"}, {"path": "b.go"}]},
+							"commits": {"nodes": []},
+							"comments": {"nodes": []},
+							"reviews": {"nodes": []},
+							"reviewThreads": {"nodes": []}
+						}
+					}
+				}
+			}`))
+		}))
+		defer srv.Close()
+
+		c := NewClientWithEndpoints("tok", srv.URL, srv.URL, srv.Client())
+		viewer, pr, err := c.GetPullRequest(context.Background(), PRRef{Owner: "o", Repo: "r", Number: 7})
+		if err != nil {
+			t.Fatalf("GetPullRequest error: %v", err)
+		}
+		if viewer != "viewer-user" || pr.Author != "pr-author" || len(pr.ChangedFiles) != 2 {
+			t.Fatalf("viewer=%q pr=%+v", viewer, pr)
+		}
+	})
+
+	t.Run("returns error when PR is not found", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"data":{"viewer":{"login":"u"},"repository":{"pullRequest":null}}}`))
+		}))
+		defer srv.Close()
+
+		c := NewClientWithEndpoints("tok", srv.URL, srv.URL, srv.Client())
+		_, _, err := c.GetPullRequest(context.Background(), PRRef{Owner: "o", Repo: "r", Number: 999})
+		if err == nil || !strings.Contains(err.Error(), "not found") {
+			t.Fatalf("expected not found error, got %v", err)
+		}
+	})
+}
+
+func TestGetUserStats(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"data": {
+				"viewer": {
+					"login": "steven",
+					"name": "Steven",
+					"total": {"totalCount": 10},
+					"open": {"totalCount": 2},
+					"merged": {"totalCount": 6},
+					"closed": {"totalCount": 2},
+					"recentMerged": {
+						"nodes": [
+							{"repository": {"nameWithOwner": "org/zeta", "stargazerCount": 100}},
+							{"repository": {"nameWithOwner": "org/alpha", "stargazerCount": 100}},
+							{"repository": {"nameWithOwner": "org/top", "stargazerCount": 50}},
+							{"repository": {"nameWithOwner": "org/top", "stargazerCount": 50}},
+							{"repository": {"nameWithOwner": "org/stars", "stargazerCount": 500}}
+						]
+					}
+				}
+			}
+		}`))
+	}))
+	defer srv.Close()
+
+	c := NewClientWithEndpoints("tok", srv.URL, srv.URL, srv.Client())
+	stats, err := c.GetUserStats(context.Background())
+	if err != nil {
+		t.Fatalf("GetUserStats error: %v", err)
+	}
+	if stats.Login != "steven" || stats.MergedPRs != 6 || len(stats.RecentRepos) != 4 {
+		t.Fatalf("unexpected stats: %+v", stats)
+	}
+	wantOrder := []string{"org/top", "org/stars", "org/alpha", "org/zeta"}
+	for i, want := range wantOrder {
+		if stats.RecentRepos[i].Repo != want {
+			t.Fatalf("RecentRepos[%d] = %q, want %q (all=%+v)", i, stats.RecentRepos[i].Repo, want, stats.RecentRepos)
+		}
+	}
+}

@@ -1,0 +1,477 @@
+package github
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var actionsJobRe = regexp.MustCompile(`/actions/runs/\d+/job/(\d+)`)
+
+func extractJobID(rawURL string) int64 {
+	m := actionsJobRe.FindStringSubmatch(rawURL)
+	if len(m) != 2 {
+		return 0
+	}
+	id, err := strconv.ParseInt(m[1], 10, 64)
+	if err != nil {
+		return 0
+	}
+	return id
+}
+
+const openPRsQuery = `
+query($cursor: String, $pageSize: Int!) {
+  viewer {
+    login
+    pullRequests(states: [OPEN], first: $pageSize, after: $cursor, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number
+        state
+        title
+        url
+        isDraft
+        mergeable
+        reviewDecision
+        updatedAt
+        baseRefName
+        headRefName
+        headRepository { nameWithOwner }
+        repository { nameWithOwner stargazerCount }
+        commits(last: 1) {
+          nodes {
+            commit {
+              oid
+              committedDate
+              messageHeadline
+              statusCheckRollup {
+                state
+                contexts(last: 30) {
+                  nodes {
+                    __typename
+                    ... on CheckRun { name conclusion status detailsUrl }
+                    ... on StatusContext { context state targetUrl }
+                  }
+                }
+              }
+            }
+          }
+        }
+        comments(last: 10) {
+          nodes {
+            author { login __typename }
+            createdAt
+            body
+          }
+        }
+        reviews(last: 10) {
+          nodes {
+            author { login __typename }
+            state
+            submittedAt
+            body
+          }
+        }
+        reviewThreads(last: 20) {
+          nodes {
+            isResolved
+            isOutdated
+            path
+            line
+            comments(last: 8) {
+              nodes {
+                author { login __typename }
+                createdAt
+                body
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+`
+
+const singlePRQuery = `
+query($owner: String!, $repo: String!, $num: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $num) {
+      number
+      state
+      title
+      body
+      url
+      isDraft
+      mergeable
+      reviewDecision
+      updatedAt
+      baseRefName
+      headRefName
+      author { login }
+      headRepository { nameWithOwner }
+      repository { nameWithOwner stargazerCount }
+      files(first: 100) {
+        nodes { path }
+      }
+      commits(last: 1) {
+        nodes {
+          commit {
+            oid
+            committedDate
+            messageHeadline
+            statusCheckRollup {
+              state
+              contexts(last: 50) {
+                nodes {
+                  __typename
+                  ... on CheckRun { name conclusion status detailsUrl }
+                  ... on StatusContext { context state targetUrl }
+                }
+              }
+            }
+          }
+        }
+      }
+      comments(last: 30) {
+        nodes {
+          author { login __typename }
+          createdAt
+          body
+        }
+      }
+      reviews(last: 30) {
+        nodes {
+          author { login __typename }
+          state
+          submittedAt
+          body
+        }
+      }
+      reviewThreads(last: 50) {
+        nodes {
+          isResolved
+          isOutdated
+          path
+          line
+          comments(last: 10) {
+            nodes {
+              author { login __typename }
+              createdAt
+              body
+            }
+          }
+        }
+      }
+    }
+  }
+}
+`
+
+const userStatsQuery = `
+query {
+  viewer {
+    login
+    name
+    total: pullRequests { totalCount }
+    open: pullRequests(states: [OPEN]) { totalCount }
+    merged: pullRequests(states: [MERGED]) { totalCount }
+    closed: pullRequests(states: [CLOSED]) { totalCount }
+    recentMerged: pullRequests(states: [MERGED], first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+        repository { nameWithOwner stargazerCount }
+      }
+    }
+  }
+}
+`
+
+type gqlCheckNode struct {
+	TypeName   string `json:"__typename"`
+	Name       string `json:"name"`
+	Conclusion string `json:"conclusion"`
+	Status     string `json:"status"`
+	DetailsURL string `json:"detailsUrl"`
+	Context    string `json:"context"`
+	State      string `json:"state"`
+	TargetURL  string `json:"targetUrl"`
+}
+
+type gqlCommit struct {
+	OID               string    `json:"oid"`
+	CommittedDate     time.Time `json:"committedDate"`
+	MessageHeadline   string    `json:"messageHeadline"`
+	StatusCheckRollup *struct {
+		State    string `json:"state"`
+		Contexts struct {
+			Nodes []gqlCheckNode `json:"nodes"`
+		} `json:"contexts"`
+	} `json:"statusCheckRollup"`
+}
+
+type gqlPRNode struct {
+	Number         int       `json:"number"`
+	State          string    `json:"state"`
+	Title          string    `json:"title"`
+	Body           string    `json:"body"`
+	URL            string    `json:"url"`
+	IsDraft        bool      `json:"isDraft"`
+	Mergeable      string    `json:"mergeable"`
+	ReviewDecision string    `json:"reviewDecision"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+	BaseRefName    string    `json:"baseRefName"`
+	HeadRefName    string    `json:"headRefName"`
+	Author         *struct {
+		Login string `json:"login"`
+	} `json:"author"`
+	HeadRepository *struct {
+		NameWithOwner string `json:"nameWithOwner"`
+	} `json:"headRepository"`
+	Repository struct {
+		NameWithOwner  string `json:"nameWithOwner"`
+		StargazerCount int    `json:"stargazerCount"`
+	} `json:"repository"`
+	Files *struct {
+		Nodes []struct {
+			Path string `json:"path"`
+		} `json:"nodes"`
+	} `json:"files"`
+	Commits struct {
+		Nodes []struct {
+			Commit gqlCommit `json:"commit"`
+		} `json:"nodes"`
+	} `json:"commits"`
+	Comments struct {
+		Nodes []Comment `json:"nodes"`
+	} `json:"comments"`
+	Reviews struct {
+		Nodes []Review `json:"nodes"`
+	} `json:"reviews"`
+	ReviewThreads struct {
+		Nodes []struct {
+			IsResolved bool   `json:"isResolved"`
+			IsOutdated bool   `json:"isOutdated"`
+			Path       string `json:"path"`
+			Line       *int   `json:"line"`
+			Comments   struct {
+				Nodes []Comment `json:"nodes"`
+			} `json:"comments"`
+		} `json:"nodes"`
+	} `json:"reviewThreads"`
+}
+
+func convertPRNode(n gqlPRNode, defaultAuthor string) PullRequest {
+	pr := PullRequest{
+		Repo:           n.Repository.NameWithOwner,
+		RepoStars:      n.Repository.StargazerCount,
+		Number:         n.Number,
+		State:          n.State,
+		Title:          n.Title,
+		Body:           n.Body,
+		URL:            n.URL,
+		Author:         defaultAuthor,
+		BaseRef:        n.BaseRefName,
+		HeadRef:        n.HeadRefName,
+		IsDraft:        n.IsDraft,
+		Mergeable:      n.Mergeable,
+		ReviewDecision: n.ReviewDecision,
+		CIState:        "NO_CI",
+		UpdatedAt:      n.UpdatedAt,
+		Comments:       n.Comments.Nodes,
+		Reviews:        n.Reviews.Nodes,
+	}
+	if n.Author != nil && n.Author.Login != "" {
+		pr.Author = n.Author.Login
+	}
+	if n.HeadRepository != nil {
+		pr.HeadRepo = n.HeadRepository.NameWithOwner
+	}
+	if n.Files != nil {
+		for _, f := range n.Files.Nodes {
+			pr.ChangedFiles = append(pr.ChangedFiles, f.Path)
+		}
+	}
+	if len(n.Commits.Nodes) > 0 {
+		applyHeadCommit(&pr, n.Commits.Nodes[0].Commit)
+	}
+	for _, th := range n.ReviewThreads.Nodes {
+		pr.ReviewThreads = append(pr.ReviewThreads, ReviewThread{
+			IsResolved: th.IsResolved,
+			IsOutdated: th.IsOutdated,
+			Path:       th.Path,
+			Line:       th.Line,
+			Comments:   th.Comments.Nodes,
+		})
+	}
+	return pr
+}
+
+func applyHeadCommit(pr *PullRequest, c gqlCommit) {
+	pr.HeadSHA = c.OID
+	pr.HeadCommitDate = c.CommittedDate
+	pr.HeadCommitTitle = c.MessageHeadline
+	if c.StatusCheckRollup == nil {
+		return
+	}
+	if c.StatusCheckRollup.State != "" {
+		pr.CIState = c.StatusCheckRollup.State
+	}
+	for _, node := range c.StatusCheckRollup.Contexts.Nodes {
+		pr.Checks = append(pr.Checks, convertCheckNode(node))
+	}
+}
+
+func convertCheckNode(ctx gqlCheckNode) CheckContext {
+	if ctx.TypeName == "StatusContext" {
+		return CheckContext{
+			Name:       ctx.Context,
+			Conclusion: ctx.State,
+			Status:     ctx.State,
+			DetailsURL: ctx.TargetURL,
+			JobID:      extractJobID(ctx.TargetURL),
+		}
+	}
+	return CheckContext{
+		Name:       ctx.Name,
+		Conclusion: ctx.Conclusion,
+		Status:     ctx.Status,
+		DetailsURL: ctx.DetailsURL,
+		JobID:      extractJobID(ctx.DetailsURL),
+	}
+}
+
+// ListOpenPRs fetches open PRs authored by the authenticated viewer, up to limit (0 = all).
+func (c *Client) ListOpenPRs(ctx context.Context, repoFilter string, limit int) (string, []PullRequest, error) {
+	var (
+		viewerLogin string
+		prs         []PullRequest
+		cursor      *string
+	)
+	pageSize := 40
+	if repoFilter == "" && limit > 0 && limit < pageSize {
+		pageSize = limit
+	}
+
+	for {
+		vars := map[string]any{"pageSize": pageSize}
+		if cursor != nil {
+			vars["cursor"] = *cursor
+		}
+		var resp struct {
+			Viewer struct {
+				Login        string `json:"login"`
+				PullRequests struct {
+					PageInfo struct {
+						HasNextPage bool   `json:"hasNextPage"`
+						EndCursor   string `json:"endCursor"`
+					} `json:"pageInfo"`
+					Nodes []gqlPRNode `json:"nodes"`
+				} `json:"pullRequests"`
+			} `json:"viewer"`
+		}
+		if err := c.DoGraphQL(ctx, openPRsQuery, vars, &resp); err != nil {
+			return "", nil, err
+		}
+		viewerLogin = resp.Viewer.Login
+		for _, node := range resp.Viewer.PullRequests.Nodes {
+			pr := convertPRNode(node, viewerLogin)
+			if repoFilter != "" && !strings.EqualFold(pr.Repo, repoFilter) {
+				continue
+			}
+			prs = append(prs, pr)
+			if limit > 0 && len(prs) >= limit {
+				return viewerLogin, prs, nil
+			}
+		}
+		if !resp.Viewer.PullRequests.PageInfo.HasNextPage {
+			break
+		}
+		end := resp.Viewer.PullRequests.PageInfo.EndCursor
+		cursor = &end
+	}
+	return viewerLogin, prs, nil
+}
+
+// GetPullRequest fetches rich details for a single PR including changed files and threads.
+func (c *Client) GetPullRequest(ctx context.Context, ref PRRef) (string, PullRequest, error) {
+	vars := map[string]any{
+		"owner": ref.Owner,
+		"repo":  ref.Repo,
+		"num":   ref.Number,
+	}
+	var resp struct {
+		Viewer struct {
+			Login string `json:"login"`
+		} `json:"viewer"`
+		Repository *struct {
+			PullRequest *gqlPRNode `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	if err := c.DoGraphQL(ctx, singlePRQuery, vars, &resp); err != nil {
+		return "", PullRequest{}, err
+	}
+	if resp.Repository == nil || resp.Repository.PullRequest == nil {
+		return "", PullRequest{}, fmt.Errorf("pull request %s not found", ref)
+	}
+	return resp.Viewer.Login, convertPRNode(*resp.Repository.PullRequest, resp.Viewer.Login), nil
+}
+
+// GetUserStats fetches overall PR counts and recent merged repository breakdown.
+func (c *Client) GetUserStats(ctx context.Context) (UserStats, error) {
+	var resp struct {
+		Viewer struct {
+			Login        string                   `json:"login"`
+			Name         string                   `json:"name"`
+			Total        struct{ TotalCount int } `json:"total"`
+			Open         struct{ TotalCount int } `json:"open"`
+			Merged       struct{ TotalCount int } `json:"merged"`
+			Closed       struct{ TotalCount int } `json:"closed"`
+			RecentMerged struct {
+				Nodes []struct {
+					Repository struct {
+						NameWithOwner  string `json:"nameWithOwner"`
+						StargazerCount int    `json:"stargazerCount"`
+					} `json:"repository"`
+				} `json:"nodes"`
+			} `json:"recentMerged"`
+		} `json:"viewer"`
+	}
+	if err := c.DoGraphQL(ctx, userStatsQuery, nil, &resp); err != nil {
+		return UserStats{}, err
+	}
+	counts := map[string]int{}
+	stars := map[string]int{}
+	for _, n := range resp.Viewer.RecentMerged.Nodes {
+		r := n.Repository.NameWithOwner
+		counts[r]++
+		stars[r] = n.Repository.StargazerCount
+	}
+	repos := make([]RepoStatCount, 0, len(counts))
+	for r, cnt := range counts {
+		repos = append(repos, RepoStatCount{Repo: r, Count: cnt, Stars: stars[r]})
+	}
+	sort.Slice(repos, func(i, j int) bool {
+		if repos[i].Count != repos[j].Count {
+			return repos[i].Count > repos[j].Count
+		}
+		if repos[i].Stars != repos[j].Stars {
+			return repos[i].Stars > repos[j].Stars
+		}
+		return repos[i].Repo < repos[j].Repo
+	})
+	return UserStats{
+		Login:       resp.Viewer.Login,
+		Name:        resp.Viewer.Name,
+		TotalPRs:    resp.Viewer.Total.TotalCount,
+		OpenPRs:     resp.Viewer.Open.TotalCount,
+		MergedPRs:   resp.Viewer.Merged.TotalCount,
+		ClosedPRs:   resp.Viewer.Closed.TotalCount,
+		RecentRepos: repos,
+	}, nil
+}

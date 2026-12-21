@@ -1,0 +1,357 @@
+package prloop
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/triage"
+)
+
+type fakeService struct {
+	viewer  string
+	openPRs []github.PullRequest
+	pr      github.PullRequest
+	jobLogs map[int64]string
+	diff    string
+	diffErr error
+	stats   github.UserStats
+	err     error
+}
+
+func (f *fakeService) ListOpenPRs(_ context.Context, _ string, _ int) (string, []github.PullRequest, error) {
+	return f.viewer, f.openPRs, f.err
+}
+
+func (f *fakeService) GetPullRequest(_ context.Context, _ github.PRRef) (string, github.PullRequest, error) {
+	return f.viewer, f.pr, f.err
+}
+
+func (f *fakeService) FetchJobLog(_ context.Context, _, _ string, jobID int64) (string, error) {
+	if f.err != nil {
+		return "", f.err
+	}
+	if log, ok := f.jobLogs[jobID]; ok {
+		return log, nil
+	}
+	return "", errors.New("log not found")
+}
+
+func (f *fakeService) FetchPRDiff(_ context.Context, _, _ string, _ int) (string, error) {
+	if f.diffErr != nil {
+		return "", f.diffErr
+	}
+	return f.diff, f.err
+}
+
+func (f *fakeService) GetUserStats(_ context.Context) (github.UserStats, error) {
+	return f.stats, f.err
+}
+
+type testHarness struct {
+	app    *app
+	stdout *bytes.Buffer
+	stderr *bytes.Buffer
+}
+
+func newTestHarness(svc githubService, svcErr error) testHarness {
+	var out, errBuf bytes.Buffer
+	a := &app{
+		stdout: &out,
+		stderr: &errBuf,
+		service: func(_ context.Context) (githubService, error) {
+			if svcErr != nil {
+				return nil, svcErr
+			}
+			return svc, nil
+		},
+	}
+	return testHarness{app: a, stdout: &out, stderr: &errBuf}
+}
+
+func TestAppRoutingAndExitCodes(t *testing.T) {
+	h := newTestHarness(&fakeService{viewer: "me"}, nil)
+	if code := h.app.run(context.Background(), []string{"version"}); code != 0 || !strings.Contains(h.stdout.String(), buildVersion()) {
+		t.Fatalf("version: code=%d out=%q", code, h.stdout.String())
+	}
+
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"help"}); code != 0 || !strings.Contains(h.stdout.String(), "gh prloop") {
+		t.Fatalf("help: code=%d out=%q", code, h.stdout.String())
+	}
+
+	// Leading flags forward to inbox.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"--no-color"}); code != 0 || !strings.Contains(h.stdout.String(), "gh-prloop inbox") {
+		t.Fatalf("default flag routing: code=%d out=%q", code, h.stdout.String())
+	}
+
+	// Subcommand --help returns exit code 0.
+	for _, sub := range []string{"inbox", "ci", "pack", "stats"} {
+		h.stdout.Reset()
+		h.stderr.Reset()
+		if code := h.app.run(context.Background(), []string{sub, "--help"}); code != 0 {
+			t.Fatalf("%s --help returned code %d, want 0", sub, code)
+		}
+	}
+
+	// Unexpected positional arguments return exit code 2.
+	for _, args := range [][]string{
+		{"bogus"},
+		{"inbox", "extra"},
+		{"stats", "extra"},
+		{"ci", "o/r#1", "o/r#2"},
+		{"pack", "o/r#1", "o/r#2"},
+	} {
+		h.stdout.Reset()
+		h.stderr.Reset()
+		if code := h.app.run(context.Background(), args); code != 2 {
+			t.Fatalf("args %v returned code %d, want 2 (err=%q)", args, code, h.stderr.String())
+		}
+	}
+
+	// Verify buildVersion respects explicit Version override.
+	orig := Version
+	t.Cleanup(func() { Version = orig })
+	Version = "v1.2.3"
+	if got := buildVersion(); got != "v1.2.3" {
+		t.Fatalf("buildVersion = %q, want v1.2.3", got)
+	}
+}
+
+func TestAppInbox(t *testing.T) {
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	svc := &fakeService{
+		viewer: "751836594",
+		openPRs: []github.PullRequest{
+			{
+				Repo: "samanhappy/mcphub", Number: 1913, Title: "fix(oauth): parse header",
+				URL: "https://github.com/samanhappy/mcphub/pull/1913", Author: "751836594",
+				Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0,
+				Comments: []github.Comment{
+					{Author: &github.Author{Login: "samanhappy", TypeName: "User"}, CreatedAt: t0.Add(time.Hour), Body: "Please handle slash"},
+				},
+			},
+			{
+				Repo: "org/conflict", Number: 2, Title: "fix: conflict", Author: "751836594",
+				BaseRef: "main", Mergeable: "CONFLICTING", CIState: "SUCCESS", HeadCommitDate: t0,
+			},
+			{
+				Repo: "org/cifail", Number: 3, Title: "fix: ci fail", Author: "751836594",
+				Mergeable: "MERGEABLE", CIState: "FAILURE", HeadCommitDate: t0,
+			},
+			{
+				Repo: "org/approved-fail", Number: 4, Title: "fix: approved fail", Author: "751836594",
+				Mergeable: "MERGEABLE", ReviewDecision: "APPROVED", CIState: "FAILURE", HeadCommitDate: t0,
+			},
+			{
+				Repo: "org/approved", Number: 5, Title: "fix: approved", Author: "751836594",
+				Mergeable: "MERGEABLE", ReviewDecision: "APPROVED", CIState: "SUCCESS", HeadCommitDate: t0,
+			},
+			{
+				Repo: "org/re-review", Number: 6, Title: "fix: addressed", Author: "751836594",
+				Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0.Add(2 * time.Hour),
+				Reviews: []github.Review{{Author: &github.Author{Login: "rev", TypeName: "User"}, State: "CHANGES_REQUESTED", SubmittedAt: t0, Body: "fix"}},
+			},
+			{
+				Repo: "org/clean", Number: 7, Title: "fix: clean pr", Author: "751836594",
+				Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0,
+			},
+		},
+	}
+
+	h := newTestHarness(svc, nil)
+	if code := h.app.run(context.Background(), []string{"inbox", "--no-color", "--ignore-bots", "custom-bot"}); code != 0 {
+		t.Fatalf("inbox code=%d", code)
+	}
+	if !strings.Contains(h.stdout.String(), "ACTION_REQUIRED") || !strings.Contains(h.stdout.String(), "samanhappy/mcphub#1913") {
+		t.Fatalf("unexpected inbox output:\n%s", h.stdout.String())
+	}
+	if !strings.Contains(h.stdout.String(), "3 approved / awaiting-review PRs hidden") {
+		t.Fatalf("expected hidden count notice:\n%s", h.stdout.String())
+	}
+
+	// --all renders every bucket header.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--all", "--no-color"}); code != 0 {
+		t.Fatalf("inbox --all code=%d", code)
+	}
+	for _, want := range []string{"CONFLICTING", "CI_FAILED", "APPROVED_CI_FAIL", "APPROVED — ready", "AWAITING_RE_REVIEW", "WAITING_REVIEW"} {
+		if !strings.Contains(h.stdout.String(), want) {
+			t.Fatalf("inbox --all missing %q:\n%s", want, h.stdout.String())
+		}
+	}
+
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--json"}); code != 0 {
+		t.Fatalf("inbox --json code=%d", code)
+	}
+	var decoded []triage.TriagedPR
+	if err := json.Unmarshal(h.stdout.Bytes(), &decoded); err != nil || len(decoded) != 7 {
+		t.Fatalf("decode json: len=%d err=%v", len(decoded), err)
+	}
+
+	// Inbox zero with hidden PRs prints tip.
+	hClean := newTestHarness(&fakeService{
+		viewer: "751836594",
+		openPRs: []github.PullRequest{
+			{Repo: "org/clean", Number: 7, Author: "751836594", Mergeable: "MERGEABLE", CIState: "SUCCESS"},
+		},
+	}, nil)
+	if code := hClean.app.run(context.Background(), nil); code != 0 || !strings.Contains(hClean.stdout.String(), "Inbox zero") || !strings.Contains(hClean.stdout.String(), "inbox --all") {
+		t.Fatalf("inbox zero: code=%d out=%q", code, hClean.stdout.String())
+	}
+
+	// API error returns exit code 1.
+	hErr := newTestHarness(&fakeService{err: errors.New("api down")}, nil)
+	if code := hErr.app.run(context.Background(), []string{"inbox"}); code != 1 {
+		t.Fatalf("expected exit code 1 on API error, got %d", code)
+	}
+}
+
+func TestAppCIAndPack(t *testing.T) {
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	svc := &fakeService{
+		viewer: "751836594",
+		pr: github.PullRequest{
+			Repo: "kubescape/kubescape", Number: 7102, Title: "fix(k8scveindex): normalize component",
+			URL: "https://github.com/kubescape/kubescape/pull/7102", HeadRepo: "751836594/kubescape",
+			HeadRef: "fix/cve", BaseRef: "master", HeadSHA: "abcdef1234567890", HeadCommitDate: t0,
+			Mergeable: "MERGEABLE", CIState: "FAILURE",
+			ChangedFiles: []string{"core/pkg/k8scveindex/index.go"},
+			Checks: []github.CheckContext{
+				{Name: "test-embedded-feed", Conclusion: "FAILURE", JobID: 1001, DetailsURL: "https://github.com/kubescape/kubescape/actions/runs/1/job/1001"},
+				{Name: "unit-lint", Conclusion: "FAILURE", JobID: 1002},
+				{Name: "missing-log", Conclusion: "FAILURE", JobID: 9999},
+				{Name: "external-status", Conclusion: "FAILURE", JobID: 0},
+			},
+		},
+		jobLogs: map[int64]string{
+			1001: "2026-12-19T21:50:03Z --- FAIL: TestEmbeddedFeedFreshness (0.00s)\n",
+			1002: "2026-12-19T21:50:03Z core/pkg/k8scveindex/index.go:10: error: undefined: foo\n",
+		},
+		diff: "diff --git a/core/pkg/k8scveindex/index.go b/core/pkg/k8scveindex/index.go\n+ok\n",
+	}
+
+	h := newTestHarness(svc, nil)
+	if code := h.app.run(context.Background(), []string{"ci", "kubescape/kubescape#7102", "--no-color"}); code != 0 {
+		t.Fatalf("ci code=%d", code)
+	}
+	for _, want := range []string{"LIKELY_EXTERNAL_OR_FLAKE", "LIKELY_PR_REGRESSION", "UNKNOWN", "external-status", "could not download log"} {
+		if !strings.Contains(h.stdout.String(), want) {
+			t.Fatalf("ci output missing %q:\n%s", want, h.stdout.String())
+		}
+	}
+
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ci", "--json", "kubescape/kubescape#7102"}); code != 0 {
+		t.Fatalf("ci --json code=%d", code)
+	}
+	var diags []triage.JobDiagnosis
+	if err := json.Unmarshal(h.stdout.Bytes(), &diags); err != nil || len(diags) != 4 {
+		t.Fatalf("ci --json decode: len=%d err=%v", len(diags), err)
+	}
+
+	// Clean head PR reports no failing checks.
+	hClean := newTestHarness(&fakeService{
+		pr: github.PullRequest{Repo: "o/r", Number: 1, Title: "green", CIState: "SUCCESS"},
+	}, nil)
+	if code := hClean.app.run(context.Background(), []string{"ci", "o/r#1"}); code != 0 || !strings.Contains(hClean.stdout.String(), "No failing CI checks") {
+		t.Fatalf("clean ci: code=%d out=%q", code, hClean.stdout.String())
+	}
+
+	// Pack with interspersed --diff flag and --ci=false.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"pack", "kubescape/kubescape#7102", "--diff", "--"}); code != 0 {
+		t.Fatalf("pack code=%d", code)
+	}
+	if !strings.Contains(h.stdout.String(), "## Failing CI Diagnosis") || !strings.Contains(h.stdout.String(), "## Current PR Diff") {
+		t.Fatalf("unexpected pack output:\n%s", h.stdout.String())
+	}
+
+	// Pack warns on diff error without failing exit code.
+	svcDiffErr := *svc
+	svcDiffErr.diffErr = errors.New("diff too large")
+	hDiffErr := newTestHarness(&svcDiffErr, nil)
+	if code := hDiffErr.app.run(context.Background(), []string{"pack", "kubescape/kubescape#7102", "--diff", "--ci=false", "--ignore-bots", "bot1"}); code != 0 {
+		t.Fatalf("pack diff warning code=%d", code)
+	}
+	if !strings.Contains(hDiffErr.stderr.String(), "warning: could not fetch diff") {
+		t.Fatalf("expected diff warning on stderr, got %q", hDiffErr.stderr.String())
+	}
+
+	// Missing or bad argument returns exit code 2.
+	hBad := newTestHarness(svc, nil)
+	if code := hBad.app.run(context.Background(), []string{"ci"}); code != 2 {
+		t.Fatalf("expected exit code 2 on missing ci arg, got %d", code)
+	}
+	if code := hBad.app.run(context.Background(), []string{"pack", "bad-ref"}); code != 2 {
+		t.Fatalf("expected exit code 2 on bad pack ref, got %d", code)
+	}
+}
+
+func TestAppStatsAndPullSharkProgress(t *testing.T) {
+	svc := &fakeService{
+		stats: github.UserStats{
+			Login:     "751836594",
+			Name:      "Steven",
+			TotalPRs:  712,
+			MergedPRs: 427,
+			OpenPRs:   217,
+			ClosedPRs: 68,
+			RecentRepos: []github.RepoStatCount{
+				{Repo: "dagucloud/dagu", Count: 22, Stars: 4876},
+			},
+		},
+	}
+
+	h := newTestHarness(svc, nil)
+	if code := h.app.run(context.Background(), []string{"stats", "--no-color"}); code != 0 {
+		t.Fatalf("stats code=%d", code)
+	}
+	if !strings.Contains(h.stdout.String(), "x3 Silver") || !strings.Contains(h.stdout.String(), "dagucloud/dagu") {
+		t.Fatalf("unexpected stats output:\n%s", h.stdout.String())
+	}
+
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"stats", "--json"}); code != 0 {
+		t.Fatalf("stats --json code=%d", code)
+	}
+	var decoded github.UserStats
+	if err := json.Unmarshal(h.stdout.Bytes(), &decoded); err != nil || decoded.MergedPRs != 427 {
+		t.Fatalf("stats json decode: %+v err=%v", decoded, err)
+	}
+
+	// Max tier Gold path.
+	hGold := newTestHarness(&fakeService{stats: github.UserStats{Login: "legend", MergedPRs: 1500}}, nil)
+	if code := hGold.app.run(context.Background(), []string{"stats"}); code != 0 || !strings.Contains(hGold.stdout.String(), "Max tier unlocked") {
+		t.Fatalf("gold stats: code=%d out=%q", code, hGold.stdout.String())
+	}
+
+	for _, tc := range []struct {
+		merged int
+		want   string
+	}{
+		{0, "Locked"},
+		{2, "x1 Base (2+)"},
+		{16, "x2 Bronze (16+)"},
+		{128, "x3 Silver (128+)"},
+		{1024, "x4 Gold (1024+)"},
+	} {
+		got, _, _ := pullSharkProgress(tc.merged)
+		if got != tc.want {
+			t.Errorf("pullSharkProgress(%d) = %q, want %q", tc.merged, got, tc.want)
+		}
+	}
+
+	// Service init error returns exit code 1.
+	hErr := newTestHarness(nil, errors.New("no token"))
+	if code := hErr.app.run(context.Background(), []string{"stats"}); code != 1 || !strings.Contains(hErr.stderr.String(), "no token") {
+		t.Fatalf("expected exit code 1, got %d err=%q", code, hErr.stderr.String())
+	}
+}

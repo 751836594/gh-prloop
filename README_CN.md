@@ -1,0 +1,110 @@
+# gh-prloop
+
+[![CI](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml/badge.svg)](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+[English](README.md) | **简体中文**
+
+**在终端里闭环你的 Post-PR（提交 PR 之后）跟进流程。**
+
+> `tuicr` 解决推送前（Pre-PR）的本地审查，`gh-dash` 帮你浏览 PR 列表。
+> **`gh-prloop`** 专注推送后（Post-PR）的自动化分诊——自动过滤 Bot 噪音、精准定位未处理的真人评审意见、区分 CI 真回归与外部 Flake，并一键打包干净的 Markdown 上下文喂给你的 Coding Agent（Claude Code / Codex / Antigravity / Cursor 等）。
+
+- **核心零外部依赖**：纯 Go 标准库实现，编译极快、单二进制分发。
+- **默认只读安全（Safe-by-Default）**：绝不在后台替你强推分支、关闭 PR 或代发评论。
+- **时间线感知分诊**：自动比对最新提交/回复时间与维护者留言时间，区分“真正待处理”与“你已修复回复、正在等复审的旧 `CHANGES_REQUESTED`”。
+- **防误伤 Approved PR**：单独拆分 `APPROVED_CI_FAIL` 分组，防止因为一个外部 Flake 盲目强推冲掉已有 Approval。
+- **Agent 友好打包器**：`gh prloop pack owner/repo#123 | claude -p -`，剔除全部 Bot 垃圾信息，只保留核心行内评审线程、失败 CI 日志与可选 diff。
+
+---
+
+## 安装
+
+### 作为 `gh` CLI 扩展安装（推荐，发布预编译包后无需本机安装 Go）
+```bash
+gh extension install 751836594/gh-prloop
+```
+
+### 或使用 Go 独立安装
+```bash
+go install github.com/751836594/gh-prloop@latest
+```
+
+认证自动读取 `GH_TOKEN`、`GITHUB_TOKEN`，或直接复用你当前已登录的 `gh auth token` 会话。
+
+---
+
+## 使用方式
+
+### 1. 智能分诊你的 Open PR 收件箱（自动过滤 Bot 噪音）
+```bash
+gh prloop                    # 默认只展示需要关注的 PR（含 APPROVED_CI_FAIL 提醒）
+gh prloop inbox --all        # 展示全部分组（含纯等待 Review 与已 Approved）
+gh prloop inbox --repo owner/repo --limit 20
+gh prloop inbox --ignore-bots custom-ci-bot --json
+```
+
+示例输出：
+```text
+gh-prloop inbox  @you (18 open PRs)
+  ACTION_REQUIRED: 1  |  CONFLICTING: 1  |  CI_FAILED: 0  |  APPROVED_CI_FAIL: 1  |  APPROVED: 5  |  AWAITING_RE_REVIEW: 3  |  WAITING_REVIEW: 7
+
+● ACTION_REQUIRED — unaddressed human feedback (1)
+  owner/project#142                           fix(oauth): handle slash in token68 header
+    ↳ new feedback from @maintainer on src/oauth.ts  https://github.com/owner/project/pull/142
+      "Please also add a test case for trailing padding characters."
+
+● CONFLICTING — rebase needed (1)
+  owner/other#88                              feat: add structured retry backoff
+    ↳ merge conflicts against main  https://github.com/owner/other/pull/88
+
+● APPROVED_CI_FAIL — approved with failing CI (check before pushing) (1)
+  owner/service#305                           fix: avoid nil dereference in worker pool
+    ↳ approved, but 1 CI check(s) failing (do not force-push blindly)  https://github.com/owner/service/pull/305
+
+(15 approved / awaiting-review PRs hidden; pass --all to view)
+```
+
+分诊分组说明：
+- `ACTION_REQUIRED`：在你最新提交或回复**之后**，出现了新的真人评论、Review 或未解决的行内线程
+- `CONFLICTING`：与目标分支存在合并冲突，需要 Rebase
+- `CI_FAILED`：未批准 PR 存在失败的 CI 任务
+- `APPROVED_CI_FAIL`：已获批准但有 CI 标红（先排查原因再决定是否推送，避免冲掉 Approval）
+- `APPROVED`：已批准且 CI 正常，坐等合并
+- `AWAITING_RE_REVIEW`：维护者此前留过意见，但你已经推送过新提交或已回复，等待对方复审
+- `WAITING_REVIEW`：状态干净、无冲突，等待初次 Review
+
+### 2. 诊断失败的 CI 任务（区分代码回归 vs 外部 Flake）
+```bash
+gh prloop ci owner/repo#123
+gh prloop ci https://github.com/owner/repo/pull/123 --json
+```
+并发拉取失败的 GitHub Actions 日志，去除 ANSI 转义与时间戳，抽取核心报错行并结合 PR 修改文件列表自动归类为 `LIKELY_PR_REGRESSION`（疑似本次 PR 回归）或 `LIKELY_EXTERNAL_OR_FLAKE`（疑似外链 429、测试 worker 崩溃、超时或上游数据过期）。
+
+### 3. 一键打包跟进上下文喂给 Coding Agent
+```bash
+gh prloop pack owner/repo#123               # 输出精简 Markdown 上下文
+gh prloop pack owner/repo#123 | pbcopy      # 复制到剪贴板贴给 Cursor / Antigravity
+gh prloop pack owner/repo#123 --diff | claude -p -
+```
+
+### 4. 查看贡献统计与 Pull Shark 进度
+```bash
+gh prloop stats
+gh prloop stats --json
+```
+
+运行 `gh prloop <command> --help` 可查看完整参数（`--no-color`、`--include-bots`、`--ignore-bots`、`--ci=false` 等）。
+
+---
+
+## 参与贡献、工程规范与安全说明
+
+- [CONTRIBUTING.md](CONTRIBUTING.md)：PR 流程、提交规范、依赖约束与 AI 辅助贡献准则。
+- [docs/CODE_STYLE.md](docs/CODE_STYLE.md) 与 [docs/DOCS_STYLE.md](docs/DOCS_STYLE.md)：Go 代码规范、`.golangci.yml`、双语文档同步及变更日志规范。
+- [AGENTS.md](AGENTS.md)：使用 Coding Agent 在本仓库开发时的硬性约束。
+- [CHANGELOG.md](CHANGELOG.md)、[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) 与 [SECURITY.md](SECURITY.md)。
+
+## 开源协议
+
+[MIT](LICENSE)

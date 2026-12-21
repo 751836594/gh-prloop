@@ -1,0 +1,110 @@
+# gh-prloop
+
+[![CI](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml/badge.svg)](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+**English** | [简体中文](README_CN.md)
+
+**Close the post-PR follow-up loop from your terminal.**
+
+> `tuicr` handles pre-PR review. `gh-dash` lists your PRs.
+> **`gh-prloop`** filters out bot noise, triages real human feedback, diagnoses flaky vs. real CI failures, and packs clean Markdown context ready to pipe straight into your coding agent (`claude`, `codex`, `opencode`, etc.).
+
+- **Zero external dependencies in core CLI** — pure Go standard library, fast single binary.
+- **Safe-by-default (read-only)** — never force-pushes, closes PRs, or posts comments behind your back.
+- **Timeline-aware triage** — distinguishes truly unaddressed human comments from stale `CHANGES_REQUESTED` reviews you already pushed fixes for.
+- **Approval-safe CI alerts** — separates `APPROVED_CI_FAIL` from `CI_FAILED` so you don't accidentally force-push over an approved PR because of a flaky CI job.
+- **Agent-ready prompt packer** — `gh prloop pack owner/repo#123 | claude -p -` strips bot spam and sends only the exact review threads, failing CI lines, and optional diff.
+
+---
+
+## Install
+
+### As a `gh` CLI extension (recommended — no Go required once precompiled releases are published)
+```bash
+gh extension install 751836594/gh-prloop
+```
+
+### Or standalone with Go
+```bash
+go install github.com/751836594/gh-prloop@latest
+```
+
+Authentication uses `GH_TOKEN`, `GITHUB_TOKEN`, or automatically falls back to your active `gh auth token` session.
+
+---
+
+## Usage
+
+### 1. Triage your open PR inbox (bot noise filtered)
+```bash
+gh prloop                    # Show only actionable PRs + approved-with-CI-fail warnings
+gh prloop inbox --all        # Show every bucket including waiting/approved PRs
+gh prloop inbox --repo owner/repo --limit 20
+gh prloop inbox --ignore-bots custom-ci-bot --json
+```
+
+Example output:
+```text
+gh-prloop inbox  @you (18 open PRs)
+  ACTION_REQUIRED: 1  |  CONFLICTING: 1  |  CI_FAILED: 0  |  APPROVED_CI_FAIL: 1  |  APPROVED: 5  |  AWAITING_RE_REVIEW: 3  |  WAITING_REVIEW: 7
+
+● ACTION_REQUIRED — unaddressed human feedback (1)
+  owner/project#142                           fix(oauth): handle slash in token68 header
+    ↳ new feedback from @maintainer on src/oauth.ts  https://github.com/owner/project/pull/142
+      "Please also add a test case for trailing padding characters."
+
+● CONFLICTING — rebase needed (1)
+  owner/other#88                              feat: add structured retry backoff
+    ↳ merge conflicts against main  https://github.com/owner/other/pull/88
+
+● APPROVED_CI_FAIL — approved with failing CI (check before pushing) (1)
+  owner/service#305                           fix: avoid nil dereference in worker pool
+    ↳ approved, but 1 CI check(s) failing (do not force-push blindly)  https://github.com/owner/service/pull/305
+
+(15 approved / awaiting-review PRs hidden; pass --all to view)
+```
+
+Buckets:
+- `ACTION_REQUIRED` — Unaddressed human comment, review, or unresolved inline thread posted **after** your latest commit/reply
+- `CONFLICTING` — Merge conflicts against the base branch
+- `CI_FAILED` — Failing CI checks on an unapproved PR
+- `APPROVED_CI_FAIL` — Already approved, but CI failed (inspect before pushing so you don't dismiss approvals)
+- `APPROVED` — Approved and green; waiting for merge
+- `AWAITING_RE_REVIEW` — Maintainer left feedback, and you already pushed a newer commit or replied
+- `WAITING_REVIEW` — Clean, mergeable, waiting for initial review
+
+### 2. Diagnose failing CI jobs (flake vs. PR regression)
+```bash
+gh prloop ci owner/repo#123
+gh prloop ci https://github.com/owner/repo/pull/123 --json
+```
+Concurrently fetches failing GitHub Actions job logs, strips timestamps/ANSI noise, extracts key failure lines, and classifies whether the failure overlaps with your PR's modified files (`LIKELY_PR_REGRESSION`) or matches transient/external issues (`LIKELY_EXTERNAL_OR_FLAKE`).
+
+### 3. Pack clean follow-up context for your coding agent
+```bash
+gh prloop pack owner/repo#123               # Print Markdown bundle
+gh prloop pack owner/repo#123 | pbcopy      # Copy for Cursor / Antigravity / Chat
+gh prloop pack owner/repo#123 --diff | claude -p -
+```
+
+### 4. Contributor & Pull Shark progress stats
+```bash
+gh prloop stats
+gh prloop stats --json
+```
+
+Run `gh prloop <command> --help` to see all flags (`--no-color`, `--include-bots`, `--ignore-bots`, `--ci=false`, etc.).
+
+---
+
+## Contributing, Standards & Security
+
+- [CONTRIBUTING.md](CONTRIBUTING.md) — workflow, PR rules, and AI-assisted contribution guidelines.
+- [docs/CODE_STYLE.md](docs/CODE_STYLE.md) & [docs/DOCS_STYLE.md](docs/DOCS_STYLE.md) — Go coding conventions, `.golangci.yml`, bilingual doc sync, and changelog rules.
+- [AGENTS.md](AGENTS.md) — instructions for coding agents working on this repo.
+- [CHANGELOG.md](CHANGELOG.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE)

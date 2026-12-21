@@ -1,0 +1,140 @@
+package pack
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/751836594/gh-prloop/internal/render"
+	"github.com/751836594/gh-prloop/internal/triage"
+)
+
+type Options struct {
+	IncludeDiff bool
+	DiffText    string
+	Diagnoses   []triage.JobDiagnosis
+}
+
+// RenderMarkdown produces a token-efficient, coding-agent-ready Markdown prompt bundle.
+func RenderMarkdown(item triage.TriagedPR, opts Options) string {
+	var b strings.Builder
+	writeHeader(&b, item)
+	writeChangedFiles(&b, item.PR.ChangedFiles)
+	writeFeedback(&b, item.UnaddressedFeedback)
+	writeCIDiagnosis(&b, opts.Diagnoses, item.FailingChecks)
+	if opts.IncludeDiff && strings.TrimSpace(opts.DiffText) != "" {
+		writeDiff(&b, opts.DiffText)
+	}
+	writeNextSteps(&b, item)
+	return b.String()
+}
+
+func writeHeader(b *strings.Builder, item triage.TriagedPR) {
+	pr := item.PR
+	fmt.Fprintf(b, "# PR Follow-up Context: %s#%d\n\n", pr.Repo, pr.Number)
+	fmt.Fprintf(b, "- **Title**: %s\n", pr.Title)
+	fmt.Fprintf(b, "- **URL**: %s\n", pr.URL)
+	fmt.Fprintf(b, "- **Branches**: `%s:%s` -> `%s`\n", pr.HeadRepo, pr.HeadRef, pr.BaseRef)
+	fmt.Fprintf(b, "- **Status**: `%s` (mergeable=`%s`, review=`%s`, ci=`%s`)\n",
+		item.Bucket, pr.Mergeable, render.Fallback(pr.ReviewDecision, "NONE"), pr.CIState)
+	if pr.HeadSHA != "" {
+		short := pr.HeadSHA
+		if len(short) > 8 {
+			short = short[:8]
+		}
+		fmt.Fprintf(b, "- **Head Commit**: `%s` (%s) — %s\n",
+			short, pr.HeadCommitDate.UTC().Format("2006-01-02T15:04Z"), pr.HeadCommitTitle)
+	}
+	fmt.Fprintf(b, "- **Triage Summary**: %s\n\n", item.Reason)
+}
+
+func writeChangedFiles(b *strings.Builder, files []string) {
+	if len(files) == 0 {
+		return
+	}
+	b.WriteString("## Changed Files\n")
+	for _, f := range files {
+		fmt.Fprintf(b, "- `%s`\n", f)
+	}
+	b.WriteString("\n")
+}
+
+func writeFeedback(b *strings.Builder, events []triage.HumanEvent) {
+	if len(events) == 0 {
+		return
+	}
+	b.WriteString("## Unaddressed Human Feedback (Bot Noise Filtered)\n\n")
+	for i, ev := range events {
+		fmt.Fprintf(b, "### %d. @%s (%s%s, %s)\n\n%s\n\n",
+			i+1, ev.Author, ev.Kind, formatEventLocation(ev), ev.Time.UTC().Format("2006-01-02 15:04 UTC"), ev.Body)
+	}
+}
+
+func formatEventLocation(ev triage.HumanEvent) string {
+	if ev.Path == "" {
+		return ""
+	}
+	if ev.Line > 0 {
+		return fmt.Sprintf(" at `%s:%d`", ev.Path, ev.Line)
+	}
+	return " at `" + ev.Path + "`"
+}
+
+func writeCIDiagnosis(b *strings.Builder, diagnoses []triage.JobDiagnosis, failingChecks []string) {
+	if len(diagnoses) > 0 {
+		b.WriteString("## Failing CI Diagnosis\n\n")
+		for _, d := range diagnoses {
+			fmt.Fprintf(b, "### %s — `%s` (%s)\n", d.CheckName, d.Classification, d.Reason)
+			if d.DetailsURL != "" {
+				fmt.Fprintf(b, "- URL: %s\n", d.DetailsURL)
+			}
+			if len(d.ErrorLines) > 0 {
+				b.WriteString("\n```text\n")
+				for _, l := range d.ErrorLines {
+					b.WriteString(l)
+					b.WriteByte('\n')
+				}
+				b.WriteString("```\n\n")
+			} else {
+				b.WriteByte('\n')
+			}
+		}
+		return
+	}
+	if len(failingChecks) == 0 {
+		return
+	}
+	b.WriteString("## Failing CI Checks\n")
+	for _, name := range failingChecks {
+		fmt.Fprintf(b, "- `%s`\n", name)
+	}
+	b.WriteString("\n")
+}
+
+func writeDiff(b *strings.Builder, diffText string) {
+	b.WriteString("## Current PR Diff\n\n```diff\n")
+	b.WriteString(strings.TrimRight(diffText, "\n"))
+	b.WriteString("\n```\n\n")
+}
+
+func writeNextSteps(b *strings.Builder, item triage.TriagedPR) {
+	pr := item.PR
+	b.WriteString("## Recommended Next Steps\n")
+	switch item.Bucket {
+	case triage.BucketActionRequired:
+		b.WriteString("1. Address every unaddressed human feedback item above with minimal, well-scoped edits.\n")
+		b.WriteString("2. Add or update regression tests covering the reviewer's edge case(s) and run the relevant test suite.\n")
+		b.WriteString("3. Push the commit(s) and post a concise reply referencing the commit SHA and verification command.\n")
+	case triage.BucketConflicting:
+		fmt.Fprintf(b, "1. Rebase `%s` onto latest upstream `%s` without dropping upstream changes.\n", pr.HeadRef, pr.BaseRef)
+		b.WriteString("2. Verify whether upstream already ported the fix; if so, close politely instead of force-pushing.\n")
+		b.WriteString("3. Run affected tests + linters, force-push with `--force-with-lease`, and leave a brief note.\n")
+	case triage.BucketApprovedCIFail:
+		b.WriteString("1. Review the CI diagnosis above carefully — this PR is ALREADY APPROVED.\n")
+		b.WriteString("2. Do NOT force-push blindly if the failure is an external flake (it may dismiss existing approvals).\n")
+	case triage.BucketCIFailed:
+		b.WriteString("1. Inspect the failing CI diagnosis above.\n")
+		b.WriteString("2. If it is a PR regression, fix and verify locally; if it is a transient external flake, note or re-trigger CI.\n")
+	default:
+		b.WriteString("- No immediate blocking action detected; monitor for maintainer review or merge.\n")
+	}
+}

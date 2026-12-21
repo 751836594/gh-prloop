@@ -1,0 +1,49 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - copyloopvar
+    - errorlint
+    - gocritic
+    - gocyclo
+    - misspell
+    - nestif
+    - noctx
+    - revive
+    - unconvert
+    - unparam
+  settings:
+    errcheck:
+      exclude-functions:
+        - (io.Closer).Close
+        - (*os.File).Close
+        - (io.ReadCloser).Close
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+    gocyclo:
+      min-complexity: 18
+    nestif:
+      min-complexity: 5
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+    revive:
+      rules:
+        - name: superfluous-else
+        - name: indent-error-flow
+        - name: early-return
+        - name: empty-block
+        - name: unreachable-code
+        - name: unused-parameter
+
+issues:
+  max-issues-per-linter: 50
+  max-same-issues: 5

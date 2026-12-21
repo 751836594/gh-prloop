@@ -1,0 +1,24 @@
+name: Feature Request
+description: Propose a new triage rule, CI classifier heuristic, or CLI improvement
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Workflow Pain Point
+      description: What part of your post-PR follow-up loop is painful right now?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the CLI flag, output format, or behavior you'd like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Any existing tools or workarounds you tried.

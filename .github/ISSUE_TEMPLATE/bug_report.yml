@@ -1,0 +1,29 @@
+name: Bug Report
+description: Report a bug in triage classification, CI log parsing, or prompt packing
+title: "fix: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the unexpected behavior and what you expected instead.
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command run
+      placeholder: "gh prloop inbox --repo owner/repo"
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Actual output / logs (redact any secrets)
+      render: text
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "macOS arm64, go1.23, gh 2.x, gh-prloop 0.1.0"

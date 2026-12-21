@@ -1,0 +1,5 @@
+/gh-prloop
+/prloop
+*.test
+coverage.out
+.DS_Store

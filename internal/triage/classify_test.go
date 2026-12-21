@@ -1,0 +1,243 @@
+package triage
+
+import (
+	"testing"
+	"time"
+
+	"github.com/751836594/gh-prloop/internal/github"
+)
+
+func TestClassifyTimelineAndBuckets(t *testing.T) {
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	t1 := t0.Add(1 * time.Hour)
+	t2 := t0.Add(2 * time.Hour)
+	line206 := 206
+
+	t.Run("unaddressed human inline thread triggers ACTION_REQUIRED", func(t *testing.T) {
+		pr := github.PullRequest{
+			Repo:           "samanhappy/mcphub",
+			Number:         1913,
+			Author:         "751836594",
+			Mergeable:      "MERGEABLE",
+			CIState:        "SUCCESS",
+			HeadCommitDate: t0,
+			ReviewThreads: []github.ReviewThread{
+				{
+					Path: "src/services/oauthClientRegistration.ts",
+					Line: &line206,
+					Comments: []github.Comment{
+						{
+							Author:    &github.Author{Login: "samanhappy", TypeName: "User"},
+							CreatedAt: t1,
+							Body:      "[P2] token68 can start with /",
+						},
+					},
+				},
+			},
+		}
+		got := Classify(pr, "751836594", nil)
+		if got.Bucket != BucketActionRequired {
+			t.Fatalf("got bucket %s, want %s", got.Bucket, BucketActionRequired)
+		}
+		if len(got.UnaddressedFeedback) != 1 || got.UnaddressedFeedback[0].Line != 206 {
+			t.Fatalf("unexpected feedback: %+v", got.UnaddressedFeedback)
+		}
+	})
+
+	t.Run("bot comments alone do not trigger ACTION_REQUIRED", func(t *testing.T) {
+		pr := github.PullRequest{
+			Repo:           "org/repo",
+			Number:         10,
+			Author:         "751836594",
+			Mergeable:      "MERGEABLE",
+			CIState:        "SUCCESS",
+			HeadCommitDate: t0,
+			Comments: []github.Comment{
+				{Author: &github.Author{Login: "coderabbitai", TypeName: "Bot"}, CreatedAt: t1, Body: "summary"},
+			},
+		}
+		got := Classify(pr, "751836594", nil)
+		if got.Bucket != BucketWaitingReview {
+			t.Fatalf("got bucket %s, want %s", got.Bucket, BucketWaitingReview)
+		}
+	})
+
+	t.Run("CHANGES_REQUESTED already followed by newer commit becomes AWAITING_RE_REVIEW", func(t *testing.T) {
+		pr := github.PullRequest{
+			Repo:           "kubescape/kubescape",
+			Number:         7096,
+			Author:         "751836594",
+			Mergeable:      "MERGEABLE",
+			ReviewDecision: "CHANGES_REQUESTED",
+			CIState:        "SUCCESS",
+			HeadCommitDate: t2,
+			Reviews: []github.Review{
+				{Author: &github.Author{Login: "matthyx", TypeName: "User"}, State: "CHANGES_REQUESTED", SubmittedAt: t1, Body: "fix secret leak"},
+			},
+		}
+		got := Classify(pr, "751836594", nil)
+		if got.Bucket != BucketAwaitingReReview {
+			t.Fatalf("got bucket %s, want %s", got.Bucket, BucketAwaitingReReview)
+		}
+	})
+
+	t.Run("APPROVED PR with failing CI lands in APPROVED_CI_FAIL", func(t *testing.T) {
+		pr := github.PullRequest{
+			Repo:           "projectdiscovery/katana",
+			Number:         2350,
+			Author:         "751836594",
+			Mergeable:      "MERGEABLE",
+			ReviewDecision: "APPROVED",
+			CIState:        "FAILURE",
+			HeadCommitDate: t0,
+			Reviews: []github.Review{
+				{Author: &github.Author{Login: "dwisiswant0", TypeName: "User"}, State: "APPROVED", SubmittedAt: t1, Body: "Nothing blocks this."},
+			},
+			Checks: []github.CheckContext{
+				{Name: "Test Builds (windows-latest)", Conclusion: "FAILURE"},
+			},
+		}
+		got := Classify(pr, "751836594", nil)
+		if got.Bucket != BucketApprovedCIFail {
+			t.Fatalf("got bucket %s, want %s", got.Bucket, BucketApprovedCIFail)
+		}
+	})
+
+	t.Run("bot command comments like @coderabbitai review are ignored", func(t *testing.T) {
+		pr := github.PullRequest{
+			Repo:           "projectdiscovery/katana",
+			Number:         2348,
+			Author:         "751836594",
+			Mergeable:      "MERGEABLE",
+			CIState:        "SUCCESS",
+			HeadCommitDate: t0,
+			Comments: []github.Comment{
+				{Author: &github.Author{Login: "Mzack9999", TypeName: "User"}, CreatedAt: t1, Body: "@coderabbitai review"},
+			},
+		}
+		got := Classify(pr, "751836594", nil)
+		if got.Bucket != BucketWaitingReview {
+			t.Fatalf("got bucket %s, want %s", got.Bucket, BucketWaitingReview)
+		}
+	})
+
+	t.Run("CONFLICTING takes priority over CI passing", func(t *testing.T) {
+		pr := github.PullRequest{
+			Repo:           "walidboulanouar/freefall",
+			Number:         213,
+			Author:         "751836594",
+			BaseRef:        "main",
+			Mergeable:      "CONFLICTING",
+			CIState:        "SUCCESS",
+			HeadCommitDate: t1,
+		}
+		got := Classify(pr, "751836594", nil)
+		if got.Bucket != BucketConflicting || !got.IsActionable() {
+			t.Fatalf("got bucket %s (actionable=%v), want %s", got.Bucket, got.IsActionable(), BucketConflicting)
+		}
+	})
+
+	t.Run("inline verification note within approval grace stays APPROVED", func(t *testing.T) {
+		pr := github.PullRequest{
+			Repo:           "projectdiscovery/nuclei",
+			Number:         9040,
+			Author:         "751836594",
+			Mergeable:      "MERGEABLE",
+			ReviewDecision: "APPROVED",
+			CIState:        "SUCCESS",
+			HeadCommitDate: t0,
+			Reviews: []github.Review{
+				{Author: &github.Author{Login: "dogancanbakir", TypeName: "User"}, State: "APPROVED", SubmittedAt: t1, Body: "LGTM"},
+			},
+			ReviewThreads: []github.ReviewThread{
+				{
+					Path: "pkg/auth.go",
+					Comments: []github.Comment{
+						{Author: &github.Author{Login: "dogancanbakir", TypeName: "User"}, CreatedAt: t1.Add(10 * time.Second), Body: "++ reproduced"},
+					},
+				},
+			},
+		}
+		got := Classify(pr, "751836594", nil)
+		if got.Bucket != BucketApproved || got.IsActionable() {
+			t.Fatalf("got bucket %s, want %s", got.Bucket, BucketApproved)
+		}
+	})
+
+	t.Run("TriageAll orders buckets by priority then UpdatedAt", func(t *testing.T) {
+		sorted := TriageAll([]github.PullRequest{
+			{Repo: "a/wait", Number: 1, Author: "me", Mergeable: "MERGEABLE", CIState: "SUCCESS", UpdatedAt: t2},
+			{Repo: "a/fail", Number: 2, Author: "me", Mergeable: "MERGEABLE", CIState: "FAILURE", UpdatedAt: t0},
+			{Repo: "a/conf", Number: 3, Author: "me", Mergeable: "CONFLICTING", CIState: "SUCCESS", UpdatedAt: t1},
+		}, "me", nil)
+		if sorted[0].Bucket != BucketConflicting || sorted[1].Bucket != BucketCIFailed || sorted[2].Bucket != BucketWaitingReview {
+			t.Fatalf("unexpected bucket order: %s, %s, %s", sorted[0].Bucket, sorted[1].Bucket, sorted[2].Bucket)
+		}
+	})
+}
+
+func TestClassifyAuthorRepliesAndEdgeHelpers(t *testing.T) {
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	t1 := t0.Add(1 * time.Hour)
+	t2 := t0.Add(2 * time.Hour)
+
+	t.Run("author reply in comment and thread clears prior human feedback", func(t *testing.T) {
+		pr := github.PullRequest{
+			Repo:           "org/app",
+			Number:         42,
+			Author:         "me",
+			Mergeable:      "MERGEABLE",
+			CIState:        "SUCCESS",
+			HeadCommitDate: t0,
+			Comments: []github.Comment{
+				{Author: &github.Author{Login: "reviewer", TypeName: "User"}, CreatedAt: t1, Body: "please rename"},
+				{Author: &github.Author{Login: "me", TypeName: "User"}, CreatedAt: t2, Body: "done!"},
+			},
+			Reviews: []github.Review{
+				{Author: &github.Author{Login: "me", TypeName: "User"}, State: "COMMENTED", SubmittedAt: t2, Body: "replied"},
+				{Author: &github.Author{Login: "coderabbitai", TypeName: "Bot"}, State: "COMMENTED", SubmittedAt: t2, Body: "bot"},
+			},
+			ReviewThreads: []github.ReviewThread{
+				{IsResolved: true, Path: "done.go", Comments: []github.Comment{
+					{Author: &github.Author{Login: "reviewer", TypeName: "User"}, CreatedAt: t2.Add(time.Minute), Body: "old resolved"},
+				}},
+				{IsResolved: false, Path: "a.go", Comments: []github.Comment{
+					{Author: &github.Author{Login: "coderabbitai", TypeName: "Bot"}, CreatedAt: t1, Body: "bot nit"},
+					{Author: &github.Author{Login: "reviewer", TypeName: "User"}, CreatedAt: t1, Body: "fix this"},
+					{Author: &github.Author{Login: "me", TypeName: "User"}, CreatedAt: t2, Body: "fixed"},
+				}},
+			},
+		}
+		got := Classify(pr, "", nil)
+		if got.Bucket != BucketAwaitingReReview {
+			t.Fatalf("got %s (%s), want %s", got.Bucket, got.Reason, BucketAwaitingReReview)
+		}
+	})
+
+	t.Run("non-empty COMMENTED review triggers ACTION_REQUIRED while multiline slash comment is kept", func(t *testing.T) {
+		pr := github.PullRequest{
+			Repo:           "org/app",
+			Number:         43,
+			Author:         "me",
+			Mergeable:      "MERGEABLE",
+			CIState:        "SUCCESS",
+			HeadCommitDate: t0,
+			Comments: []github.Comment{
+				{Author: &github.Author{Login: "maint", TypeName: "User"}, CreatedAt: t1, Body: "/retest\nalso please add a test"},
+			},
+		}
+		got := Classify(pr, "me", nil)
+		if got.Bucket != BucketActionRequired || len(got.UnaddressedFeedback) != 1 {
+			t.Fatalf("got %s feedback=%d", got.Bucket, len(got.UnaddressedFeedback))
+		}
+	})
+
+	t.Run("BucketOrder and IsFailingConclusion cover edge values", func(t *testing.T) {
+		if BucketOrder(Bucket("UNKNOWN")) != 99 {
+			t.Fatalf("expected unknown bucket priority 99, got %d", BucketOrder(Bucket("UNKNOWN")))
+		}
+		if !IsFailingConclusion("timed_out") || !IsFailingConclusion("ACTION_REQUIRED") || IsFailingConclusion("SUCCESS") {
+			t.Fatal("unexpected IsFailingConclusion behavior")
+		}
+	})
+}
