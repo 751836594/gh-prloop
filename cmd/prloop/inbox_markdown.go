@@ -68,13 +68,17 @@ func (a *app) renderInboxMarkdown(
 	viewer string,
 	triaged []triage.TriagedPR,
 	ackState config.State,
-	showAll, verbose, showStars, filteredOut, fromCache bool,
+	showAll, verbose bool,
+	sortBy inboxSort,
+	groupBy inboxGroupBy,
+	filteredOut, fromCache bool,
 	cacheAge time.Duration,
 	bucketFilter map[triage.Bucket]struct{},
 	st render.Style,
 	tr i18n.Bundle,
 ) {
 	counts, grouped, ackedCount := groupTriagedPRs(triaged)
+	showStars := sortBy == inboxSortStars
 	lbl := tr.Markdown()
 	var sb strings.Builder
 
@@ -86,6 +90,27 @@ func (a *app) renderInboxMarkdown(
 	fmt.Fprintf(&sb, "> %s\n", meta)
 	fmt.Fprintf(&sb, "> %s: %s\n\n", lbl.Queue, formatMarkdownQueueSummary(counts, tr))
 
+	var shown int
+	if groupBy == inboxGroupByRepo {
+		shown = writeInboxMarkdownByRepo(&sb, role, triaged, ackState, showAll, verbose, showStars, bucketFilter, sortBy, lbl, tr)
+	} else {
+		shown = writeInboxMarkdownByBucket(&sb, role, grouped, ackState, showAll, verbose, showStars, bucketFilter, lbl, tr)
+	}
+
+	writeInboxMarkdownFooter(&sb, role, shown, len(triaged), ackedCount, showAll, filteredOut || len(bucketFilter) > 0, tr)
+	a.outstr(render.Markdown(sb.String(), st))
+}
+
+func writeInboxMarkdownByBucket(
+	sb *strings.Builder,
+	role triage.Role,
+	grouped map[triage.Bucket][]triage.TriagedPR,
+	ackState config.State,
+	showAll, verbose, showStars bool,
+	bucketFilter map[triage.Bucket]struct{},
+	lbl i18n.MarkdownLabels,
+	tr i18n.Bundle,
+) int {
 	shown := 0
 	for _, b := range inboxBucketsToShow(showAll, bucketFilter) {
 		items := grouped[b]
@@ -93,16 +118,14 @@ func (a *app) renderInboxMarkdown(
 			continue
 		}
 		secTitle, _ := tr.BucketHeadingForRole(role, b)
-		fmt.Fprintf(&sb, "## %s (%d)\n\n", secTitle, len(items))
+		fmt.Fprintf(sb, "## %s (%d)\n\n", secTitle, len(items))
 		for _, item := range items {
 			shown++
-			writeInboxMarkdownItem(&sb, role, b, item, ackState, verbose, showStars, lbl, tr)
+			writeInboxMarkdownItem(sb, role, b, item, ackState, verbose, showStars, lbl, tr)
 		}
 		sb.WriteByte('\n')
 	}
-
-	writeInboxMarkdownFooter(&sb, role, shown, len(triaged), ackedCount, showAll, filteredOut || len(bucketFilter) > 0, tr)
-	a.outstr(render.Markdown(sb.String(), st))
+	return shown
 }
 
 func writeInboxMarkdownItem(

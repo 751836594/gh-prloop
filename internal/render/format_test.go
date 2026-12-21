@@ -63,6 +63,26 @@ func TestStyleAndFallback(t *testing.T) {
 	}
 }
 
+func TestTerminalWidthDetection(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "render-width-*")
+	if err != nil {
+		t.Fatalf("CreateTemp: %v", err)
+	}
+	defer f.Close()
+	if got := NewStyleFor(f, true); got.Color || got.Width != 0 {
+		t.Fatalf("regular file with noColor = %+v, want Color=false Width=0", got)
+	}
+
+	t.Setenv("COLUMNS", "80")
+	if got := detectTerminalWidth(&bytes.Buffer{}); got != 80 {
+		t.Fatalf("detectTerminalWidth(COLUMNS=80) = %d, want 80", got)
+	}
+	t.Setenv("COLUMNS", "invalid")
+	if got := detectTerminalWidth(&bytes.Buffer{}); got != 0 {
+		t.Fatalf("detectTerminalWidth(COLUMNS=invalid) = %d, want 0", got)
+	}
+}
+
 func TestTruncate(t *testing.T) {
 	if got := Truncate("  hello   world  ", 20); got != "hello world" {
 		t.Fatalf("Truncate short = %q", got)

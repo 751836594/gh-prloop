@@ -223,7 +223,7 @@ func (a *app) renderCIRootCauseSummary(results []ciPRResult, groups []triage.CIF
 	}
 	meta := tr.CISummaryMeta(len(results), totalChecks)
 	strip := render.FormatMetricStrip(st, metrics)
-	ruleWidth := render.CardWidth("gh-prloop ci", meta, []string{strip})
+	ruleWidth := render.CardWidthFor(st, "gh-prloop ci", meta, []string{strip})
 	a.outstr(render.HeaderCardLines(st, "gh-prloop ci", meta, []string{strip}))
 	a.outln()
 

@@ -56,6 +56,7 @@ gh prloop inbox --verbose    # Show full unaddressed feedback bodies for ACTION_
 gh prloop inbox --no-drafts --bucket ACTION_REQUIRED,CI_FAILED
 gh prloop inbox --repo owner/a,owner/b --limit 20
 gh prloop inbox --sort stars --exclude-repo org/noisy,vendor/*  # Prioritize high-star repos & hide noisy ones
+gh prloop inbox --group-by repo --all                           # Group PRs by repository with per-repo status counts
 gh prloop inbox --stale 14d                                     # Find untouched PRs older than 14d (oldest first)
 gh prloop inbox --cache 60s --bucket ACTION_REQUIRED
 gh prloop inbox --ignore-bots custom-ci-bot --json
@@ -132,6 +133,8 @@ In an interactive terminal, `pack` (and `inbox --format md`) automatically rende
 gh prloop ack owner/repo#123                 # Hide from ACTION_REQUIRED until new human activity arrives
 gh prloop ack owner/repo#123 --note "Saturday merge" --until 3d  # Attach local note & auto-resurface after 3d
 gh prloop ack owner/repo#123 --ci --note "upstream flake" --until 7d  # Snooze known CI failures for current head SHA + failing checks
+gh prloop ack --ci --all-flakes --dry-run    # Preview all failing PRs whose failures are purely external flakes
+gh prloop ack --ci --all-flakes --note "runner flake" --until 7d  # Batch-snooze all pure-flake PRs locally (skips regressions/unknowns)
 gh prloop ack owner/repo#123 owner/repo#456  # Acknowledge multiple PRs in one command
 gh prloop ack                                # Acknowledge current git branch's PR
 gh prloop ack --list                         # List locally acknowledged PRs
@@ -148,10 +151,12 @@ gh prloop watch --role reviewer --notify      # Monitor incoming review requests
 gh prloop watch --interval 5m --count 1 --json  # Emit compact NDJSON delta lines for scripting
 ```
 
-### 6. Contributor stats & environment health check (`stats` / `doctor`)
+### 6. Contributor stats, setup wizard & environment health check (`stats` / `init` / `doctor`)
 ```bash
 gh prloop stats
 gh prloop stats --json
+gh prloop init                              # Interactive wizard to create ~/.config/gh-prloop/config.json
+gh prloop init --yes --force --lang en      # Non-interactive defaults (overwrite existing config.json)
 gh prloop doctor                            # Check token source, GraphQL/REST quotas, config.json & state.json
 gh prloop doctor --json
 ```
@@ -171,7 +176,7 @@ gh prloop ci --help --lang zh
 gh prloop help pack --lang zh
 ```
 
-Run `gh prloop <command> --help` to see all flags (`--lang`, `--role`, `--format`, `--raw`, `--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--anchors=false`, `--file`, `--max-diff-lines`, `--rerun-flakes`, `--dry-run`, `--note`, `--until`, `--interval`, `--count`, `--notify`, etc.).
+Run `gh prloop <command> --help` to see all flags (`--lang`, `--role`, `--group-by`, `--sort`, `--stale`, `--exclude-repo`, `--format`, `--raw`, `--copy`, `--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--anchors=false`, `--file`, `--max-diff-lines`, `--rerun-flakes`, `--all-flakes`, `--dry-run`, `--note`, `--until`, `--yes`, `--force`, `--interval`, `--count`, `--notify`, etc.).
 
 ### Language selection (`en` / `zh` / `auto`)
 Switch terminal output between English (default) and Simplified Chinese using `--lang`, the `GH_PRLOOP_LANG` environment variable, or `"lang"` in `config.json` (priority: `--lang` > `GH_PRLOOP_LANG` > `config.json` > `en`):

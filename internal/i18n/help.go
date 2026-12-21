@@ -39,6 +39,7 @@ var (
 	langValues          = []string{"en", "zh", "auto"}
 	inboxFormatValues   = []string{"text", "md", "markdown", "json"}
 	inboxSortValues     = []string{"updated", "stars", "age"}
+	inboxGroupByValues  = []string{"bucket", "repo"}
 	shellValues         = []string{"zsh", "bash", "fish"}
 )
 
@@ -60,6 +61,7 @@ var commandSpecs = []CommandSpec{
 			{Name: "repo", ValueHintEN: "owner/repo,...", DescEN: "Filter to one or more repositories (comma-separated owner/repo)", DescZH: "按仓库过滤，支持逗号分隔多个 owner/repo"},
 			{Name: "exclude-repo", ValueHintEN: "owner/repo,...", DescEN: "Exclude repositories (comma-separated owner/repo or owner/*; merged with config ignoreRepos)", DescZH: "排除指定仓库（支持逗号分隔 owner/repo 或 owner/*，并与 config.json 中 ignoreRepos 合并）"},
 			{Name: "sort", ValueHintEN: "updated|stars|age", DescEN: "Sort PRs within each bucket: updated (default), stars, or age", DescZH: "分组内排序方式：updated（默认最新更新）、stars（星标从高到低）或 age（最久未更新）", Values: inboxSortValues},
+			{Name: "group-by", ValueHintEN: "bucket|repo", DescEN: "Group PRs by triage bucket (default) or repository (repo)", DescZH: "分组维度：bucket（默认按状态桶）或 repo（按仓库聚合）", Values: inboxGroupByValues},
 			{Name: "stale", ValueHintEN: "duration", ValueHintZH: "时长", DescEN: "Only show PRs untouched for at least this duration (e.g. 14d, 2w, 72h; defaults to all buckets sorted by age)", DescZH: "仅显示超过指定时长未更新的 PR（如 14d、2w、72h；默认展开全部分组并按 age 排序）"},
 			{Name: "bucket", ValueHintEN: "LIST", DescEN: "Show only specific buckets (comma-separated, e.g. ACTION_REQUIRED,CI_FAILED)", DescZH: "仅显示指定分组（逗号分隔，如 ACTION_REQUIRED,CI_FAILED）", Values: allBucketValues, CSVValues: true},
 			{Name: "all", IsBool: true, DescEN: "Show all buckets including APPROVED, AWAITING_RE_REVIEW, and WAITING_REVIEW", DescZH: "显示全部分组（含已审批、待复审、待评审）"},
@@ -78,12 +80,14 @@ var commandSpecs = []CommandSpec{
 		},
 		ExamplesEN: []string{
 			"gh prloop inbox --verbose",
+			"gh prloop inbox --group-by repo --all",
 			"gh prloop inbox --sort stars --exclude-repo org/noisy",
 			"gh prloop inbox --stale 14d",
 			"gh prloop inbox --changes --format md",
 		},
 		ExamplesZH: []string{
 			"gh prloop inbox --verbose --lang zh",
+			"gh prloop inbox --group-by repo --all --lang zh",
 			"gh prloop inbox --sort stars --exclude-repo org/noisy --lang zh",
 			"gh prloop inbox --stale 14d --lang zh",
 			"gh prloop inbox --changes --format md --lang zh",
@@ -173,6 +177,7 @@ var commandSpecs = []CommandSpec{
 		UsageEN: []string{
 			"gh prloop ack [owner/repo#number|PR-URL ...] [flags]",
 			"gh prloop ack --ci [owner/repo#number ...] [--note ...] [--until 7d]",
+			"gh prloop ack --ci --all-flakes [--dry-run] [--note ...] [--until 7d]",
 			"gh prloop ack --list [--json]",
 			"gh prloop ack --undo [owner/repo#number ...]",
 			"gh prloop ack --clear",
@@ -180,30 +185,37 @@ var commandSpecs = []CommandSpec{
 		UsageZH: []string{
 			"gh prloop ack [owner/repo#编号|PR链接 ...] [参数]",
 			"gh prloop ack --ci [owner/repo#编号 ...] [--note ...] [--until 7d]",
+			"gh prloop ack --ci --all-flakes [--dry-run] [--note ...] [--until 7d]",
 			"gh prloop ack --list [--json]",
 			"gh prloop ack --undo [owner/repo#编号 ...]",
 			"gh prloop ack --clear",
 		},
 		Flags: []FlagSpec{
 			{Name: "ci", IsBool: true, DescEN: "Snooze current failing CI checks on this head commit (auto-wakes on new commits or new check failures)", DescZH: "绑定当前 head 提交与失败检查集合，静默已知外部 CI 波动（新提交或新失败项自动唤醒）"},
+			{Name: "all-flakes", IsBool: true, DescEN: "Batch-snooze open failing PRs whose failing checks are all LIKELY_EXTERNAL_OR_FLAKE (requires --ci)", DescZH: "批量静默所有失败项均为偶发波动（LIKELY_EXTERNAL_OR_FLAKE）的红灯 PR（需配合 --ci）"},
+			{Name: "dry-run", IsBool: true, DescEN: "Preview PRs that --all-flakes would snooze without writing state.json", DescZH: "演练预览 --all-flakes 将静默的 PR，不写入 state.json"},
+			{Name: "repo", ValueHintEN: "owner/repo,...", DescEN: "Filter repositories when --all-flakes is set (comma-separated owner/repo)", DescZH: "配合 --all-flakes 按仓库过滤（逗号分隔 owner/repo）"},
+			{Name: "limit", ValueHintEN: "n", DescEN: "Max open PRs to scan when --all-flakes is set (0 = all)", DescZH: "配合 --all-flakes 最多扫描的 Open PR 数量（0 表示全部）"},
 			{Name: "note", ValueHintEN: "text", ValueHintZH: "备注文本", DescEN: "Optional local note explaining why this PR is acknowledged", DescZH: "附带本地备忘说明（仅存本地 state.json）"},
 			{Name: "until", ValueHintEN: "dur|date", ValueHintZH: "时长|日期", DescEN: "Auto-resurface after duration or date (e.g. 3d, 12h, 1w, 2026-12-27)", DescZH: "到期自动恢复提醒（如 3d、12h、1w、2026-12-27）"},
 			{Name: "undo", IsBool: true, DescEN: "Remove the local acknowledgment for the given PR(s)", DescZH: "撤销指定 PR 的本地确认记录"},
 			{Name: "list", IsBool: true, DescEN: "List all locally acknowledged PRs", DescZH: "列出全部本地已确认 PR"},
 			{Name: "clear", IsBool: true, DescEN: "Clear all locally acknowledged PRs", DescZH: "清空全部本地确认记录"},
 			{Name: "lang", ValueHintEN: "en|zh|auto", DescEN: "Output language (en, zh, auto)", DescZH: "输出语言（en、zh、auto）", Values: langValues},
-			{Name: "json", IsBool: true, DescEN: "Output machine-readable JSON (with --list)", DescZH: "输出机器可读 JSON（仅配合 --list 使用）"},
+			{Name: "json", IsBool: true, DescEN: "Output machine-readable JSON (with --list or --all-flakes)", DescZH: "输出机器可读 JSON（配合 --list 或 --all-flakes 使用）"},
 			{Name: "no-color", IsBool: true, DescEN: "Disable ANSI color output", DescZH: "禁用 ANSI 彩色输出"},
 		},
 		ExamplesEN: []string{
 			`gh prloop ack owner/repo#123 --note "Saturday merge" --until 3d`,
 			`gh prloop ack owner/repo#123 --ci --note "upstream feed stale" --until 7d`,
+			`gh prloop ack --ci --all-flakes --dry-run`,
 			"gh prloop ack --list",
 			"gh prloop ack --undo owner/repo#123",
 		},
 		ExamplesZH: []string{
 			`gh prloop ack owner/repo#123 --note "周六合并" --until 3d --lang zh`,
 			`gh prloop ack owner/repo#123 --ci --note "上游偶发波动" --until 7d --lang zh`,
+			`gh prloop ack --ci --all-flakes --dry-run --lang zh`,
 			"gh prloop ack --list --lang zh",
 			"gh prloop ack --undo owner/repo#123 --lang zh",
 		},
@@ -291,6 +303,33 @@ var commandSpecs = []CommandSpec{
 		ExamplesZH: []string{
 			"gh prloop doctor --lang zh",
 			"gh prloop doctor --json",
+		},
+	},
+	{
+		Name:      "init",
+		SummaryEN: "Interactively create or update ~/.config/gh-prloop/config.json with sensible defaults",
+		SummaryZH: "交互式创建或更新 ~/.config/gh-prloop/config.json 配置文件",
+		UsageEN: []string{
+			"gh prloop init [flags]",
+		},
+		UsageZH: []string{
+			"gh prloop init [参数]",
+		},
+		Flags: []FlagSpec{
+			{Name: "lang", ValueHintEN: "en|zh|auto", DescEN: "Default output language to write and display (en, zh, auto)", DescZH: "写入并使用的默认输出语言（en、zh、auto）", Values: langValues},
+			{Name: "yes", IsBool: true, DescEN: "Non-interactive mode: write sensible defaults without prompting", DescZH: "非交互模式：直接采用推荐默认值写入，不逐项询问"},
+			{Name: "force", IsBool: true, DescEN: "Overwrite an existing config.json without confirmation", DescZH: "覆盖已存在的 config.json（无需再次确认）"},
+			{Name: "no-color", IsBool: true, DescEN: "Disable ANSI color output", DescZH: "禁用 ANSI 彩色输出"},
+		},
+		ExamplesEN: []string{
+			"gh prloop init",
+			"gh prloop init --yes --lang en",
+			"gh prloop init --force",
+		},
+		ExamplesZH: []string{
+			"gh prloop init --lang zh",
+			"gh prloop init --yes --lang zh",
+			"gh prloop init --force --lang zh",
 		},
 	},
 	{

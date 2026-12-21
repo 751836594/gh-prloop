@@ -49,17 +49,33 @@ func (a *app) runAck(ctx context.Context, args []string) int {
 	list := fs.Bool("list", false, "List all locally acknowledged PRs")
 	clearAll := fs.Bool("clear", false, "Clear all locally acknowledged PRs")
 	ackCI := fs.Bool("ci", false, "Also snooze current failing CI checks on this head commit (auto-wakes on new commits or new check failures)")
+	allFlakes := fs.Bool("all-flakes", false, "Batch-snooze open failing PRs whose failing checks are all LIKELY_EXTERNAL_OR_FLAKE (requires --ci)")
+	dryRun := fs.Bool("dry-run", false, "Preview PRs that --all-flakes would snooze without writing state.json")
+	repoFilter := fs.String("repo", "", "Filter repositories when --all-flakes is set (comma-separated owner/repo)")
+	limit := fs.Int("limit", 0, "Max open PRs to scan when --all-flakes is set (0 = all)")
 	note := fs.String("note", "", "Optional local note explaining why this PR is acknowledged")
 	untilArg := fs.String("until", "", "Automatically resurface after duration or date (e.g. 3d, 12h, 1w, 2026-12-27)")
 	langFlag := fs.String("lang", "", "Output language (en, zh, auto)")
-	jsonOut := fs.Bool("json", false, "Output machine-readable JSON (with --list)")
+	jsonOut := fs.Bool("json", false, "Output machine-readable JSON (with --list or --all-flakes)")
 	noColor := fs.Bool("no-color", false, "Disable ANSI color output")
 	if handled, code := a.parseSubcommandFlags(fs, "ack", args, true); handled {
 		return code
 	}
 
 	hasMetaFlags := *ackCI || strings.TrimSpace(*note) != "" || strings.TrimSpace(*untilArg) != ""
-	if err := validateAckFlags(*undo, *list, *clearAll, *jsonOut, hasMetaFlags); err != nil {
+	check := ackFlagCheck{
+		undo:         *undo,
+		list:         *list,
+		clearAll:     *clearAll,
+		ackCI:        *ackCI,
+		allFlakes:    *allFlakes,
+		dryRun:       *dryRun,
+		hasScopeFlag: strings.TrimSpace(*repoFilter) != "" || *limit > 0,
+		hasPosArgs:   fs.NArg() > 0,
+		jsonOut:      *jsonOut,
+		hasMetaFlags: hasMetaFlags,
+	}
+	if err := validateAckFlags(check); err != nil {
 		a.errf("error: %v\n", err)
 		return 2
 	}
@@ -71,7 +87,8 @@ func (a *app) runAck(ctx context.Context, args []string) int {
 		return 2
 	}
 
-	tr, langCode := a.resolveLang(*langFlag, a.loadConfig())
+	cfg := a.loadConfig()
+	tr, langCode := a.resolveLang(*langFlag, cfg)
 	if langCode != 0 {
 		return langCode
 	}
@@ -88,14 +105,37 @@ func (a *app) runAck(ctx context.Context, args []string) int {
 		return a.runAckList(dir, fs.NArg(), *jsonOut, st, tr)
 	case *clearAll:
 		return a.runAckClear(dir, fs.NArg(), st, tr)
+	case *allFlakes:
+		opts := ackAllFlakesOptions{
+			dryRun:     *dryRun,
+			repoFilter: *repoFilter,
+			limit:      *limit,
+			note:       strings.TrimSpace(*note),
+			until:      untilTime,
+			jsonOut:    *jsonOut,
+		}
+		return a.runAckAllFlakes(ctx, dir, cfg, opts, now, st, tr)
 	default:
 		return a.runAckToggle(ctx, dir, fs.Args(), *undo, *ackCI, strings.TrimSpace(*note), now, untilTime, st, tr)
 	}
 }
 
-func validateAckFlags(undo, list, clearAll, jsonOut, hasMetaFlags bool) error {
+type ackFlagCheck struct {
+	undo         bool
+	list         bool
+	clearAll     bool
+	ackCI        bool
+	allFlakes    bool
+	dryRun       bool
+	hasScopeFlag bool
+	hasPosArgs   bool
+	jsonOut      bool
+	hasMetaFlags bool
+}
+
+func validateAckFlags(c ackFlagCheck) error {
 	modes := 0
-	for _, on := range []bool{undo, list, clearAll} {
+	for _, on := range []bool{c.undo, c.list, c.clearAll} {
 		if on {
 			modes++
 		}
@@ -103,11 +143,20 @@ func validateAckFlags(undo, list, clearAll, jsonOut, hasMetaFlags bool) error {
 	if modes > 1 {
 		return errors.New("--list, --clear, and --undo are mutually exclusive")
 	}
-	if hasMetaFlags && modes > 0 {
-		return errors.New("--ci, --note, and --until cannot be combined with --undo, --list, or --clear")
+	if (c.hasMetaFlags || c.allFlakes) && modes > 0 {
+		return errors.New("--ci, --all-flakes, --note, and --until cannot be combined with --undo, --list, or --clear")
 	}
-	if jsonOut && !list {
-		return errors.New("--json can only be used with --list")
+	if c.allFlakes && !c.ackCI {
+		return errors.New("--all-flakes requires --ci")
+	}
+	if c.allFlakes && c.hasPosArgs {
+		return errors.New("--all-flakes cannot be combined with explicit PR arguments")
+	}
+	if (c.dryRun || c.hasScopeFlag) && !c.allFlakes {
+		return errors.New("--dry-run, --repo, and --limit require --all-flakes")
+	}
+	if c.jsonOut && !c.list && !c.allFlakes {
+		return errors.New("--json can only be used with --list or --all-flakes")
 	}
 	return nil
 }

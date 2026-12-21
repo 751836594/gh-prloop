@@ -47,6 +47,8 @@ type githubService interface {
 }
 
 type app struct {
+	stdin         io.Reader
+	stdinIsTTY    func() bool
 	stdout        io.Writer
 	stderr        io.Writer
 	service       func(context.Context) (githubService, error)
@@ -72,6 +74,7 @@ func (a *app) style(noColor bool) render.Style {
 
 func defaultApp() *app {
 	return &app{
+		stdin:  os.Stdin,
 		stdout: os.Stdout,
 		stderr: os.Stderr,
 		service: func(ctx context.Context) (githubService, error) {
@@ -140,6 +143,8 @@ func (a *app) run(ctx context.Context, args []string) int {
 		return a.runStats(ctx, args[1:])
 	case "doctor":
 		return a.runDoctor(ctx, args[1:])
+	case "init":
+		return a.runInit(args[1:])
 	case "completion":
 		return a.runCompletion(args[1:])
 	case "version", "--version", "-v":

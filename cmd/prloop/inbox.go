@@ -35,6 +35,7 @@ type inboxOptions struct {
 	role         triage.Role
 	sortBy       inboxSort
 	sortSet      bool
+	groupBy      inboxGroupBy
 	staleAfter   time.Duration
 	limit        int
 	showAll      bool
@@ -61,6 +62,7 @@ func (a *app) parseInboxOptions(args []string) (opts inboxOptions, handled bool,
 	excludeRepo := fs.String("exclude-repo", "", "Exclude repositories (comma-separated owner/repo or owner/*; merged with config ignoreRepos)")
 	roleArg := fs.String("role", "author", "Triage role: author (default, your open PRs) or reviewer (review-requested:@me)")
 	sortArg := fs.String("sort", "updated", "Sort PRs within each bucket: updated (default), stars, or age")
+	groupByArg := fs.String("group-by", "bucket", "Group PRs by triage bucket (default) or repository (repo)")
 	staleArg := fs.String("stale", "", "Only show PRs untouched for at least this duration (e.g. 14d, 2w, 72h)")
 	limit := fs.Int("limit", 0, "Max open PRs to fetch (0 = all)")
 	showAll := fs.Bool("all", false, "Show all buckets (default shows actionable + approved-with-CI-fail)")
@@ -92,6 +94,7 @@ func (a *app) parseInboxOptions(args []string) (opts inboxOptions, handled bool,
 		excludeRepo: *excludeRepo,
 		roleArg:     *roleArg,
 		sortArg:     *sortArg,
+		groupByArg:  *groupByArg,
 		staleArg:    *staleArg,
 		limit:       *limit,
 		showAll:     *showAll,
@@ -120,6 +123,7 @@ type inboxRawFlags struct {
 	excludeRepo string
 	roleArg     string
 	sortArg     string
+	groupByArg  string
 	staleArg    string
 	limit       int
 	showAll     bool
@@ -146,6 +150,13 @@ func buildValidatedInboxOptions(fs *flag.FlagSet, raw inboxRawFlags) (inboxOptio
 	if err != nil {
 		return inboxOptions{}, err
 	}
+	groupBy, err := parseInboxGroupBy(raw.groupByArg)
+	if err != nil {
+		return inboxOptions{}, err
+	}
+	if groupBy == inboxGroupByRepo && raw.changes {
+		return inboxOptions{}, fmt.Errorf("--group-by repo cannot be combined with --changes")
+	}
 	staleAfter, err := config.ParseDuration(raw.staleArg)
 	if err != nil {
 		return inboxOptions{}, fmt.Errorf("invalid --stale %q (use duration like 14d, 2w, 72h): %w", raw.staleArg, err)
@@ -167,6 +178,7 @@ func buildValidatedInboxOptions(fs *flag.FlagSet, raw inboxRawFlags) (inboxOptio
 		role:         role,
 		sortBy:       sortBy,
 		sortSet:      flagProvided(fs, "sort"),
+		groupBy:      groupBy,
 		staleAfter:   staleAfter,
 		limit:        raw.limit,
 		showAll:      raw.showAll,
@@ -241,10 +253,10 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		}
 		return a.writeJSON(triaged)
 	case inboxFormatMarkdown:
-		a.renderInboxMarkdown(opts.role, fetched.viewer, triaged, ackState, effectiveShowAll, opts.verbose, effectiveSort == inboxSortStars, filteredOut, fetched.fromCache, fetched.cacheAge, opts.bucketFilter, a.style(opts.noColor), tr)
+		a.renderInboxMarkdown(opts.role, fetched.viewer, triaged, ackState, effectiveShowAll, opts.verbose, effectiveSort, opts.groupBy, filteredOut, fetched.fromCache, fetched.cacheAge, opts.bucketFilter, a.style(opts.noColor), tr)
 		return 0
 	default:
-		a.renderInbox(opts.role, fetched.viewer, triaged, ackState, effectiveShowAll, opts.verbose, effectiveSort == inboxSortStars, filteredOut, fetched.fromCache, fetched.cacheAge, opts.bucketFilter, render.NewStyleFor(a.stdout, opts.noColor), tr)
+		a.renderInbox(opts.role, fetched.viewer, triaged, ackState, effectiveShowAll, opts.verbose, effectiveSort, opts.groupBy, filteredOut, fetched.fromCache, fetched.cacheAge, opts.bucketFilter, render.NewStyleFor(a.stdout, opts.noColor), tr)
 		return 0
 	}
 }
@@ -410,13 +422,17 @@ func (a *app) renderInbox(
 	viewer string,
 	triaged []triage.TriagedPR,
 	ackState config.State,
-	showAll, verbose, showStars, filteredOut, fromCache bool,
+	showAll, verbose bool,
+	sortBy inboxSort,
+	groupBy inboxGroupBy,
+	filteredOut, fromCache bool,
 	cacheAge time.Duration,
 	bucketFilter map[triage.Bucket]struct{},
 	st render.Style,
 	tr i18n.Bundle,
 ) {
 	counts, grouped, ackedCount := groupTriagedPRs(triaged)
+	showStars := sortBy == inboxSortStars
 
 	meta := fmt.Sprintf("@%s · %s", viewer, tr.OpenPRsCount(len(triaged)))
 	if fromCache {
@@ -440,6 +456,26 @@ func (a *app) renderInbox(
 	a.outstr(render.HeaderCardLines(st, cardTitle, meta, gridRows))
 	a.outln()
 
+	var shown int
+	if groupBy == inboxGroupByRepo {
+		shown = a.renderInboxByRepo(role, triaged, ackState, showAll, verbose, showStars, bucketFilter, sortBy, ruleWidth, st, tr)
+	} else {
+		shown = a.renderInboxByBucket(role, grouped, ackState, showAll, verbose, showStars, bucketFilter, ruleWidth, st, tr)
+	}
+
+	a.renderInboxFooter(role, shown, len(triaged), ackedCount, showAll, filteredOut || len(bucketFilter) > 0, st, tr)
+}
+
+func (a *app) renderInboxByBucket(
+	role triage.Role,
+	grouped map[triage.Bucket][]triage.TriagedPR,
+	ackState config.State,
+	showAll, verbose, showStars bool,
+	bucketFilter map[triage.Bucket]struct{},
+	ruleWidth int,
+	st render.Style,
+	tr i18n.Bundle,
+) int {
 	shown := 0
 	for _, b := range inboxBucketsToShow(showAll, bucketFilter) {
 		items := grouped[b]
@@ -460,8 +496,7 @@ func (a *app) renderInbox(
 		}
 		a.outln()
 	}
-
-	a.renderInboxFooter(role, shown, len(triaged), ackedCount, showAll, filteredOut || len(bucketFilter) > 0, st, tr)
+	return shown
 }
 
 func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.TriagedPR, ackState config.State, verbose, showStars bool, st render.Style, tr i18n.Bundle) {

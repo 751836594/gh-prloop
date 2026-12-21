@@ -20,16 +20,18 @@ const (
 )
 
 type ciPRResult struct {
-	Ref       github.PRRef          `json:"-"`
-	PR        string                `json:"pr"`
-	State     string                `json:"state,omitempty"`
-	Title     string                `json:"title,omitempty"`
-	Review    string                `json:"review,omitempty"`
-	CIState   string                `json:"ciState,omitempty"`
-	Files     int                   `json:"changedFiles,omitempty"`
-	Diagnoses []triage.JobDiagnosis `json:"diagnoses,omitempty"`
-	Error     string                `json:"error,omitempty"`
-	err       error
+	Ref           github.PRRef          `json:"-"`
+	PR            string                `json:"pr"`
+	State         string                `json:"state,omitempty"`
+	Title         string                `json:"title,omitempty"`
+	Review        string                `json:"review,omitempty"`
+	CIState       string                `json:"ciState,omitempty"`
+	Files         int                   `json:"changedFiles,omitempty"`
+	Diagnoses     []triage.JobDiagnosis `json:"diagnoses,omitempty"`
+	Error         string                `json:"error,omitempty"`
+	headSHA       string
+	failingChecks []string
+	err           error
 }
 
 type ciOptions struct {
@@ -191,14 +193,16 @@ func diagnoseSinglePR(ctx context.Context, svc githubService, ref github.PRRef, 
 		return ciPRResult{Ref: ref, PR: ref.String(), Error: err.Error(), err: err}
 	}
 	return ciPRResult{
-		Ref:       ref,
-		PR:        ref.String(),
-		State:     strings.ToUpper(strings.TrimSpace(pr.State)),
-		Title:     pr.Title,
-		Review:    triage.EffectiveReviewDecision(pr, viewer, botFilter),
-		CIState:   pr.CIState,
-		Files:     len(pr.ChangedFiles),
-		Diagnoses: diagnoseFailingChecks(ctx, svc, ref, pr),
+		Ref:           ref,
+		PR:            ref.String(),
+		State:         strings.ToUpper(strings.TrimSpace(pr.State)),
+		Title:         pr.Title,
+		Review:        triage.EffectiveReviewDecision(pr, viewer, botFilter),
+		CIState:       pr.CIState,
+		Files:         len(pr.ChangedFiles),
+		Diagnoses:     diagnoseFailingChecks(ctx, svc, ref, pr),
+		headSHA:       pr.HeadSHA,
+		failingChecks: triage.FailingCheckNames(pr.Checks),
 	}
 }
 

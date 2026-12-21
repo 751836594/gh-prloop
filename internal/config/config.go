@@ -58,6 +58,30 @@ func LoadConfig(dir string) (Config, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return Config{}, fmt.Errorf("parse config file: %w", err)
 	}
+	return normalizeAndValidateConfig(cfg)
+}
+
+// SaveConfig validates and atomically writes user configuration to dir/config.json with 0600 permissions.
+func SaveConfig(dir string, cfg Config) error {
+	if strings.TrimSpace(dir) == "" {
+		return errors.New("empty config directory")
+	}
+	norm, err := normalizeAndValidateConfig(cfg)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create config directory: %w", err)
+	}
+	encoded, err := json.MarshalIndent(norm, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode config: %w", err)
+	}
+	encoded = append(encoded, '\n')
+	return writeFileAtomic(filepath.Join(dir, configFileName), encoded)
+}
+
+func normalizeAndValidateConfig(cfg Config) (Config, error) {
 	if cfg.MaxDiffLines != nil && *cfg.MaxDiffLines < 0 {
 		return Config{}, errors.New("config maxDiffLines must be >= 0")
 	}
@@ -71,6 +95,9 @@ func LoadConfig(dir string) (Config, error) {
 		}
 		cfg.CacheTTL = rawTTL
 		cfg.CacheTTLDuration = d
+	} else {
+		cfg.CacheTTL = ""
+		cfg.CacheTTLDuration = 0
 	}
 	if rawLang := strings.TrimSpace(cfg.Lang); rawLang != "" {
 		norm, err := i18n.NormalizeLang(rawLang)
@@ -78,6 +105,8 @@ func LoadConfig(dir string) (Config, error) {
 			return Config{}, fmt.Errorf("parse config lang: %w", err)
 		}
 		cfg.Lang = string(norm)
+	} else {
+		cfg.Lang = ""
 	}
 	cfg.IgnoreBots = cleanBotList(cfg.IgnoreBots)
 	cfg.IgnoreRepos = cleanBotList(cfg.IgnoreRepos)
