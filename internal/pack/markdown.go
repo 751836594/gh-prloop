@@ -12,18 +12,26 @@ type Options struct {
 	IncludeDiff  bool
 	DiffText     string
 	MaxDiffLines int
+	FileFilters  []string
 	Diagnoses    []triage.JobDiagnosis
 }
 
 // RenderMarkdown produces a token-efficient, coding-agent-ready Markdown prompt bundle.
 func RenderMarkdown(item triage.TriagedPR, opts Options) string {
-	var b strings.Builder
+	var (
+		b         strings.Builder
+		diffStats map[string]diffFileStats
+	)
+	hasDiff := opts.IncludeDiff && strings.TrimSpace(opts.DiffText) != ""
+	if hasDiff {
+		diffStats = parseDiffFileStats(opts.DiffText)
+	}
 	writeHeader(&b, item)
-	writeChangedFiles(&b, item.PR.ChangedFiles)
+	writeChangedFiles(&b, item.PR.ChangedFiles, diffStats)
 	writeFeedback(&b, item.UnaddressedFeedback)
 	writeCIDiagnosis(&b, opts.Diagnoses, item.FailingChecks)
-	if opts.IncludeDiff && strings.TrimSpace(opts.DiffText) != "" {
-		writeDiff(&b, opts.DiffText, opts.MaxDiffLines)
+	if hasDiff {
+		writeDiff(&b, opts.DiffText, opts.MaxDiffLines, opts.FileFilters)
 	}
 	writeNextSteps(&b, item)
 	return b.String()
@@ -52,12 +60,16 @@ func writeHeader(b *strings.Builder, item triage.TriagedPR) {
 	fmt.Fprintf(b, "- **Triage Summary**: %s\n\n", item.Reason)
 }
 
-func writeChangedFiles(b *strings.Builder, files []string) {
+func writeChangedFiles(b *strings.Builder, files []string, stats map[string]diffFileStats) {
 	if len(files) == 0 {
 		return
 	}
 	b.WriteString("## Changed Files\n")
 	for _, f := range files {
+		if st, ok := stats[f]; ok {
+			fmt.Fprintf(b, "- `%s` (+%d/-%d)\n", f, st.additions, st.deletions)
+			continue
+		}
 		fmt.Fprintf(b, "- `%s`\n", f)
 	}
 	b.WriteString("\n")
@@ -121,26 +133,37 @@ func writeCIDiagnosis(b *strings.Builder, diagnoses []triage.JobDiagnosis, faili
 	b.WriteString("\n")
 }
 
-func writeDiff(b *strings.Builder, diffText string, maxDiffLines int) {
-	filtered, skipped, truncated := filterAndCapDiff(diffText, maxDiffLines)
+func writeDiff(b *strings.Builder, diffText string, maxDiffLines int, fileFilters []string) {
+	res := filterDiff(diffText, maxDiffLines, fileFilters)
 	b.WriteString("## Current PR Diff\n\n")
-	if len(skipped) > 0 {
-		quoted := make([]string, len(skipped))
-		for i, f := range skipped {
-			quoted[i] = "`" + f + "`"
-		}
-		fmt.Fprintf(b, "- *Skipped lockfile/generated diff(s)*: %s\n\n", strings.Join(quoted, ", "))
+	if len(res.skippedNoisy) > 0 {
+		fmt.Fprintf(b, "- *Skipped lockfile/generated diff(s)*: %s\n\n", quoteFileList(res.skippedNoisy))
 	}
-	if filtered == "" {
+	if res.content == "" {
+		if res.unmatchedFilter {
+			b.WriteString("_No diff sections matched `--file` filter._\n\n")
+			return
+		}
 		b.WriteString("_No non-generated diff lines remaining._\n\n")
 		return
 	}
 	b.WriteString("```diff\n")
-	b.WriteString(filtered)
+	b.WriteString(res.content)
 	b.WriteString("\n```\n\n")
-	if truncated > 0 {
-		fmt.Fprintf(b, "*... diff truncated (%d more lines omitted; pass `--max-diff-lines=0` for full diff)*\n\n", truncated)
+	if res.truncatedLines > 0 {
+		fmt.Fprintf(b, "*... diff truncated (%d more lines omitted; pass `--max-diff-lines=0` for full diff)*\n\n", res.truncatedLines)
+		if len(res.omittedFiles) > 0 {
+			fmt.Fprintf(b, "*Omitted file(s) after line cap*: %s (pass `--file <path>` to inspect individually)\n\n", quoteFileList(res.omittedFiles))
+		}
 	}
+}
+
+func quoteFileList(files []string) string {
+	quoted := make([]string, len(files))
+	for i, f := range files {
+		quoted[i] = "`" + f + "`"
+	}
+	return strings.Join(quoted, ", ")
 }
 
 func writeNextSteps(b *strings.Builder, item triage.TriagedPR) {

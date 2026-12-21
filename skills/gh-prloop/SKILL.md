@@ -58,7 +58,7 @@ Avoid running multiple uncached full-inbox fetches back-to-back on large queues:
      # Or with no argument when checked out on the PR's git branch:
      gh prloop pack
      ```
-   - Pass `--diff` only when broader file context is needed (lockfiles and generated artifacts are skipped automatically, and output is capped via `--max-diff-lines=400`; pass `--max-diff-lines=0` for full diff).
+   - Pass `--diff` only when broader file context is needed (lockfiles and generated artifacts are skipped automatically, `## Changed Files` includes per-file `(+add/-del)` counts, and output is capped via `--max-diff-lines=400`; pass `--file path/to/file` to inspect a specific file's diff or `--max-diff-lines=0` for full diff).
    - Distinguish **real code/test change requests** from **non-blocking maintainer status updates** (e.g. "looks good, waiting for merge train", "nothing needed from you"):
      - If changes are requested: apply minimal, well-scoped edits, add/update regression tests, verify locally, and confirm with the user before pushing or commenting on GitHub.
      - If no action is needed: do **not** post noisy "thanks" replies just to clear the inbox; acknowledge one or more PRs locally in a single call instead:

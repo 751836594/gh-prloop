@@ -95,7 +95,8 @@ gh prloop pack                              # 自动推断当前 Git 分支对�
 gh prloop pack owner/repo#123               # 输出精简 Markdown 上下文（含行内评审 diffHunk 片段）
 gh prloop pack owner/repo#123 | pbcopy      # 复制到剪贴板贴给 Cursor / Antigravity
 gh prloop pack owner/repo#123 --diff | claude -p -
-gh prloop pack owner/repo#123 --diff --max-diff-lines=0  # 输出不截断的完整 diff
+gh prloop pack owner/repo#123 --file internal/server.go      # 仅导出指定文件的 diff（自动开启 --diff）
+gh prloop pack owner/repo#123 --diff --max-diff-lines=0      # 输出不截断的完整 diff
 ```
 
 ### 4. 本地标记已读（忽略无需修改的维护者播报）
@@ -115,7 +116,7 @@ gh prloop stats
 gh prloop stats --json
 ```
 
-运行 `gh prloop <command> --help` 可查看完整参数（`--no-color`、`--verbose`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--max-diff-lines` 等）。
+运行 `gh prloop <command> --help` 可查看完整参数（`--no-color`、`--verbose`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--file`、`--max-diff-lines` 等）。
 
 ### 可选配置文件（`~/.config/gh-prloop/config.json`）
 可通过 JSON 持久化默认配置（命令行参数始终优先生效，支持 `GH_PRLOOP_CONFIG_DIR` 与 `XDG_CONFIG_HOME`）：

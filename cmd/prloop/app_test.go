@@ -779,3 +779,25 @@ func TestAppCIBatchAndEffectiveReview(t *testing.T) {
 		t.Fatalf("unexpected partial error text output: out=%q err=%q", h.stdout.String(), h.stderr.String())
 	}
 }
+
+func TestAppPackFileFilter(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	svc := &fakeService{
+		viewer: "me",
+		pr: github.PullRequest{
+			Repo: "org/app", Number: 10, Title: "multi-file PR", Author: "me",
+			Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0,
+			ChangedFiles: []string{"pkg/a.go", "pkg/b.go"},
+		},
+		diff: "diff --git a/pkg/a.go b/pkg/a.go\n--- a/pkg/a.go\n+++ b/pkg/a.go\n+alpha\ndiff --git a/pkg/b.go b/pkg/b.go\n--- a/pkg/b.go\n+++ b/pkg/b.go\n+beta\n",
+	}
+
+	h := newTestHarness(svc, nil)
+	if code := h.app.run(context.Background(), []string{"pack", "org/app#10", "--file", "b.go", "--ci=false"}); code != 0 {
+		t.Fatalf("pack --file code=%d err=%q", code, h.stderr.String())
+	}
+	out := h.stdout.String()
+	if !strings.Contains(out, "- `pkg/b.go` (+1/-0)") || !strings.Contains(out, "+beta") || strings.Contains(out, "+alpha") {
+		t.Fatalf("unexpected pack --file output:\n%s", out)
+	}
+}

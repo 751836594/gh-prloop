@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Add `--file` diff filter (`gh prloop pack PR --file path/or/name`, implies `--diff`), per-file `(+add/-del)` annotations in `## Changed Files`, and omitted-file hints when `--max-diff-lines` truncates multi-file diffs.
 - Support batch PR arguments in `gh prloop ci PR1 PR2 ...` to fetch and diagnose multiple failing PRs concurrently while preserving single-PR `--json` compatibility.
 - Support comma-separated multi-repository server-side filtering in `gh prloop inbox --repo owner/a,owner/b`.
 - Add optional TTL inbox snapshot cache (`gh prloop inbox --cache 60s` and `cacheTTL` in `~/.config/gh-prloop/config.json`, stored in `~/.config/gh-prloop/inbox-cache.json`, disabled by default) so consecutive `--bucket`, `--verbose`, and post-`ack` queries run instantaneously without re-paging GitHub.
