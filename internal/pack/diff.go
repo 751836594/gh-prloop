@@ -57,30 +57,149 @@ func trimDiffHunk(raw string, maxLines int) string {
 	return strings.Join(lines[len(lines)-maxLines:], "\n")
 }
 
+type diffFileStats struct {
+	additions int
+	deletions int
+}
+
+type filteredDiff struct {
+	content         string
+	skippedNoisy    []string
+	unmatchedFilter bool
+	truncatedLines  int
+	omittedFiles    []string
+}
+
+type keptDiffSection struct {
+	path string
+	text string
+}
+
+// parseDiffFileStats counts added and deleted lines per file from a unified diff.
+func parseDiffFileStats(rawDiff string) map[string]diffFileStats {
+	sections := splitDiffSections(rawDiff)
+	if len(sections) == 0 {
+		return nil
+	}
+	stats := make(map[string]diffFileStats, len(sections))
+	for _, sec := range sections {
+		filePath := extractDiffFilePath(sec)
+		if filePath == "" {
+			continue
+		}
+		stats[filePath] = countSectionStats(sec)
+	}
+	return stats
+}
+
+func countSectionStats(section string) diffFileStats {
+	var st diffFileStats
+	for _, line := range strings.Split(section, "\n") {
+		switch {
+		case strings.HasPrefix(line, "+++ ") || strings.HasPrefix(line, "--- "):
+			continue
+		case strings.HasPrefix(line, "+"):
+			st.additions++
+		case strings.HasPrefix(line, "-"):
+			st.deletions++
+		}
+	}
+	return st
+}
+
 // filterAndCapDiff strips noisy lockfile/generated file sections from a unified diff
 // and optionally caps the remaining output to maxLines (0 = unlimited).
 func filterAndCapDiff(rawDiff string, maxLines int) (filtered string, skippedFiles []string, truncatedLines int) {
+	res := filterDiff(rawDiff, maxLines, nil)
+	return res.content, res.skippedNoisy, res.truncatedLines
+}
+
+// filterDiff filters a unified diff by optional file paths/basenames (or skips noisy
+// lockfile/generated files when no file filter is set) and caps remaining lines to maxLines.
+func filterDiff(rawDiff string, maxLines int, fileFilters []string) filteredDiff {
+	filters := normalizeFileFilters(fileFilters)
 	sections := splitDiffSections(rawDiff)
-	var kept []string
+
+	var (
+		kept    []keptDiffSection
+		skipped []string
+	)
 	for _, sec := range sections {
 		filePath := extractDiffFilePath(sec)
-		if filePath != "" && isNoisyDiffFile(filePath) {
-			skippedFiles = append(skippedFiles, filePath)
+		if len(filters) > 0 {
+			if filePath != "" && matchesFileFilter(filePath, filters) {
+				kept = append(kept, keptDiffSection{path: filePath, text: sec})
+			}
 			continue
 		}
-		kept = append(kept, sec)
+		if filePath != "" && isNoisyDiffFile(filePath) {
+			skipped = append(skipped, filePath)
+			continue
+		}
+		kept = append(kept, keptDiffSection{path: filePath, text: sec})
 	}
 
-	combined := strings.TrimRight(strings.Join(kept, ""), "\n")
+	if len(kept) == 0 {
+		return filteredDiff{
+			skippedNoisy:    skipped,
+			unmatchedFilter: len(filters) > 0,
+		}
+	}
+
+	var b strings.Builder
+	for _, k := range kept {
+		b.WriteString(k.text)
+	}
+	combined := strings.TrimRight(b.String(), "\n")
 	if combined == "" || maxLines <= 0 {
-		return combined, skippedFiles, 0
+		return filteredDiff{content: combined, skippedNoisy: skipped}
 	}
 
 	lines := strings.Split(combined, "\n")
 	if len(lines) <= maxLines {
-		return combined, skippedFiles, 0
+		return filteredDiff{content: combined, skippedNoisy: skipped}
 	}
-	return strings.Join(lines[:maxLines], "\n"), skippedFiles, len(lines) - maxLines
+	return filteredDiff{
+		content:        strings.Join(lines[:maxLines], "\n"),
+		skippedNoisy:   skipped,
+		truncatedLines: len(lines) - maxLines,
+		omittedFiles:   findOmittedFiles(kept, maxLines),
+	}
+}
+
+func findOmittedFiles(kept []keptDiffSection, maxLines int) []string {
+	var omitted []string
+	offset := 0
+	for _, k := range kept {
+		if offset >= maxLines && k.path != "" {
+			omitted = append(omitted, k.path)
+		}
+		offset += strings.Count(k.text, "\n")
+	}
+	return omitted
+}
+
+func normalizeFileFilters(raw []string) []string {
+	var out []string
+	for _, item := range raw {
+		clean := strings.TrimSpace(item)
+		clean = strings.TrimPrefix(clean, "./")
+		clean = strings.TrimPrefix(clean, "/")
+		if clean != "" {
+			out = append(out, clean)
+		}
+	}
+	return out
+}
+
+func matchesFileFilter(filePath string, filters []string) bool {
+	norm := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(filePath), "./"), "/")
+	for _, f := range filters {
+		if norm == f || strings.HasSuffix(norm, "/"+f) {
+			return true
+		}
+	}
+	return false
 }
 
 func splitDiffSections(rawDiff string) []string {

@@ -134,3 +134,68 @@ func TestRenderMarkdownDiffHunkAndFilteredDiff(t *testing.T) {
 		t.Fatalf("expected empty remaining diff notice:\n%s", onlyLockfile)
 	}
 }
+
+func TestParseDiffFileStatsAndFileFilters(t *testing.T) {
+	multiDiff := strings.Join([]string{
+		"diff --git a/go.sum b/go.sum",
+		"--- a/go.sum",
+		"+++ b/go.sum",
+		"+mod v1.0.0 h1:abc=",
+		"diff --git a/internal/mcppool/http_server.go b/internal/mcppool/http_server.go",
+		"--- a/internal/mcppool/http_server.go",
+		"+++ b/internal/mcppool/http_server.go",
+		"@@ -1,2 +1,3 @@",
+		"-oldLine()",
+		"+newLine1()",
+		"+newLine2()",
+		"diff --git a/internal/mcppool/http_server_test.go b/internal/mcppool/http_server_test.go",
+		"--- a/internal/mcppool/http_server_test.go",
+		"+++ b/internal/mcppool/http_server_test.go",
+		"+func TestNew(t *testing.T) {}",
+		"",
+	}, "\n")
+
+	stats := parseDiffFileStats(multiDiff)
+	if got := stats["internal/mcppool/http_server.go"]; got.additions != 2 || got.deletions != 1 {
+		t.Fatalf("unexpected http_server.go stats: %+v", got)
+	}
+
+	// Basename filter matches targeted file and excludes sibling files.
+	byBase := filterDiff(multiDiff, 0, []string{"http_server.go"})
+	if !strings.Contains(byBase.content, "newLine1()") || strings.Contains(byBase.content, "http_server_test.go") {
+		t.Fatalf("unexpected basename filtered diff:\n%s", byBase.content)
+	}
+
+	// Explicit --file filter allows inspecting a lockfile when requested directly.
+	explicitLock := filterDiff(multiDiff, 0, []string{"./go.sum"})
+	if !strings.Contains(explicitLock.content, "mod v1.0.0") || len(explicitLock.skippedNoisy) != 0 {
+		t.Fatalf("expected explicit go.sum filter to include go.sum:\n%+v", explicitLock)
+	}
+
+	// Unmatched filter flags unmatchedFilter and renders clear message.
+	item := triage.TriagedPR{
+		PR: github.PullRequest{
+			Repo:         "org/app",
+			Number:       99,
+			Title:        "big PR",
+			ChangedFiles: []string{"internal/mcppool/http_server.go", "internal/mcppool/http_server_test.go"},
+		},
+		Bucket: triage.BucketActionRequired,
+	}
+	unmatched := RenderMarkdown(item, Options{IncludeDiff: true, DiffText: multiDiff, FileFilters: []string{"nope.go"}})
+	if !strings.Contains(unmatched, "No diff sections matched `--file` filter") {
+		t.Fatalf("expected unmatched filter notice:\n%s", unmatched)
+	}
+
+	// Truncating multi-file diff annotates Changed Files with (+add/-del) and lists omitted files.
+	capped := RenderMarkdown(item, Options{IncludeDiff: true, DiffText: multiDiff, MaxDiffLines: 5})
+	for _, want := range []string{
+		"- `internal/mcppool/http_server.go` (+2/-1)",
+		"- `internal/mcppool/http_server_test.go` (+1/-0)",
+		"Omitted file(s) after line cap*: `internal/mcppool/http_server_test.go`",
+	} {
+		if !strings.Contains(capped, want) {
+			t.Errorf("capped markdown missing %q:\n%s", want, capped)
+		}
+	}
+}

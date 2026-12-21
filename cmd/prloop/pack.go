@@ -3,6 +3,7 @@ package prloop
 import (
 	"context"
 	"flag"
+	"strings"
 
 	"github.com/751836594/gh-prloop/internal/github"
 	"github.com/751836594/gh-prloop/internal/pack"
@@ -15,6 +16,7 @@ func (a *app) runPack(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("pack", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
 	includeDiff := fs.Bool("diff", false, "Include the unified PR diff in the prompt bundle (lockfiles filtered)")
+	fileFilterArg := fs.String("file", "", "Comma-separated file paths or basenames to include in diff (implies --diff)")
 	maxDiffLines := fs.Int("max-diff-lines", defaultMaxDiffLines, "Max diff lines when --diff is set (0 = unlimited)")
 	includeCI := fs.Bool("ci", true, "Include extracted error snippets for failing CI jobs")
 	includeBots := fs.Bool("include-bots", false, "Include automated bot comments/reviews")
@@ -27,7 +29,7 @@ func (a *app) runPack(ctx context.Context, args []string) int {
 		return 2
 	}
 
-	svc, ref, code := a.resolvePRArg(ctx, fs.Args(), "usage: gh prloop pack [owner/repo#number|PR-URL] [--diff] [--max-diff-lines=400] [--ci=true]")
+	svc, ref, code := a.resolvePRArg(ctx, fs.Args(), "usage: gh prloop pack [owner/repo#number|PR-URL] [--diff] [--file path] [--max-diff-lines=400] [--ci=true]")
 	if code != 0 {
 		return code
 	}
@@ -43,11 +45,27 @@ func (a *app) runPack(ctx context.Context, args []string) int {
 	if !flagProvided(fs, "max-diff-lines") && cfg.MaxDiffLines != nil {
 		effectiveMaxDiff = *cfg.MaxDiffLines
 	}
+	fileFilters := cleanTrimmedCSV(*fileFilterArg)
+	wantDiff := *includeDiff || len(fileFilters) > 0
 
 	item := triage.Classify(pr, viewer, triage.NewBotFilter(*includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(*extraBots))))
-	opts := a.buildPackOptions(ctx, svc, ref, item, *includeCI, *includeDiff, effectiveMaxDiff)
+	opts := a.buildPackOptions(ctx, svc, ref, item, *includeCI, wantDiff, effectiveMaxDiff, fileFilters)
 	a.outstr(pack.RenderMarkdown(item, opts))
 	return 0
+}
+
+func cleanTrimmedCSV(raw string) []string {
+	parts := splitCSV(raw)
+	if len(parts) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if s := strings.TrimSpace(p); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func (a *app) buildPackOptions(
@@ -57,10 +75,12 @@ func (a *app) buildPackOptions(
 	item triage.TriagedPR,
 	includeCI, includeDiff bool,
 	maxDiffLines int,
+	fileFilters []string,
 ) pack.Options {
 	opts := pack.Options{
 		IncludeDiff:  includeDiff,
 		MaxDiffLines: maxDiffLines,
+		FileFilters:  fileFilters,
 	}
 	if includeCI && len(item.FailingChecks) > 0 {
 		opts.Diagnoses = diagnoseFailingChecks(ctx, svc, ref, item.PR)

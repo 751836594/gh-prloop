@@ -95,7 +95,8 @@ gh prloop pack                              # Auto-detect current git branch's P
 gh prloop pack owner/repo#123               # Print Markdown bundle (includes inline diffHunk context)
 gh prloop pack owner/repo#123 | pbcopy      # Copy for Cursor / Antigravity / Chat
 gh prloop pack owner/repo#123 --diff | claude -p -
-gh prloop pack owner/repo#123 --diff --max-diff-lines=0  # Include full unfiltered-length diff
+gh prloop pack owner/repo#123 --file internal/server.go      # Focus diff on specific file(s)
+gh prloop pack owner/repo#123 --diff --max-diff-lines=0      # Include full unfiltered-length diff
 ```
 
 ### 4. Acknowledge non-blocking maintainer notes locally
@@ -115,7 +116,7 @@ gh prloop stats
 gh prloop stats --json
 ```
 
-Run `gh prloop <command> --help` to see all flags (`--no-color`, `--verbose`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--max-diff-lines`, etc.).
+Run `gh prloop <command> --help` to see all flags (`--no-color`, `--verbose`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--file`, `--max-diff-lines`, etc.).
 
 ### Optional configuration (`~/.config/gh-prloop/config.json`)
 Set persistent defaults (overridden by CLI flags and configurable via `GH_PRLOOP_CONFIG_DIR` or `XDG_CONFIG_HOME`):
