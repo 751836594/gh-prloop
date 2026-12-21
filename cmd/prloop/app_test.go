@@ -1309,3 +1309,47 @@ func TestAppCIFailedDetailModeOmitsInspectHint(t *testing.T) {
 	}
 	assertContainsAll(t, h.stdout.String(), "Inspect logs: gh prloop ci <owner/repo#number>")
 }
+
+func TestAppPackReviewerRole(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	svc := &fakeService{
+		viewer: "reviewer",
+		pr: github.PullRequest{
+			Repo: "org/team", Number: 77, Author: "alice", Title: "feat: add cache",
+			Body: "Adds bounded LRU cache.", URL: "https://github.com/org/team/pull/77",
+			BaseRef: "main", HeadRef: "feat/cache", HeadRepo: "alice/team",
+			Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0,
+			ChangedFiles: []string{"cache.go"},
+			FileStats:    []github.ChangedFile{{Path: "cache.go", Additions: 15, Deletions: 1}},
+		},
+		diff: "diff --git a/cache.go b/cache.go\n@@ -1,1 +1,2 @@\n+func NewCache() {}\n",
+	}
+	h := newTestHarness(svc, nil)
+
+	if code := h.app.run(context.Background(), []string{"pack", "--role", "invalid", "org/team#77"}); code != 2 {
+		t.Fatalf("invalid pack --role code=%d, want 2", code)
+	}
+
+	// Reviewer mode includes PR description, checklist, and defaults to --diff=true.
+	if code := h.app.run(context.Background(), []string{"pack", "--role", "reviewer", "org/team#77"}); code != 0 {
+		t.Fatalf("pack reviewer code=%d err=%q", code, h.stderr.String())
+	}
+	assertContainsAll(t, h.stdout.String(),
+		"# PR Review Context: org/team#77",
+		"- **Author**: @alice",
+		"## PR Description",
+		"Adds bounded LRU cache.",
+		"## Current PR Diff",
+		"+func NewCache() {}",
+		"## Review Checklist (Reviewer Perspective)",
+	)
+
+	// Explicit --diff=false suppresses diff output even in reviewer mode.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"pack", "--role", "reviewer", "--diff=false", "org/team#77"}); code != 0 {
+		t.Fatalf("pack reviewer --diff=false code=%d", code)
+	}
+	if strings.Contains(h.stdout.String(), "## Current PR Diff") {
+		t.Fatalf("expected --diff=false to omit diff:\n%s", h.stdout.String())
+	}
+}

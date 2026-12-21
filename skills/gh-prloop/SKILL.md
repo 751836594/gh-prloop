@@ -62,6 +62,8 @@ Avoid running multiple uncached full-inbox fetches back-to-back on large queues:
    - Pull clean, bot-filtered review context including inline `diffHunk` snippets, automatically extracted `file:line` comment anchors, and CI diagnostics:
      ```bash
      gh prloop pack owner/repo#123
+     # Reviewer mode (includes PR description, filtered diff by default, and review checklist):
+     gh prloop pack --role reviewer owner/repo#123
      # Or with no argument when checked out on the PR's git branch:
      gh prloop pack
      ```

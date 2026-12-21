@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Add reviewer perspective to `gh prloop pack --role reviewer` (outputs `# PR Review Context`, author metadata, bounded `## PR Description`, total diff volume summary, default-on filtered diff unless `--diff=false`, and a structured `## Review Checklist` for AI-assisted code review).
+
 ### Changed
 - Include localized event kinds, UTC timestamps, and `N/M latest` (`最新`) markers in `gh prloop inbox --verbose` feedback headers so multi-comment threads clearly distinguish older requests from the latest status.
 - Normalize matrix check names (e.g. `Test Builds / macOS-latest`) consistently in single-PR `gh prloop ci` detail headers.
