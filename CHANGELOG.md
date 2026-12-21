@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-21
+
 ### Changed
 - Render optional `gh prloop ack --note` values on an indented tree subline in `ack --list` so long repo names and notes stay cleanly inside 84 terminal columns, and unify `ack` confirmation timestamps to `YYYY-MM-DD HH:MM UTC`.
 - Demote embedded Markdown headings inside `gh prloop pack --role reviewer` `## PR Description` sections (outside fenced code blocks) so they never collide with outer `##` sections, and tailor the review checklist when `--diff=false` is passed.
@@ -102,7 +104,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/751836594/gh-prloop/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/751836594/gh-prloop/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/751836594/gh-prloop/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/751836594/gh-prloop/compare/v0.3.0...v0.4.0
