@@ -36,6 +36,24 @@ func (a *app) runInboxChanges(
 		return 1
 	}
 
+	delta := a.computeAndSaveDelta(ctx, dir, role, repoFilter, limit, fetched.viewer, triaged, bucketFilter)
+	if jsonOut {
+		return a.writeJSON(delta)
+	}
+	a.renderInboxDelta(role, fetched.viewer, delta, fetched.fromCache, fetched.cacheAge, render.NewStyleFor(a.stdout, noColor), tr)
+	return 0
+}
+
+func (a *app) computeAndSaveDelta(
+	ctx context.Context,
+	dir string,
+	role triage.Role,
+	repoFilter string,
+	limit int,
+	viewer string,
+	triaged []triage.TriagedPR,
+	bucketFilter map[triage.Bucket]struct{},
+) triage.InboxDelta {
 	scopeKey := config.InboxCacheKeyForRole(string(role), repoFilter, limit)
 	prevSnap, found, err := config.LoadInboxSnapshot(dir, scopeKey)
 	if err != nil {
@@ -45,7 +63,7 @@ func (a *app) runInboxChanges(
 
 	now := a.now().UTC()
 	currMap := triage.BuildSnapshotMap(triaged)
-	nextSnap := config.InboxSnapshot{Viewer: fetched.viewer, SavedAt: now, PRs: currMap}
+	nextSnap := config.InboxSnapshot{Viewer: viewer, SavedAt: now, PRs: currMap}
 
 	var delta triage.InboxDelta
 	if !found {
@@ -68,12 +86,7 @@ func (a *app) runInboxChanges(
 	if err := config.SaveInboxSnapshot(dir, scopeKey, nextSnap); err != nil {
 		a.errf("warning: could not save inbox snapshot: %v\n", err)
 	}
-
-	if jsonOut {
-		return a.writeJSON(delta)
-	}
-	a.renderInboxDelta(role, fetched.viewer, delta, fetched.fromCache, fetched.cacheAge, render.NewStyleFor(a.stdout, noColor), tr)
-	return 0
+	return delta
 }
 
 func (a *app) resolveConfigDir() (string, error) {

@@ -109,6 +109,7 @@ Avoid running multiple uncached full-inbox fetches back-to-back on large queues:
 gh prloop ack --list                # Show locally acknowledged PRs
 gh prloop ack --undo owner/repo#123 # Restore PR to normal triage
 gh prloop ack --clear               # Clear all local acknowledgments
+gh prloop watch --interval 5m --notify        # Read-only polling monitor with optional desktop notifications (--count N for bounded runs, --json for NDJSON)
 gh prloop stats                     # Contributor merge rate & Pull Shark progress
 gh prloop stats --json
 ```
