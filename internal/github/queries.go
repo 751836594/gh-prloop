@@ -158,8 +158,26 @@ query($owner: String!, $repo: String!, $num: Int!) {
               contexts(last: 50) {
                 nodes {
                   __typename
-                  ... on CheckRun { name conclusion status detailsUrl }
-                  ... on StatusContext { context state targetUrl }
+                  ... on CheckRun {
+                    name
+                    conclusion
+                    status
+                    detailsUrl
+                    title
+                    summary
+                    annotations(first: 10) {
+                      nodes {
+                        path
+                        annotationLevel
+                        title
+                        message
+                        location {
+                          start { line }
+                        }
+                      }
+                    }
+                  }
+                  ... on StatusContext { context state targetUrl description }
                 }
               }
             }
@@ -242,15 +260,33 @@ query {
 }
 `
 
+type gqlCheckAnnotation struct {
+	Path            string `json:"path"`
+	AnnotationLevel string `json:"annotationLevel"`
+	Title           string `json:"title"`
+	Message         string `json:"message"`
+	Location        *struct {
+		Start *struct {
+			Line int `json:"line"`
+		} `json:"start"`
+	} `json:"location"`
+}
+
 type gqlCheckNode struct {
-	TypeName   string `json:"__typename"`
-	Name       string `json:"name"`
-	Conclusion string `json:"conclusion"`
-	Status     string `json:"status"`
-	DetailsURL string `json:"detailsUrl"`
-	Context    string `json:"context"`
-	State      string `json:"state"`
-	TargetURL  string `json:"targetUrl"`
+	TypeName    string `json:"__typename"`
+	Name        string `json:"name"`
+	Conclusion  string `json:"conclusion"`
+	Status      string `json:"status"`
+	DetailsURL  string `json:"detailsUrl"`
+	Title       string `json:"title"`
+	Summary     string `json:"summary"`
+	Annotations *struct {
+		Nodes []gqlCheckAnnotation `json:"nodes"`
+	} `json:"annotations"`
+	Context     string `json:"context"`
+	State       string `json:"state"`
+	TargetURL   string `json:"targetUrl"`
+	Description string `json:"description"`
 }
 
 type gqlCommitActor struct {
@@ -410,20 +446,45 @@ func extractCommitLogin(author, committer *gqlCommitActor) string {
 func convertCheckNode(ctx gqlCheckNode) CheckContext {
 	if ctx.TypeName == "StatusContext" {
 		return CheckContext{
-			Name:       ctx.Context,
-			Conclusion: ctx.State,
-			Status:     ctx.State,
-			DetailsURL: ctx.TargetURL,
-			JobID:      extractJobID(ctx.TargetURL),
+			Name:        ctx.Context,
+			Conclusion:  ctx.State,
+			Status:      ctx.State,
+			DetailsURL:  ctx.TargetURL,
+			JobID:       extractJobID(ctx.TargetURL),
+			Description: strings.TrimSpace(ctx.Description),
 		}
 	}
-	return CheckContext{
+	out := CheckContext{
 		Name:       ctx.Name,
 		Conclusion: ctx.Conclusion,
 		Status:     ctx.Status,
 		DetailsURL: ctx.DetailsURL,
 		JobID:      extractJobID(ctx.DetailsURL),
+		Title:      strings.TrimSpace(ctx.Title),
+		Summary:    strings.TrimSpace(ctx.Summary),
 	}
+	if ctx.Annotations == nil {
+		return out
+	}
+	for _, a := range ctx.Annotations.Nodes {
+		msg := strings.TrimSpace(a.Message)
+		title := strings.TrimSpace(a.Title)
+		if msg == "" && title == "" {
+			continue
+		}
+		line := 0
+		if a.Location != nil && a.Location.Start != nil {
+			line = a.Location.Start.Line
+		}
+		out.Annotations = append(out.Annotations, CheckAnnotation{
+			Path:    strings.TrimSpace(a.Path),
+			Line:    line,
+			Level:   strings.TrimSpace(a.AnnotationLevel),
+			Title:   title,
+			Message: msg,
+		})
+	}
+	return out
 }
 
 const defaultOpenPRsPageSize = 75

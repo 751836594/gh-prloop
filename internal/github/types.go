@@ -29,12 +29,24 @@ type ReviewThread struct {
 	Comments   []Comment `json:"comments"`
 }
 
+type CheckAnnotation struct {
+	Path    string `json:"path,omitempty"`
+	Line    int    `json:"line,omitempty"`
+	Level   string `json:"level,omitempty"`
+	Title   string `json:"title,omitempty"`
+	Message string `json:"message"`
+}
+
 type CheckContext struct {
-	Name       string `json:"name"`
-	Conclusion string `json:"conclusion"`
-	Status     string `json:"status"`
-	DetailsURL string `json:"detailsUrl"`
-	JobID      int64  `json:"jobId,omitempty"`
+	Name        string            `json:"name"`
+	Conclusion  string            `json:"conclusion"`
+	Status      string            `json:"status"`
+	DetailsURL  string            `json:"detailsUrl"`
+	JobID       int64             `json:"jobId,omitempty"`
+	Title       string            `json:"title,omitempty"`
+	Summary     string            `json:"summary,omitempty"`
+	Description string            `json:"description,omitempty"`
+	Annotations []CheckAnnotation `json:"annotations,omitempty"`
 }
 
 type CommitInfo struct {

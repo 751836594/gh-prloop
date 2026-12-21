@@ -293,7 +293,38 @@ func TestGetPullRequest(t *testing.T) {
 							"mergeable": "MERGEABLE",
 							"repository": {"nameWithOwner": "o/r", "stargazerCount": 5},
 							"files": {"nodes": [{"path": "a.go"}, {"path": "b.go"}]},
-							"commits": {"nodes": []},
+							"commits": {"nodes": [{"commit": {
+								"oid": "abc123",
+								"committedDate": "2026-12-20T10:00:00Z",
+								"statusCheckRollup": {
+									"state": "FAILURE",
+									"contexts": {"nodes": [
+										{
+											"__typename": "CheckRun",
+											"name": "CodeQL",
+											"conclusion": "FAILURE",
+											"status": "COMPLETED",
+											"detailsUrl": "https://github.com/o/r/runs/55",
+											"title": "CodeQL found 1 alert",
+											"summary": "Security alert summary",
+											"annotations": {"nodes": [{
+												"path": "a.go",
+												"annotationLevel": "FAILURE",
+												"title": "Tainted input",
+												"message": "unsanitized param",
+												"location": {"start": {"line": 12}}
+											}]}
+										},
+										{
+											"__typename": "StatusContext",
+											"context": "codecov/project",
+											"state": "FAILURE",
+											"targetUrl": "https://codecov.io/gh/o/r/pull/7",
+											"description": "50.00% of diff hit"
+										}
+									]}
+								}
+							}}]},
 							"comments": {"nodes": []},
 							"reviews": {"nodes": []},
 							"reviewThreads": {"nodes": [{
@@ -325,6 +356,12 @@ func TestGetPullRequest(t *testing.T) {
 		}
 		if len(pr.ReviewThreads) != 1 || !strings.Contains(pr.ReviewThreads[0].Comments[0].DiffHunk, "@@ -8,2 +8,3 @@") {
 			t.Fatalf("expected review thread diffHunk, got %+v", pr.ReviewThreads)
+		}
+		if len(pr.Checks) != 2 || pr.Checks[0].Title != "CodeQL found 1 alert" || len(pr.Checks[0].Annotations) != 1 || pr.Checks[0].Annotations[0].Line != 12 {
+			t.Fatalf("expected decoded CheckRun annotations, got %+v", pr.Checks)
+		}
+		if pr.Checks[1].Name != "codecov/project" || pr.Checks[1].Description != "50.00% of diff hit" {
+			t.Fatalf("expected decoded StatusContext description, got %+v", pr.Checks[1])
 		}
 	})
 

@@ -307,15 +307,13 @@ func diagnoseFailingChecks(ctx context.Context, svc githubService, ref github.PR
 
 func diagnoseSingleCheck(ctx context.Context, svc githubService, ref github.PRRef, changedFiles []string, check github.CheckContext) triage.JobDiagnosis {
 	if check.JobID == 0 {
-		return triage.JobDiagnosis{
-			CheckName:      check.Name,
-			DetailsURL:     check.DetailsURL,
-			Classification: triage.CIUnknown,
-			Reason:         "external status check (no GitHub Actions job log available)",
-		}
+		return triage.DiagnoseExternalCheck(check, changedFiles)
 	}
 	rawLog, err := svc.FetchJobLog(ctx, ref.Owner, ref.Repo, check.JobID)
 	if err != nil {
+		if triage.HasExternalDetails(check) {
+			return triage.DiagnoseExternalCheck(check, changedFiles)
+		}
 		return triage.JobDiagnosis{
 			CheckName:      check.Name,
 			JobID:          check.JobID,
@@ -324,5 +322,9 @@ func diagnoseSingleCheck(ctx context.Context, svc githubService, ref github.PRRe
 			Reason:         "could not download log: " + err.Error(),
 		}
 	}
-	return triage.DiagnoseJob(check.Name, check.JobID, check.DetailsURL, rawLog, changedFiles)
+	diag := triage.DiagnoseJob(check.Name, check.JobID, check.DetailsURL, rawLog, changedFiles)
+	if len(diag.ErrorLines) == 0 && triage.HasExternalDetails(check) {
+		return triage.DiagnoseExternalCheck(check, changedFiles)
+	}
+	return diag
 }
