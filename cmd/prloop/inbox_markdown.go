@@ -126,7 +126,7 @@ func writeInboxMarkdownItem(
 	sb.WriteString(line)
 	sb.WriteByte('\n')
 
-	if role != triage.RoleReviewer && (b == triage.BucketWaitingReview || b == triage.BucketApproved) {
+	if role != triage.RoleReviewer && !item.AckedLocally && (b == triage.BucketWaitingReview || b == triage.BucketApproved) {
 		return
 	}
 

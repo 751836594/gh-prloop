@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -18,10 +19,13 @@ const (
 	maxStateFileSize = 2 << 20 // 2 MiB
 )
 
-// AckMeta stores optional user-supplied metadata for a locally acknowledged PR.
+// AckMeta stores optional user-supplied metadata for a locally acknowledged PR,
+// including an optional (CIHeadSHA, CIFailingChecks) fingerprint for snoozing known CI flakes.
 type AckMeta struct {
-	Note  string     `json:"note,omitempty"`
-	Until *time.Time `json:"until,omitempty"`
+	Note            string     `json:"note,omitempty"`
+	Until           *time.Time `json:"until,omitempty"`
+	CIHeadSHA       string     `json:"ciHeadSha,omitempty"`
+	CIFailingChecks []string   `json:"ciFailingChecks,omitempty"`
 }
 
 // State stores local-only CLI state such as acknowledged PR timestamps and optional metadata.
@@ -144,12 +148,43 @@ func SaveState(dir string, st State) error {
 }
 
 func normalizeAckMeta(m AckMeta) (AckMeta, bool) {
-	out := AckMeta{Note: strings.TrimSpace(m.Note)}
+	out := AckMeta{
+		Note:      strings.TrimSpace(m.Note),
+		CIHeadSHA: strings.TrimSpace(m.CIHeadSHA),
+	}
 	if m.Until != nil && !m.Until.IsZero() {
 		u := m.Until.UTC()
 		out.Until = &u
 	}
-	return out, out.Note != "" || out.Until != nil
+	if out.CIHeadSHA != "" {
+		out.CIFailingChecks = normalizeCheckNames(m.CIFailingChecks)
+	}
+	return out, out.Note != "" || out.Until != nil || out.CIHeadSHA != ""
+}
+
+func normalizeCheckNames(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		s := strings.TrimSpace(entry)
+		if s == "" {
+			continue
+		}
+		key := strings.ToLower(s)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, s)
+	}
+	sort.Strings(out)
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func writeFileAtomic(dest string, data []byte) error {
@@ -191,17 +226,22 @@ func (s *State) SetAck(key string, at time.Time) {
 
 // SetAckWithMeta records an acknowledgment timestamp alongside optional note and expiry time.
 func (s *State) SetAckWithMeta(key string, at time.Time, note string, until time.Time) {
-	norm := strings.ToLower(strings.TrimSpace(key))
-	if s.Acks == nil {
-		s.Acks = make(map[string]time.Time)
-	}
-	s.Acks[norm] = at.UTC()
 	var untilPtr *time.Time
 	if !until.IsZero() {
 		u := until.UTC()
 		untilPtr = &u
 	}
-	if cleaned, keep := normalizeAckMeta(AckMeta{Note: note, Until: untilPtr}); keep {
+	s.SetAckWithMetaEntry(key, at, AckMeta{Note: note, Until: untilPtr})
+}
+
+// SetAckWithMetaEntry records an acknowledgment timestamp alongside structured AckMeta.
+func (s *State) SetAckWithMetaEntry(key string, at time.Time, meta AckMeta) {
+	norm := strings.ToLower(strings.TrimSpace(key))
+	if s.Acks == nil {
+		s.Acks = make(map[string]time.Time)
+	}
+	s.Acks[norm] = at.UTC()
+	if cleaned, keep := normalizeAckMeta(meta); keep {
 		if s.AckMeta == nil {
 			s.AckMeta = make(map[string]AckMeta)
 		}

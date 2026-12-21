@@ -811,9 +811,71 @@ func (b Bundle) AckListHeader(count int) string {
 // AckListSubtitle returns the concise description line inside the `ack --list` header card.
 func (b Bundle) AckListSubtitle() string {
 	if b.IsZH() {
-		return "本地静默记录 · 有新的真人动态时自动恢复提醒"
+		return "本地静默记录 · 有新动态或 CI 变更时自动恢复提醒"
 	}
-	return "Locally silenced PRs · automatically resurface on new human activity"
+	return "Locally silenced PRs · automatically resurface on new activity or CI changes"
+}
+
+// AckCIBadge renders the CI flake fingerprint badge in `ack --list`.
+func (b Bundle) AckCIBadge(headSHA string, checkCount int) string {
+	short := headSHA
+	if len(short) > 8 {
+		short = short[:8]
+	}
+	if b.IsZH() {
+		if checkCount > 0 {
+			return fmt.Sprintf("CI 静默: %d 项 @ %s", checkCount, short)
+		}
+		return fmt.Sprintf("CI 静默 @ %s", short)
+	}
+	if checkCount > 0 {
+		return fmt.Sprintf("CI snooze: %d check(s) @ %s", checkCount, short)
+	}
+	return fmt.Sprintf("CI snooze @ %s", short)
+}
+
+// AckCISaved returns the confirmation message for `ack --ci <ref>`.
+func (b Bundle) AckCISaved(ref, headSHA string, checkCount int, untilStr, note string) string {
+	short := headSHA
+	if len(short) > 8 {
+		short = short[:8]
+	}
+	if b.IsZH() {
+		details := fmt.Sprintf("绑定提交 %s", short)
+		if checkCount > 0 {
+			details += fmt.Sprintf("（%d 项失败检查）", checkCount)
+		}
+		if untilStr != "" {
+			details += fmt.Sprintf("，到期 %s 或有新提交/新失败时自动恢复", untilStr)
+		} else {
+			details += "，有新提交、新失败项或新评论时自动恢复"
+		}
+		if note != "" {
+			details += fmt.Sprintf("，备注: %q", note)
+		}
+		return fmt.Sprintf("已本地静默 %s 的已知 CI 波动（%s）。", ref, details)
+	}
+	details := fmt.Sprintf("head %s", short)
+	if checkCount > 0 {
+		details += fmt.Sprintf(", %d failing check(s)", checkCount)
+	}
+	if untilStr != "" {
+		details += fmt.Sprintf(", resurfaces at %s or on new commit/check failure", untilStr)
+	} else {
+		details += ", auto-wakes on new commit, new check failure, or new comment"
+	}
+	if note != "" {
+		details += fmt.Sprintf(", note: %q", note)
+	}
+	return fmt.Sprintf("Snoozed known CI flake for %s (%s).", ref, details)
+}
+
+// AckCINoFailing returns the notice when `ack --ci` targets a PR with no failing checks.
+func (b Bundle) AckCINoFailing(ref string) string {
+	if b.IsZH() {
+		return fmt.Sprintf("%s 当前没有失败的 CI 检查，未写入 CI 静默（如仅需静默评论，请去掉 --ci）。", ref)
+	}
+	return fmt.Sprintf("%s has no failing CI checks to snooze (omit --ci to acknowledge human comments only).", ref)
 }
 
 // AckListTimestampLabel returns the timestamp prefix for `ack --list`.

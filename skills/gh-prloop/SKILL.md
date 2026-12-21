@@ -77,8 +77,9 @@ Avoid running multiple uncached full-inbox fetches back-to-back on large queues:
        ```bash
        gh prloop ack owner/repo#123 owner/repo#456
        gh prloop ack owner/repo#123 --note "Saturday merge train" --until 3d
+       gh prloop ack owner/repo#123 --ci --note "upstream flake" --until 7d
        ```
-       Local acknowledgments live in `~/.config/gh-prloop/state.json` and automatically resurface the PR when newer feedback arrives or when an optional `--until` deadline (e.g. `3d`, `12h`, `1w`, `YYYY-MM-DD`) expires.
+       Local acknowledgments live in `~/.config/gh-prloop/state.json` and automatically resurface the PR when newer feedback arrives or when an optional `--until` deadline (e.g. `3d`, `12h`, `1w`, `YYYY-MM-DD`) expires. Pass `--ci` to snooze confirmed external CI flakes (`CI_FAILED` / `APPROVED_CI_FAIL`) bound to the current `headSHA` and failing check names (auto-wakes on any new commit, new failing check, or new comment).
 
 2. **`APPROVED_CI_FAIL` (approval-safe CI alert)**
    - **Never push or force-push blindly** — this PR is already approved, and pushing commits may dismiss existing approvals.

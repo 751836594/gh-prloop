@@ -168,4 +168,28 @@ func TestAckMetaStatePersistence(t *testing.T) {
 	if loaded.AckNote("owner/repo#1") != "" {
 		t.Fatal("expected DeleteAck to remove AckMeta")
 	}
+
+	// CI flake fingerprint persists sorted/deduplicated checks and drops checks if SHA is empty.
+	st.SetAckWithMetaEntry("Owner/Repo#3", now, AckMeta{
+		Note:            "flake",
+		CIHeadSHA:       "deadbeef1234",
+		CIFailingChecks: []string{"Test (win)", "lint", "Test (win)", " "},
+	})
+	st.SetAckWithMetaEntry("Owner/Repo#4", now, AckMeta{
+		CIFailingChecks: []string{"orphan"},
+	})
+	if err := SaveState(dir, st); err != nil {
+		t.Fatalf("SaveState CI meta: %v", err)
+	}
+	reloaded, err := LoadState(dir)
+	if err != nil {
+		t.Fatalf("LoadState CI meta: %v", err)
+	}
+	m3 := reloaded.AckMeta["owner/repo#3"]
+	if m3.CIHeadSHA != "deadbeef1234" || len(m3.CIFailingChecks) != 2 || m3.CIFailingChecks[0] != "Test (win)" || m3.CIFailingChecks[1] != "lint" {
+		t.Fatalf("unexpected normalized CI AckMeta: %+v", m3)
+	}
+	if _, ok := reloaded.AckMeta["owner/repo#4"]; ok {
+		t.Fatalf("expected empty-SHA CI metadata to be omitted, got %+v", reloaded.AckMeta["owner/repo#4"])
+	}
 }
