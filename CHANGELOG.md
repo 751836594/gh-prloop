@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-21
+
 ### Added
 - Auto-detect the current git branch's open pull request when running `gh prloop ci` or `gh prloop pack` without a PR argument (uses `gh pr view` when available, with a local git remote + GraphQL fallback supporting fork workflows).
 - Display a transient, TTY-only progress status line on `stderr` while paging open PRs in `gh prloop inbox`.
@@ -32,5 +34,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/751836594/gh-prloop/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/751836594/gh-prloop/releases/tag/v0.1.0
