@@ -449,7 +449,6 @@ func TestAppAckEdgeCases(t *testing.T) {
 	}
 	for _, badArgs := range [][]string{
 		{"ack", "bad-ref"},
-		{"ack", "a/b#1", "a/b#2"},
 		{"ack", "--list", "extra"},
 		{"ack", "--clear", "extra"},
 	} {
@@ -457,6 +456,37 @@ func TestAppAckEdgeCases(t *testing.T) {
 		if code := h.app.run(context.Background(), badArgs); code != 2 {
 			t.Fatalf("args %v returned code %d, want 2", badArgs, code)
 		}
+	}
+}
+
+func TestAppBatchAck(t *testing.T) {
+	dir := t.TempDir()
+	h := newTestHarness(&fakeService{viewer: "me"}, nil)
+	h.app.configDir = func() (string, error) { return dir, nil }
+
+	// Invalid arg in batch fails upfront without persisting any entries.
+	if code := h.app.run(context.Background(), []string{"ack", "org/a#1", "bad-ref"}); code != 2 {
+		t.Fatalf("expected exit code 2 on partial bad batch, got %d", code)
+	}
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ack", "--list"}); code != 0 || !strings.Contains(h.stdout.String(), "No locally acknowledged") {
+		t.Fatalf("expected no state written on failed batch, got code=%d out=%q", code, h.stdout.String())
+	}
+
+	// Batch ack deduplicates and saves all refs in one call; batch --undo removes them.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ack", "org/a#1", "org/b#2", "ORG/A#1"}); code != 0 {
+		t.Fatalf("batch ack failed: code=%d err=%q", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stdout.String(), "org/a#1") || !strings.Contains(h.stdout.String(), "org/b#2") {
+		t.Fatalf("unexpected batch ack output:\n%s", h.stdout.String())
+	}
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ack", "--undo", "org/a#1", "org/b#2", "org/c#3"}); code != 0 {
+		t.Fatalf("batch undo failed: code=%d err=%q", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stdout.String(), "Removed local acknowledgment for org/a#1") || !strings.Contains(h.stdout.String(), "No local acknowledgment found for org/c#3") {
+		t.Fatalf("unexpected batch undo output:\n%s", h.stdout.String())
 	}
 }
 

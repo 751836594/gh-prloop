@@ -35,10 +35,11 @@ Start by triaging actionable PRs with full feedback previews:
 gh prloop inbox --verbose
 ```
 
-Use targeted flags when the user mentions a specific repo, bucket, or wants structured output:
+Use targeted flags when the user mentions a specific repo, bucket, has a large PR backlog (100+ open PRs), or wants structured output:
 
 ```bash
 gh prloop inbox --repo owner/repo --verbose   # Fast server-side GitHub search
+gh prloop inbox --limit 50 --verbose          # Fast triage of the 50 most recently updated PRs
 gh prloop inbox --bucket ACTION_REQUIRED,CI_FAILED --no-drafts
 gh prloop inbox --all                         # Include APPROVED / AWAITING_RE_REVIEW / WAITING_REVIEW
 gh prloop inbox --json                        # Machine-readable triage output
@@ -57,15 +58,15 @@ gh prloop inbox --no-acks                     # Temporarily ignore local acknowl
    - Pass `--diff` only when broader file context is needed (lockfiles and generated artifacts are skipped automatically, and output is capped via `--max-diff-lines=400`; pass `--max-diff-lines=0` for full diff).
    - Distinguish **real code/test change requests** from **non-blocking maintainer status updates** (e.g. "looks good, waiting for merge train", "nothing needed from you"):
      - If changes are requested: apply minimal, well-scoped edits, add/update regression tests, verify locally, and confirm with the user before pushing or commenting on GitHub.
-     - If no action is needed: do **not** post noisy "thanks" replies just to clear the inbox; acknowledge it locally instead:
+     - If no action is needed: do **not** post noisy "thanks" replies just to clear the inbox; acknowledge one or more PRs locally in a single call instead:
        ```bash
-       gh prloop ack owner/repo#123
+       gh prloop ack owner/repo#123 owner/repo#456
        ```
        Local acknowledgments live in `~/.config/gh-prloop/state.json` and automatically resurface the PR if a maintainer posts newer feedback.
 
 2. **`APPROVED_CI_FAIL` (approval-safe CI alert)**
    - **Never push or force-push blindly** — this PR is already approved, and pushing commits may dismiss existing approvals.
-   - Always diagnose the failing job first:
+   - Check the failing check name already shown in `inbox` (useful for spotting shared matrix flakes across multiple PRs), and diagnose the failing job before touching the branch:
      ```bash
      gh prloop ci owner/repo#123
      # Or inside the PR branch checkout:

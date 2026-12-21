@@ -98,11 +98,12 @@ gh prloop pack owner/repo#123 --diff --max-diff-lines=0  # 输出不截断的完
 
 ### 4. 本地标记已读（忽略无需修改的维护者播报）
 ```bash
-gh prloop ack owner/repo#123          # 标记已读，直到该 PR 有新的真人活动再重新浮出
-gh prloop ack                         # 标记当前 Git 分支对应的 PR
-gh prloop ack --list                  # 查看所有本地已读 PR
-gh prloop ack --undo owner/repo#123   # 撤销指定 PR 的已读状态
-gh prloop ack --clear                 # 清空全部本地已读记录
+gh prloop ack owner/repo#123                 # 标记已读，直到该 PR 有新的真人活动再重新浮出
+gh prloop ack owner/repo#123 owner/repo#456  # 一次批量标记多个 PR
+gh prloop ack                                # 标记当前 Git 分支对应的 PR
+gh prloop ack --list                         # 查看所有本地已读 PR
+gh prloop ack --undo owner/repo#123          # 撤销一个或多个 PR 的已读状态
+gh prloop ack --clear                        # 清空全部本地已读记录
 ```
 已读记录仅保存在本地 `~/.config/gh-prloop/state.json`（不对 GitHub 执行任何写操作），且永远不会压制合并冲突或 CI 失败告警；运行 `gh prloop inbox --no-acks` 可临时忽略本地已读状态。
 

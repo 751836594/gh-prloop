@@ -86,7 +86,7 @@ func (a *app) runAckClear(dir string, extraArgs int) int {
 }
 
 func (a *app) runAckToggle(ctx context.Context, dir string, args []string, undo bool) int {
-	ref, code := a.resolveAckRef(ctx, args)
+	refs, code := a.resolveAckRefs(ctx, args)
 	if code != 0 {
 		return code
 	}
@@ -96,52 +96,82 @@ func (a *app) runAckToggle(ctx context.Context, dir string, args []string, undo 
 		return 1
 	}
 
-	key := config.AckKey(ref.Owner+"/"+ref.Repo, ref.Number)
 	if undo {
-		if !st.DeleteAck(key) {
-			a.outf("No local acknowledgment found for %s.\n", ref)
-			return 0
+		return a.applyAckUndo(dir, st, refs)
+	}
+	return a.applyAckSet(dir, st, refs)
+}
+
+func (a *app) applyAckUndo(dir string, st config.State, refs []github.PRRef) int {
+	var removed, missing []github.PRRef
+	for _, ref := range refs {
+		key := config.AckKey(ref.Owner+"/"+ref.Repo, ref.Number)
+		if st.DeleteAck(key) {
+			removed = append(removed, ref)
+		} else {
+			missing = append(missing, ref)
 		}
+	}
+	if len(removed) > 0 {
 		if err := config.SaveState(dir, st); err != nil {
 			a.errf("error saving state: %v\n", err)
 			return 1
 		}
-		a.outf("Removed local acknowledgment for %s.\n", ref)
-		return 0
 	}
+	for _, ref := range removed {
+		a.outf("Removed local acknowledgment for %s.\n", ref)
+	}
+	for _, ref := range missing {
+		a.outf("No local acknowledgment found for %s.\n", ref)
+	}
+	return 0
+}
 
+func (a *app) applyAckSet(dir string, st config.State, refs []github.PRRef) int {
 	now := a.now().UTC()
-	st.SetAck(key, now)
+	for _, ref := range refs {
+		key := config.AckKey(ref.Owner+"/"+ref.Repo, ref.Number)
+		st.SetAck(key, now)
+	}
 	if err := config.SaveState(dir, st); err != nil {
 		a.errf("error saving state: %v\n", err)
 		return 1
 	}
-	a.outf("Acknowledged %s locally at %s (will resurface on new activity).\n", ref, now.Format(time.RFC3339))
+	for _, ref := range refs {
+		a.outf("Acknowledged %s locally at %s (will resurface on new activity).\n", ref, now.Format(time.RFC3339))
+	}
 	return 0
 }
 
-func (a *app) resolveAckRef(ctx context.Context, args []string) (ref github.PRRef, exitCode int) {
-	if len(args) > 1 {
-		a.errln("usage: gh prloop ack [owner/repo#number|PR-URL] [--undo] [--list] [--clear]")
-		return github.PRRef{}, 2
-	}
-	if len(args) == 1 {
-		ref, err := github.ParsePRRef(args[0])
+func (a *app) resolveAckRefs(ctx context.Context, args []string) (refs []github.PRRef, exitCode int) {
+	if len(args) == 0 {
+		svc, err := a.service(ctx)
 		if err != nil {
 			a.errf("error: %v\n", err)
-			return github.PRRef{}, 2
+			return nil, 1
 		}
-		return ref, 0
+		ref, err := a.currentPR(ctx, svc)
+		if err != nil {
+			a.errf("error: %v\n", err)
+			return nil, 1
+		}
+		return []github.PRRef{ref}, 0
 	}
-	svc, err := a.service(ctx)
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return github.PRRef{}, 1
+
+	seen := make(map[string]struct{}, len(args))
+	refs = make([]github.PRRef, 0, len(args))
+	for _, arg := range args {
+		ref, err := github.ParsePRRef(arg)
+		if err != nil {
+			a.errf("error: %v\n", err)
+			return nil, 2
+		}
+		key := config.AckKey(ref.Owner+"/"+ref.Repo, ref.Number)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		refs = append(refs, ref)
 	}
-	ref, err = a.currentPR(ctx, svc)
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return github.PRRef{}, 1
-	}
-	return ref, 0
+	return refs, 0
 }

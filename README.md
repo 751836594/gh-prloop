@@ -98,11 +98,12 @@ gh prloop pack owner/repo#123 --diff --max-diff-lines=0  # Include full unfilter
 
 ### 4. Acknowledge non-blocking maintainer notes locally
 ```bash
-gh prloop ack owner/repo#123          # Hide from ACTION_REQUIRED until new human activity arrives
-gh prloop ack                         # Acknowledge current git branch's PR
-gh prloop ack --list                  # List locally acknowledged PRs
-gh prloop ack --undo owner/repo#123   # Restore PR to normal triage
-gh prloop ack --clear                 # Clear all local acknowledgments
+gh prloop ack owner/repo#123                 # Hide from ACTION_REQUIRED until new human activity arrives
+gh prloop ack owner/repo#123 owner/repo#456  # Acknowledge multiple PRs in one command
+gh prloop ack                                # Acknowledge current git branch's PR
+gh prloop ack --list                         # List locally acknowledged PRs
+gh prloop ack --undo owner/repo#123          # Restore one or more PRs to normal triage
+gh prloop ack --clear                        # Clear all local acknowledgments
 ```
 Acknowledgments are stored locally in `~/.config/gh-prloop/state.json` (zero GitHub write side-effects) and never suppress merge conflicts or failing CI checks. Pass `gh prloop inbox --no-acks` to ignore them temporarily.
 
