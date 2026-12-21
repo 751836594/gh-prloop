@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Embed the local wall-clock timestamp directly inside `gh prloop watch` change-event card headers (`gh-prloop watch · HH:MM:SS`) instead of printing an orphaned timestamp line above a `gh-prloop changes` card, and size `gh prloop stats` section dividers dynamically to the header card width.
+- Default `gh prloop inbox --changes` to live GitHub fetches even when `config.json` sets `cacheTTL` (an explicit `--cache` flag still overrides).
+
+### Fixed
+- Remove stray backticks in `--no-acks` flag usage strings for `inbox --help` and `watch --help` so Go's `flag` package no longer renders a bogus argument placeholder (`-no-acks gh prloop ack`).
+- Reject malformed PR references with extra path slashes, whitespace, or empty URL segments in `ParsePRRef`.
+- Reject mutually exclusive `gh prloop ack` flags (`--list`, `--clear`, `--undo`), disallow `--json` outside `--list`, and capture a single timestamp for `ackedAt` and relative `--until` deadlines.
+- Disable HTML escaping (`SetEscapeHTML(false)`) in JSON and NDJSON outputs so arrows (`->`) and URLs are not mangled into `\u003e` / `\u0026`.
+
 ## [0.5.1] - 2026-12-21
 
 ### Changed

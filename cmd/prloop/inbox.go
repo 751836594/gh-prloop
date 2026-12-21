@@ -40,7 +40,7 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 	noDrafts := fs.Bool("no-drafts", false, "Exclude draft PRs from inbox results")
 	verbose := fs.Bool("verbose", false, "Show full unaddressed feedback bodies for ACTION_REQUIRED PRs")
 	changes := fs.Bool("changes", false, "Show changes since the previous --changes snapshot and update snapshot")
-	noAcks := fs.Bool("no-acks", false, "Ignore local acknowledgments saved by `gh prloop ack`")
+	noAcks := fs.Bool("no-acks", false, "Ignore local acknowledgments saved by gh prloop ack")
 	cacheTTL := fs.Duration("cache", 0, "Reuse cached inbox snapshot newer than this duration (e.g. 60s; 0 disables)")
 	includeBots := fs.Bool("include-bots", false, "Do not filter out automated bot comments/reviews")
 	extraBots := fs.String("ignore-bots", "", "Comma-separated extra bot logins to ignore")
@@ -77,6 +77,9 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 	}
 
 	effectiveCacheTTL := cfg.CacheTTLDuration
+	if *changes {
+		effectiveCacheTTL = 0
+	}
 	if flagProvided(fs, "cache") {
 		effectiveCacheTTL = *cacheTTL
 	}

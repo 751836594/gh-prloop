@@ -1379,6 +1379,11 @@ func TestAppAckNoteAndUntilExpiry(t *testing.T) {
 		{"ack", "--undo", "--note", "x", "org/deck#42"},
 		{"ack", "--list", "--until", "3d"},
 		{"ack", "--until", "bad", "org/deck#42"},
+		{"ack", "--list", "--clear"},
+		{"ack", "--list", "--undo"},
+		{"ack", "--clear", "--undo"},
+		{"ack", "--clear", "--json"},
+		{"ack", "org/deck#42", "--json"},
 	} {
 		if code := h.app.run(context.Background(), bad); code != 2 {
 			t.Fatalf("args %v code=%d, want 2", bad, code)
@@ -1473,10 +1478,14 @@ func TestAppWatchIncrementalPollingAndNotify(t *testing.T) {
 	}
 	assertContainsAll(t, h.stdout.String(),
 		"gh-prloop watch",
+		"gh-prloop watch · ",
 		"Saved baseline snapshot (1 open PRs)",
 		"NEW FEEDBACK (1)",
 		"org/app#10",
 	)
+	if strings.Contains(h.stdout.String(), "gh-prloop changes") {
+		t.Fatalf("watch delta should embed timestamp in watch header, not render gh-prloop changes:\n%s", h.stdout.String())
+	}
 	if notifiedTitle != "gh-prloop PR update" || !strings.Contains(notifiedBody, "NEW_FEEDBACK 1") {
 		t.Fatalf("unexpected notification: title=%q body=%q", notifiedTitle, notifiedBody)
 	}
@@ -1501,5 +1510,80 @@ func TestAppWatchIncrementalPollingAndNotify(t *testing.T) {
 	}
 	if !strings.Contains(h.stdout.String(), `"changes":[]`) {
 		t.Fatalf("expected non-null empty changes array in NDJSON baseline, got %q", h.stdout.String())
+	}
+}
+
+func TestAppHelpNoAcksAndJSONNoHTMLEscape(t *testing.T) {
+	h := newTestHarness(&fakeService{viewer: "me"}, nil)
+	for _, cmd := range []string{"inbox", "watch"} {
+		h.stderr.Reset()
+		if code := h.app.run(context.Background(), []string{cmd, "--help"}); code != 0 {
+			t.Fatalf("%s --help code=%d", cmd, code)
+		}
+		if strings.Contains(h.stderr.String(), "-no-acks gh prloop ack") {
+			t.Fatalf("%s --help rendered backtick placeholder for -no-acks:\n%s", cmd, h.stderr.String())
+		}
+	}
+
+	// Both pretty JSON and NDJSON must keep "->" and "&" unescaped.
+	h.stdout.Reset()
+	payload := map[string]string{"summary": "A -> B & C"}
+	if code := h.app.writeJSON(payload); code != 0 {
+		t.Fatalf("writeJSON code=%d", code)
+	}
+	if !strings.Contains(h.stdout.String(), "A -> B & C") || strings.Contains(h.stdout.String(), `\u003e`) {
+		t.Fatalf("writeJSON escaped HTML characters: %q", h.stdout.String())
+	}
+
+	h.stdout.Reset()
+	if code := h.app.writeJSONLine(payload); code != 0 {
+		t.Fatalf("writeJSONLine code=%d", code)
+	}
+	if !strings.Contains(h.stdout.String(), "A -> B & C") || strings.Contains(h.stdout.String(), `\u003e`) {
+		t.Fatalf("writeJSONLine escaped HTML characters: %q", h.stdout.String())
+	}
+}
+
+func TestAppInboxChangesBypassesConfigCacheTTL(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"cacheTTL":"60s"}`), 0o600); err != nil {
+		t.Fatalf("write config.json: %v", err)
+	}
+	t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	now := t0
+	svc := &fakeService{
+		viewer: "me",
+		openPRs: []github.PullRequest{
+			{Repo: "org/app", Number: 1, Title: "feat: one", Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0},
+		},
+	}
+	h := newTestHarness(svc, nil)
+	h.app.configDir = func() (string, error) { return dir, nil }
+	h.app.now = func() time.Time { return now }
+
+	// Populate inbox-cache.json via normal inbox run.
+	if code := h.app.run(context.Background(), []string{"inbox", "--no-color"}); code != 0 {
+		t.Fatalf("inbox code=%d err=%q", code, h.stderr.String())
+	}
+	if svc.listCalls != 1 {
+		t.Fatalf("listCalls=%d, want 1", svc.listCalls)
+	}
+
+	// Default `inbox --changes` ignores config.json cacheTTL and fetches fresh live data.
+	now = t0.Add(10 * time.Second)
+	if code := h.app.run(context.Background(), []string{"inbox", "--changes", "--no-color"}); code != 0 {
+		t.Fatalf("inbox --changes code=%d err=%q", code, h.stderr.String())
+	}
+	if svc.listCalls != 2 {
+		t.Fatalf("inbox --changes reused config cacheTTL (listCalls=%d, want 2)", svc.listCalls)
+	}
+
+	// Explicit `--cache 60s` still allows cached diffing when requested.
+	now = t0.Add(20 * time.Second)
+	if code := h.app.run(context.Background(), []string{"inbox", "--changes", "--cache", "60s", "--no-color"}); code != 0 {
+		t.Fatalf("inbox --changes --cache code=%d err=%q", code, h.stderr.String())
+	}
+	if svc.listCalls != 2 {
+		t.Fatalf("explicit --cache 60s should reuse cache (listCalls=%d, want 2)", svc.listCalls)
 	}
 }

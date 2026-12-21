@@ -2,6 +2,7 @@ package prloop
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"sort"
 	"strings"
@@ -36,12 +37,13 @@ func (a *app) runAck(ctx context.Context, args []string) int {
 	}
 
 	hasMetaFlags := strings.TrimSpace(*note) != "" || strings.TrimSpace(*untilArg) != ""
-	if hasMetaFlags && (*undo || *list || *clearAll) {
-		a.errln("error: --note and --until cannot be combined with --undo, --list, or --clear")
+	if err := validateAckFlags(*undo, *list, *clearAll, *jsonOut, hasMetaFlags); err != nil {
+		a.errf("error: %v\n", err)
 		return 2
 	}
 
-	untilTime, err := config.ParseUntil(*untilArg, a.now().UTC())
+	now := a.now().UTC()
+	untilTime, err := config.ParseUntil(*untilArg, now)
 	if err != nil {
 		a.errf("error: %v\n", err)
 		return 2
@@ -65,8 +67,27 @@ func (a *app) runAck(ctx context.Context, args []string) int {
 	case *clearAll:
 		return a.runAckClear(dir, fs.NArg(), st, tr)
 	default:
-		return a.runAckToggle(ctx, dir, fs.Args(), *undo, strings.TrimSpace(*note), untilTime, st, tr)
+		return a.runAckToggle(ctx, dir, fs.Args(), *undo, strings.TrimSpace(*note), now, untilTime, st, tr)
 	}
+}
+
+func validateAckFlags(undo, list, clearAll, jsonOut, hasMetaFlags bool) error {
+	modes := 0
+	for _, on := range []bool{undo, list, clearAll} {
+		if on {
+			modes++
+		}
+	}
+	if modes > 1 {
+		return errors.New("--list, --clear, and --undo are mutually exclusive")
+	}
+	if hasMetaFlags && modes > 0 {
+		return errors.New("--note and --until cannot be combined with --undo, --list, or --clear")
+	}
+	if jsonOut && !list {
+		return errors.New("--json can only be used with --list")
+	}
+	return nil
 }
 
 func (a *app) runAckList(dir string, extraArgs int, jsonOut bool, style render.Style, tr i18n.Bundle) int {
@@ -168,7 +189,7 @@ func (a *app) runAckClear(dir string, extraArgs int, style render.Style, tr i18n
 	return 0
 }
 
-func (a *app) runAckToggle(ctx context.Context, dir string, args []string, undo bool, note string, until time.Time, style render.Style, tr i18n.Bundle) int {
+func (a *app) runAckToggle(ctx context.Context, dir string, args []string, undo bool, note string, now, until time.Time, style render.Style, tr i18n.Bundle) int {
 	refs, code := a.resolveAckRefs(ctx, args)
 	if code != 0 {
 		return code
@@ -182,7 +203,7 @@ func (a *app) runAckToggle(ctx context.Context, dir string, args []string, undo 
 	if undo {
 		return a.applyAckUndo(dir, st, refs, style, tr)
 	}
-	return a.applyAckSet(dir, st, refs, note, until, style, tr)
+	return a.applyAckSet(dir, st, refs, note, now, until, style, tr)
 }
 
 func (a *app) applyAckUndo(dir string, st config.State, refs []github.PRRef, style render.Style, tr i18n.Bundle) int {
@@ -210,8 +231,7 @@ func (a *app) applyAckUndo(dir string, st config.State, refs []github.PRRef, sty
 	return 0
 }
 
-func (a *app) applyAckSet(dir string, st config.State, refs []github.PRRef, note string, until time.Time, style render.Style, tr i18n.Bundle) int {
-	now := a.now().UTC()
+func (a *app) applyAckSet(dir string, st config.State, refs []github.PRRef, note string, now, until time.Time, style render.Style, tr i18n.Bundle) int {
 	for _, ref := range refs {
 		key := config.AckKey(ref.Owner+"/"+ref.Repo, ref.Number)
 		st.SetAckWithMeta(key, now, note, until)

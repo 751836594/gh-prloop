@@ -94,7 +94,7 @@ func (a *app) parseWatchOptions(args []string) (opts watchOptions, cfg config.Co
 	limit := fs.Int("limit", 0, "Max open PRs to fetch (0 = all)")
 	bucketArg := fs.String("bucket", "", "Comma-separated buckets to watch (e.g. ACTION_REQUIRED,CI_FAILED)")
 	noDrafts := fs.Bool("no-drafts", false, "Exclude draft PRs from watch results")
-	noAcks := fs.Bool("no-acks", false, "Ignore local acknowledgments saved by `gh prloop ack`")
+	noAcks := fs.Bool("no-acks", false, "Ignore local acknowledgments saved by gh prloop ack")
 	includeBots := fs.Bool("include-bots", false, "Do not filter out automated bot comments/reviews")
 	extraBots := fs.String("ignore-bots", "", "Comma-separated extra bot logins to ignore")
 	langFlag := fs.String("lang", "", "Output language (en, zh, auto)")
@@ -199,8 +199,7 @@ func (a *app) runWatchTick(
 	}
 
 	a.outln()
-	a.outln("  " + st.Dim(fmt.Sprintf("[%s]", ts)))
-	a.renderInboxDelta(opts.role, fetched.viewer, delta, false, 0, st, tr)
+	a.renderInboxDelta(tr.WatchTitle(opts.role)+" · "+ts, fetched.viewer, delta, false, 0, st, tr)
 	if opts.notify {
 		a.sendWatchNotification(ctx, delta, tr)
 	}
@@ -209,6 +208,7 @@ func (a *app) runWatchTick(
 
 func (a *app) writeJSONLine(v any) int {
 	enc := json.NewEncoder(a.stdout)
+	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
 		a.errf("error encoding JSON: %v\n", err)
 		return 1
