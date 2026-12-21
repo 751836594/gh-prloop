@@ -9,7 +9,10 @@ import (
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
+const maxPRBodyRunes = 2500
+
 type Options struct {
+	Role           triage.Role
 	IncludeDiff    bool
 	DiffText       string
 	MaxDiffLines   int
@@ -27,14 +30,17 @@ func RenderMarkdown(item triage.TriagedPR, opts Options) string {
 	if !opts.DisableAnchors {
 		anchorDiff = opts.DiffText
 	}
-	writeHeader(&b, item)
-	writeChangedFiles(&b, item.PR.ChangedFiles, diffStats)
-	writeFeedback(&b, item.UnaddressedFeedback, item.PR.ChangedFiles, anchorDiff)
+	writeHeader(&b, item, opts.Role)
+	if opts.Role == triage.RoleReviewer {
+		writePRDescription(&b, item.PR.Body)
+	}
+	writeChangedFiles(&b, item.PR.ChangedFiles, diffStats, opts.Role)
+	writeFeedback(&b, item.UnaddressedFeedback, item.PR.ChangedFiles, anchorDiff, opts.Role)
 	writeCIDiagnosis(&b, opts.Diagnoses, item.FailingChecks)
 	if hasDiff {
 		writeDiff(&b, opts.DiffText, opts.MaxDiffLines, opts.FileFilters)
 	}
-	writeNextSteps(&b, item, len(opts.Diagnoses) > 0)
+	writeNextSteps(&b, item, opts.Role, len(opts.Diagnoses) > 0)
 	return b.String()
 }
 
@@ -56,9 +62,16 @@ func buildFileStatsMap(prStats []github.ChangedFile, diffText string, hasDiff bo
 	return stats
 }
 
-func writeHeader(b *strings.Builder, item triage.TriagedPR) {
+func writeHeader(b *strings.Builder, item triage.TriagedPR, role triage.Role) {
 	pr := item.PR
-	fmt.Fprintf(b, "# PR Follow-up Context: %s#%d\n\n", pr.Repo, pr.Number)
+	if role == triage.RoleReviewer {
+		fmt.Fprintf(b, "# PR Review Context: %s#%d\n\n", pr.Repo, pr.Number)
+		if pr.Author != "" {
+			fmt.Fprintf(b, "- **Author**: @%s\n", pr.Author)
+		}
+	} else {
+		fmt.Fprintf(b, "# PR Follow-up Context: %s#%d\n\n", pr.Repo, pr.Number)
+	}
 	fmt.Fprintf(b, "- **Title**: %s\n", pr.Title)
 	fmt.Fprintf(b, "- **URL**: %s\n", pr.URL)
 	fmt.Fprintf(b, "- **Branches**: `%s:%s` -> `%s`\n", pr.HeadRepo, pr.HeadRef, pr.BaseRef)
@@ -79,26 +92,56 @@ func writeHeader(b *strings.Builder, item triage.TriagedPR) {
 	fmt.Fprintf(b, "- **Triage Summary**: %s\n\n", item.Reason)
 }
 
-func writeChangedFiles(b *strings.Builder, files []string, stats map[string]diffFileStats) {
+func writePRDescription(b *strings.Builder, body string) {
+	cleaned := strings.TrimSpace(body)
+	if cleaned == "" {
+		return
+	}
+	runes := []rune(cleaned)
+	truncated := false
+	if len(runes) > maxPRBodyRunes {
+		cleaned = strings.TrimSpace(string(runes[:maxPRBodyRunes]))
+		truncated = true
+	}
+	b.WriteString("## PR Description\n\n")
+	b.WriteString(cleaned)
+	if truncated {
+		b.WriteString("\n\n*... description truncated*")
+	}
+	b.WriteString("\n\n")
+}
+
+func writeChangedFiles(b *strings.Builder, files []string, stats map[string]diffFileStats, role triage.Role) {
 	if len(files) == 0 {
 		return
 	}
 	b.WriteString("## Changed Files\n")
+	totalAdd, totalDel, counted := 0, 0, 0
 	for _, f := range files {
 		if st, ok := stats[f]; ok {
 			fmt.Fprintf(b, "- `%s` (+%d/-%d)\n", f, st.additions, st.deletions)
+			totalAdd += st.additions
+			totalDel += st.deletions
+			counted++
 			continue
 		}
 		fmt.Fprintf(b, "- `%s`\n", f)
 	}
+	if role == triage.RoleReviewer && counted > 0 {
+		fmt.Fprintf(b, "\n*Total diff volume: +%d/-%d across %d file(s)*\n", totalAdd, totalDel, len(files))
+	}
 	b.WriteString("\n")
 }
 
-func writeFeedback(b *strings.Builder, events []triage.HumanEvent, changedFiles []string, anchorDiff string) {
+func writeFeedback(b *strings.Builder, events []triage.HumanEvent, changedFiles []string, anchorDiff string, role triage.Role) {
 	if len(events) == 0 {
 		return
 	}
-	b.WriteString("## Unaddressed Human Feedback (Bot Noise Filtered)\n\n")
+	if role == triage.RoleReviewer {
+		b.WriteString("## Review Discussion & Human Comments (Bot Noise Filtered)\n\n")
+	} else {
+		b.WriteString("## Unaddressed Human Feedback (Bot Noise Filtered)\n\n")
+	}
 	for i, ev := range events {
 		fmt.Fprintf(b, "### %d. @%s (%s%s, %s)\n\n",
 			i+1, ev.Author, ev.Kind, formatEventLocation(ev), ev.Time.UTC().Format("2006-01-02 15:04 UTC"))
@@ -199,7 +242,11 @@ func quoteFileList(files []string) string {
 	return strings.Join(quoted, ", ")
 }
 
-func writeNextSteps(b *strings.Builder, item triage.TriagedPR, hasDiagnoses bool) {
+func writeNextSteps(b *strings.Builder, item triage.TriagedPR, role triage.Role, hasDiagnoses bool) {
+	if role == triage.RoleReviewer {
+		writeReviewerChecklist(b)
+		return
+	}
 	pr := item.PR
 	b.WriteString("## Recommended Next Steps\n")
 	switch item.Bucket {
@@ -228,4 +275,12 @@ func writeNextSteps(b *strings.Builder, item triage.TriagedPR, hasDiagnoses bool
 	default:
 		b.WriteString("- No immediate blocking action detected; monitor for maintainer review or merge.\n")
 	}
+}
+
+func writeReviewerChecklist(b *strings.Builder) {
+	b.WriteString("## Review Checklist (Reviewer Perspective)\n")
+	b.WriteString("1. Verify correctness, edge cases, error handling, and security/concurrency implications in the diff above.\n")
+	b.WriteString("2. Check whether tests adequately cover both the primary path and failure/boundary cases.\n")
+	b.WriteString("3. Confirm scope hygiene (minimal focused diff, no unintended changes, and docs/changelog updated where needed).\n")
+	b.WriteString("4. Group findings by severity (`blocking`, `suggestion`, `nit`) with exact `file:line` references; confirm with the user before posting any GitHub review.\n")
 }

@@ -15,7 +15,8 @@ const defaultMaxDiffLines = 400
 func (a *app) runPack(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("pack", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
-	includeDiff := fs.Bool("diff", false, "Include the unified PR diff in the prompt bundle (lockfiles filtered)")
+	roleArg := fs.String("role", "author", "Pack perspective: author (default, follow-up bundle) or reviewer (AI code-review bundle with PR description and diff)")
+	includeDiff := fs.Bool("diff", false, "Include the unified PR diff in the prompt bundle (lockfiles filtered; defaults to true with --role reviewer)")
 	fileFilterArg := fs.String("file", "", "Comma-separated file paths or basenames to include in diff (implies --diff)")
 	maxDiffLines := fs.Int("max-diff-lines", defaultMaxDiffLines, "Max diff lines when --diff is set (0 = unlimited)")
 	includeCI := fs.Bool("ci", true, "Include extracted error snippets for failing CI jobs")
@@ -29,8 +30,13 @@ func (a *app) runPack(ctx context.Context, args []string) int {
 		a.errln("error: --max-diff-lines must be >= 0")
 		return 2
 	}
+	role, err := triage.ParseRole(*roleArg)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 2
+	}
 
-	svc, ref, code := a.resolvePRArg(ctx, fs.Args(), "usage: gh prloop pack [owner/repo#number|PR-URL] [--diff] [--file path] [--max-diff-lines=400] [--ci=true]")
+	svc, ref, code := a.resolvePRArg(ctx, fs.Args(), "usage: gh prloop pack [owner/repo#number|PR-URL] [--role author|reviewer] [--diff] [--file path] [--max-diff-lines=400] [--ci=true]")
 	if code != 0 {
 		return code
 	}
@@ -47,12 +53,20 @@ func (a *app) runPack(ctx context.Context, args []string) int {
 		effectiveMaxDiff = *cfg.MaxDiffLines
 	}
 	fileFilters := cleanTrimmedCSV(*fileFilterArg)
-	wantDiff := *includeDiff || len(fileFilters) > 0
+	wantDiff := *includeDiff || len(fileFilters) > 0 || (role == triage.RoleReviewer && !flagProvided(fs, "diff"))
 
-	item := triage.Classify(pr, viewer, triage.NewBotFilter(*includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(*extraBots))))
-	opts := a.buildPackOptions(ctx, svc, ref, item, *includeCI, wantDiff, *includeAnchors, effectiveMaxDiff, fileFilters)
+	botFilter := triage.NewBotFilter(*includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(*extraBots)))
+	item := classifyForPack(role, pr, viewer, botFilter)
+	opts := a.buildPackOptions(ctx, svc, ref, item, role, *includeCI, wantDiff, *includeAnchors, effectiveMaxDiff, fileFilters)
 	a.outstr(pack.RenderMarkdown(item, opts))
 	return 0
+}
+
+func classifyForPack(role triage.Role, pr github.PullRequest, viewer string, botFilter *triage.BotFilter) triage.TriagedPR {
+	if role == triage.RoleReviewer {
+		return triage.ClassifyReviewer(pr, viewer, botFilter)
+	}
+	return triage.Classify(pr, viewer, botFilter)
 }
 
 func cleanTrimmedCSV(raw string) []string {
@@ -74,11 +88,13 @@ func (a *app) buildPackOptions(
 	svc githubService,
 	ref github.PRRef,
 	item triage.TriagedPR,
+	role triage.Role,
 	includeCI, includeDiff, includeAnchors bool,
 	maxDiffLines int,
 	fileFilters []string,
 ) pack.Options {
 	opts := pack.Options{
+		Role:           role,
 		IncludeDiff:    includeDiff,
 		MaxDiffLines:   maxDiffLines,
 		FileFilters:    fileFilters,

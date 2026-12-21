@@ -139,4 +139,40 @@ func TestRenderMarkdown(t *testing.T) {
 			t.Fatalf("expected (+add/-del) counts without --diff:\n%s", out)
 		}
 	})
+
+	t.Run("renders reviewer perspective with PR description, total diff volume, and review checklist", func(t *testing.T) {
+		longBody := "Motivation: fix race.\n\n" + strings.Repeat("a", maxPRBodyRunes+50)
+		out := RenderMarkdown(triage.TriagedPR{
+			PR: github.PullRequest{
+				Repo:         "o/r",
+				Number:       9,
+				Author:       "alice",
+				Title:        "fix: mutex lock",
+				Body:         longBody,
+				ChangedFiles: []string{"pkg/lock.go", "pkg/util.go"},
+				FileStats: []github.ChangedFile{
+					{Path: "pkg/lock.go", Additions: 1, Deletions: 0},
+					{Path: "pkg/util.go", Additions: 10, Deletions: 2},
+				},
+			},
+			Bucket: triage.BucketActionRequired,
+			Reason: "initial review requested by @alice",
+			UnaddressedFeedback: []triage.HumanEvent{
+				{Author: "alice", Kind: "comment", Body: "Ready for review!"},
+			},
+		}, Options{Role: triage.RoleReviewer, IncludeDiff: true, DiffText: "diff --git a/pkg/lock.go b/pkg/lock.go\n+mu.Lock()\n"})
+		for _, want := range []string{
+			"# PR Review Context: o/r#9",
+			"- **Author**: @alice",
+			"## PR Description",
+			"*... description truncated*",
+			"*Total diff volume: +11/-2 across 2 file(s)*",
+			"## Review Discussion & Human Comments (Bot Noise Filtered)",
+			"## Review Checklist (Reviewer Perspective)",
+		} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("reviewer bundle missing %q:\n%s", want, out)
+			}
+		}
+	})
 }

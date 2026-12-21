@@ -107,6 +107,7 @@ gh prloop pack                              # 自动推断当前 Git 分支对�
 gh prloop pack owner/repo#123               # 输出精简 Markdown 上下文（含行内 diffHunk 与评论 file:line 代码片段）
 gh prloop pack owner/repo#123 | pbcopy      # 复制到剪贴板贴给 Cursor / Antigravity
 gh prloop pack owner/repo#123 --diff | claude -p -
+gh prloop pack --role reviewer owner/repo#123 | claude -p -  # 审稿模式：自动附带 PR 描述、过滤后的 diff 与 Code Review 检查表
 gh prloop pack owner/repo#123 --file internal/server.go      # 仅导出指定文件的 diff（自动开启 --diff）
 gh prloop pack owner/repo#123 --diff --max-diff-lines=0      # 输出不截断的完整 diff
 gh prloop pack owner/repo#123 --anchors=false                # 关闭评论 file:line 锚点代码片段自动抽取
