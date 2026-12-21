@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Report `"No PRs matched the active filters."` / `"没有符合当前筛选条件的 PR。"` instead of `"No open pull requests found."` when `--stale`, `--exclude-repo`, or `--no-drafts` filters out all fetched open PRs.
+- Render compact star badges without an internal space (`★10.7k`) so `inbox --sort stars --format md` never splits the star symbol and count across wrapped lines.
+- Shrink `HeaderCardLines` and section divider base widths automatically on narrow terminals (e.g. 80 columns) so borders do not wrap, and move the default `config.json` path onto a sub-line in `gh prloop doctor`.
+
 ## [0.7.0] - 2026-12-21
 
 ### Added

@@ -297,9 +297,9 @@ func (b Bundle) InboxEmptyMessage(filtered bool) string {
 func (b Bundle) InboxEmptyMessageForRole(role triage.Role, total int, filtered bool) string {
 	if filtered {
 		if b.IsZH() {
-			return "没有符合当前 --bucket 过滤条件的 PR。"
+			return "没有符合当前筛选条件的 PR。"
 		}
-		return "No PRs matched the selected --bucket filter."
+		return "No PRs matched the active filters."
 	}
 	if total == 0 {
 		if role == triage.RoleReviewer {
@@ -1177,11 +1177,11 @@ func (b Bundle) DoctorRateLimit(apiLabel string, remaining, limit int, resetIn s
 }
 
 // DoctorConfigDefault describes using default settings when config.json does not exist.
-func (b Bundle) DoctorConfigDefault(path string) string {
+func (b Bundle) DoctorConfigDefault() string {
 	if b.IsZH() {
-		return fmt.Sprintf("配置正常：未创建 %s（使用默认值）", path)
+		return "配置正常（未创建 config.json，使用默认值）"
 	}
-	return fmt.Sprintf("Config OK: %s not present (using defaults)", path)
+	return "Config OK (config.json not present; using defaults)"
 }
 
 // DoctorConfigLoaded describes a valid config.json file.

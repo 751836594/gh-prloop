@@ -204,7 +204,8 @@ func inspectDoctorConfig(dir string, tr i18n.Bundle) doctorCheck {
 		return doctorCheck{
 			Name:    "config",
 			Status:  doctorOK,
-			Summary: tr.DoctorConfigDefault(cfgPath),
+			Summary: tr.DoctorConfigDefault(),
+			Detail:  cfgPath,
 		}
 	}
 	cfg, err := config.LoadConfig(dir)

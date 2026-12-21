@@ -273,7 +273,16 @@ func formatMetricCell(st Style, m Metric) string {
 // CardWidth computes the visual column width of a HeaderCardLines card so downstream
 // section dividers can align seamlessly with widened headers.
 func CardWidth(title, meta string, lines []string) int {
+	return CardWidthFor(Style{}, title, meta, lines)
+}
+
+// CardWidthFor computes the visual column width of a HeaderCardLines card, adapting the
+// base rule width downward on narrow terminals (e.g. 80 cols) so borders do not wrap.
+func CardWidthFor(st Style, title, meta string, lines []string) int {
 	width := DefaultRuleWidth
+	if st.Width > 0 && st.Width < width {
+		width = max(40, st.Width)
+	}
 	topBase := 3 + DisplayWidth(title) + 1 // "╭─ " + title + " "
 	minTop := topBase + 3
 	if meta != "" {
@@ -298,7 +307,7 @@ func HeaderCard(st Style, title, meta string, metrics []Metric) string {
 // HeaderCardLines renders an open-right rounded header card with arbitrary content rows.
 // Open-right framing avoids ragged right borders across CJK fonts and narrow terminals.
 func HeaderCardLines(st Style, title, meta string, lines []string) string {
-	width := CardWidth(title, meta, lines)
+	width := CardWidthFor(st, title, meta, lines)
 	topBase := 3 + DisplayWidth(title) + 1 // "╭─ " + title + " "
 	metaWidth := DisplayWidth(meta)
 
@@ -335,7 +344,7 @@ func SectionDivider(st Style, badge, subtitle string) string {
 
 // SectionDividerWidth renders a hairline-extended section heading padded to ruleWidth columns.
 func SectionDividerWidth(st Style, badge, subtitle string, ruleWidth int) string {
-	if ruleWidth < DefaultRuleWidth {
+	if ruleWidth <= 0 {
 		ruleWidth = DefaultRuleWidth
 	}
 	var b strings.Builder

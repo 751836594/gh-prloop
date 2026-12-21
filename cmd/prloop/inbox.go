@@ -233,6 +233,7 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 	if opts.changes {
 		return a.runInboxChanges(ctx, opts.role, opts.repoFilter, opts.limit, fetched, triaged, opts.bucketFilter, opts.format, opts.noColor, tr)
 	}
+	filteredOut := len(triaged) == 0 && len(fetched.prs) > 0
 	switch opts.format {
 	case inboxFormatJSON:
 		if len(opts.bucketFilter) > 0 {
@@ -240,10 +241,10 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		}
 		return a.writeJSON(triaged)
 	case inboxFormatMarkdown:
-		a.renderInboxMarkdown(opts.role, fetched.viewer, triaged, ackState, effectiveShowAll, opts.verbose, effectiveSort == inboxSortStars, fetched.fromCache, fetched.cacheAge, opts.bucketFilter, a.style(opts.noColor), tr)
+		a.renderInboxMarkdown(opts.role, fetched.viewer, triaged, ackState, effectiveShowAll, opts.verbose, effectiveSort == inboxSortStars, filteredOut, fetched.fromCache, fetched.cacheAge, opts.bucketFilter, a.style(opts.noColor), tr)
 		return 0
 	default:
-		a.renderInbox(opts.role, fetched.viewer, triaged, ackState, effectiveShowAll, opts.verbose, effectiveSort == inboxSortStars, fetched.fromCache, fetched.cacheAge, opts.bucketFilter, render.NewStyleFor(a.stdout, opts.noColor), tr)
+		a.renderInbox(opts.role, fetched.viewer, triaged, ackState, effectiveShowAll, opts.verbose, effectiveSort == inboxSortStars, filteredOut, fetched.fromCache, fetched.cacheAge, opts.bucketFilter, render.NewStyleFor(a.stdout, opts.noColor), tr)
 		return 0
 	}
 }
@@ -409,7 +410,7 @@ func (a *app) renderInbox(
 	viewer string,
 	triaged []triage.TriagedPR,
 	ackState config.State,
-	showAll, verbose, showStars, fromCache bool,
+	showAll, verbose, showStars, filteredOut, fromCache bool,
 	cacheAge time.Duration,
 	bucketFilter map[triage.Bucket]struct{},
 	st render.Style,
@@ -435,7 +436,7 @@ func (a *app) renderInbox(
 		},
 	})
 	cardTitle := tr.InboxTitle(role)
-	ruleWidth := render.CardWidth(cardTitle, meta, gridRows)
+	ruleWidth := render.CardWidthFor(st, cardTitle, meta, gridRows)
 	a.outstr(render.HeaderCardLines(st, cardTitle, meta, gridRows))
 	a.outln()
 
@@ -460,7 +461,7 @@ func (a *app) renderInbox(
 		a.outln()
 	}
 
-	a.renderInboxFooter(role, shown, len(triaged), ackedCount, showAll, len(bucketFilter) > 0, st, tr)
+	a.renderInboxFooter(role, shown, len(triaged), ackedCount, showAll, filteredOut || len(bucketFilter) > 0, st, tr)
 }
 
 func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.TriagedPR, ackState config.State, verbose, showStars bool, st render.Style, tr i18n.Bundle) {
