@@ -10,6 +10,7 @@ import (
 // Style renders optional ANSI formatting based on terminal capabilities.
 type Style struct {
 	Color bool
+	Width int
 }
 
 // NewStyle detects color support for stdout unless disabled.
@@ -35,7 +36,10 @@ func NewStyleFor(w io.Writer, noColor bool) Style {
 	if noColor || os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
 		return Style{Color: false}
 	}
-	return Style{Color: IsTerminal(w)}
+	if !IsTerminal(w) {
+		return Style{Color: false}
+	}
+	return Style{Color: true, Width: detectTerminalWidth(w)}
 }
 
 // StatusLine renders transient single-line progress updates to a TTY writer.

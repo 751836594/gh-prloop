@@ -9,14 +9,16 @@ var diffStatInlineRe = regexp.MustCompile(`\(\+(\d+)/-(\d+)\)`)
 
 // Markdown renders structured Markdown for comfortable reading in an interactive
 // color-enabled terminal (headings, hairline dividers, framed diff/code blocks with
-// 4-space tab alignment, blockquotes, lists, links, and semantic status badges).
-// When st.Color is false (non-TTY, pipes, NO_COLOR, or --no-color), md is returned
-// verbatim so piped agent/clipboard output stays 100% pure canonical Markdown.
+// 4-space tab alignment, word-wrapped prose/lists/blockquotes with hanging indents,
+// links, and semantic status badges). When st.Color is false (non-TTY, pipes,
+// NO_COLOR, or --no-color), md is returned verbatim so piped agent/clipboard output
+// stays 100% pure canonical Markdown.
 func Markdown(md string, st Style) string {
 	if !st.Color || md == "" {
 		return md
 	}
 
+	width := markdownWidth(st)
 	hasTrailingNewline := strings.HasSuffix(md, "\n")
 	lines := strings.Split(strings.TrimSuffix(md, "\n"), "\n")
 	out := make([]string, 0, len(lines)+8)
@@ -26,7 +28,7 @@ func Markdown(md string, st Style) string {
 	for _, raw := range lines {
 		if fenceChar != 0 {
 			if isClosingFence(raw, fenceChar) {
-				out = append(out, "  "+st.Dim("╰"+strings.Repeat("─", DefaultRuleWidth-3)))
+				out = append(out, renderCodeFooter(st, width))
 				fenceChar = 0
 				fenceLang = ""
 				continue
@@ -37,13 +39,13 @@ func Markdown(md string, st Style) string {
 		if ch, lang, ok := parseOpeningFence(raw); ok {
 			fenceChar = ch
 			fenceLang = lang
-			out = append(out, renderCodeHeader(lang, st))
+			out = append(out, renderCodeHeader(lang, st, width))
 			continue
 		}
-		out = append(out, renderMarkdownLine(raw, st)...)
+		out = append(out, renderMarkdownLine(raw, st, width)...)
 	}
 	if fenceChar != 0 {
-		out = append(out, "  "+st.Dim("╰"+strings.Repeat("─", DefaultRuleWidth-3)))
+		out = append(out, renderCodeFooter(st, width))
 	}
 
 	res := strings.Join(out, "\n")
@@ -77,13 +79,17 @@ func isClosingFence(line string, fence byte) bool {
 	return true
 }
 
-func renderCodeHeader(lang string, st Style) string {
+func renderCodeHeader(lang string, st Style, width int) string {
 	if lang == "" {
-		return "  " + st.Dim("╭"+strings.Repeat("─", DefaultRuleWidth-3))
+		return "  " + st.Dim("╭"+strings.Repeat("─", max(3, width-3)))
 	}
 	label := st.Cyan(lang)
-	fill := max(3, DefaultRuleWidth-5-DisplayWidth(lang)-1)
+	fill := max(3, width-5-DisplayWidth(lang)-1)
 	return "  " + st.Dim("╭─ ") + label + " " + st.Dim(strings.Repeat("─", fill))
+}
+
+func renderCodeFooter(st Style, width int) string {
+	return "  " + st.Dim("╰"+strings.Repeat("─", max(3, width-3)))
 }
 
 func renderCodeLine(raw, lang string, st Style) string {
@@ -109,39 +115,40 @@ func renderCodeLine(raw, lang string, st Style) string {
 	return gutter + st.Dim(strings.ReplaceAll(raw, "\t", "    "))
 }
 
-func renderMarkdownLine(line string, st Style) []string {
+func renderMarkdownLine(line string, st Style, width int) []string {
 	if strings.TrimSpace(line) == "" {
 		return []string{""}
 	}
 	if title, ok := strings.CutPrefix(line, "# "); ok {
-		return renderH1(title, st)
+		return renderH1(title, st, width)
 	}
 	if title, ok := strings.CutPrefix(line, "## "); ok {
-		return []string{SectionDivider(st, st.Cyan("● "+renderInlineMarkdown(title, st)), "")}
+		return []string{renderSectionRule(st, st.Cyan("● "+renderInlineMarkdown(title, st)), width)}
 	}
 	if title, ok := strings.CutPrefix(line, "### "); ok {
-		return []string{"  " + st.Cyan("▸ ") + st.Bold(renderInlineMarkdown(title, st))}
+		return wrapStyledLines(renderBoldInline(strings.TrimSpace(title), st), "  "+st.Cyan("▸ "), "    ", width)
 	}
 	if strings.HasPrefix(line, "#### ") || strings.HasPrefix(line, "##### ") || strings.HasPrefix(line, "###### ") {
 		title := strings.TrimSpace(strings.TrimLeft(line, "#"))
-		return []string{"  " + st.Bold(renderInlineMarkdown(title, st))}
+		return wrapStyledLines(renderBoldInline(title, st), "  ", "  ", width)
 	}
 	if isHorizontalRule(line) {
-		return []string{"  " + st.Dim(strings.Repeat("─", DefaultRuleWidth-2))}
+		return []string{"  " + st.Dim(strings.Repeat("─", max(3, width-2)))}
 	}
 	if rest, ok := strings.CutPrefix(line, "> "); ok {
-		return []string{"  " + st.Cyan("│ ") + renderInlineMarkdown(rest, st)}
+		quotePrefix := "  " + st.Cyan("│ ")
+		return wrapStyledLines(renderInlineMarkdown(rest, st), quotePrefix, quotePrefix, width)
 	}
 	if strings.TrimSpace(line) == ">" {
 		return []string{"  " + st.Cyan("│")}
 	}
-	if rendered, ok := renderListLine(line, st); ok {
-		return []string{rendered}
+	if rendered, ok := renderListLines(line, st, width); ok {
+		return rendered
 	}
-	return []string{"  " + renderInlineMarkdown(line, st)}
+	return wrapStyledLines(renderInlineMarkdown(line, st), "  ", "  ", width)
 }
 
-func renderH1(title string, st Style) []string {
+func renderH1(title string, st Style, width int) []string {
 	title = strings.TrimSpace(title)
 	var head string
 	if left, right, ok := strings.Cut(title, ": "); ok && left != "" && right != "" {
@@ -149,8 +156,14 @@ func renderH1(title string, st Style) []string {
 	} else {
 		head = "  " + st.Bold(title)
 	}
-	rule := "  " + st.Dim(strings.Repeat("━", DefaultRuleWidth-2))
+	rule := "  " + st.Dim(strings.Repeat("━", max(3, width-2)))
 	return []string{head, rule}
+}
+
+func renderSectionRule(st Style, badge string, width int) string {
+	used := 3 + DisplayWidth(badge)
+	fill := max(3, width-used-1)
+	return st.Dim("── ") + badge + " " + st.Dim(strings.Repeat("─", fill))
 }
 
 func isHorizontalRule(line string) bool {
@@ -170,24 +183,27 @@ func isHorizontalRule(line string) bool {
 	return true
 }
 
-func renderListLine(line string, st Style) (string, bool) {
+func renderListLines(line string, st Style, width int) ([]string, bool) {
 	indent := len(line) - len(strings.TrimLeft(line, " "))
 	trimmed := line[indent:]
 
 	if rest, ok := cutBullet(trimmed); ok {
+		body := renderInlineMarkdown(rest, st)
 		if indent >= 2 {
-			return "    " + st.Dim("◦ ") + renderInlineMarkdown(rest, st), true
+			return wrapStyledLines(body, "    "+st.Dim("◦ "), "      ", width), true
 		}
-		return "  " + st.Dim("• ") + renderInlineMarkdown(rest, st), true
+		return wrapStyledLines(body, "  "+st.Dim("• "), "    ", width), true
 	}
 	if num, rest, ok := cutOrderedItem(trimmed); ok {
 		prefix := "  "
 		if indent >= 2 {
 			prefix = "    "
 		}
-		return prefix + st.Cyan(num+". ") + renderInlineMarkdown(rest, st), true
+		first := prefix + st.Cyan(num+". ")
+		cont := prefix + strings.Repeat(" ", len(num)+2)
+		return wrapStyledLines(renderInlineMarkdown(rest, st), first, cont, width), true
 	}
-	return "", false
+	return nil, false
 }
 
 func cutBullet(s string) (string, bool) {
@@ -261,12 +277,44 @@ func scanInlineBold(s string, i int, st Style) (next int, out string, ok bool) {
 		return 0, "", false
 	}
 	inner := s[i+2 : i+2+end]
-	if strings.HasPrefix(inner, "[") {
-		if linkEnd, linkOut, matched := scanInlineLink(inner, 0, st); matched && linkEnd == len(inner) {
-			return i + end + 4, linkOut, true
-		}
+	return i + end + 4, renderBoldInline(inner, st), true
+}
+
+// renderBoldInline styles bold text while preserving nested inline code and links
+// without leaking raw backticks or dropping bold weight after color resets.
+func renderBoldInline(inner string, st Style) string {
+	if !strings.ContainsAny(inner, "`[") {
+		return st.Bold(inner)
 	}
-	return i + end + 4, st.Bold(inner), true
+	var b strings.Builder
+	plainStart := 0
+	for i := 0; i < len(inner); {
+		if next, chunk, ok := scanNestedBoldToken(inner, i, st); ok {
+			if i > plainStart {
+				b.WriteString(st.Bold(inner[plainStart:i]))
+			}
+			b.WriteString(chunk)
+			i = next
+			plainStart = i
+			continue
+		}
+		i++
+	}
+	if plainStart < len(inner) {
+		b.WriteString(st.Bold(inner[plainStart:]))
+	}
+	return b.String()
+}
+
+func scanNestedBoldToken(s string, i int, st Style) (next int, out string, ok bool) {
+	switch s[i] {
+	case '`':
+		return scanInlineCode(s, i, st)
+	case '[':
+		return scanInlineLink(s, i, st)
+	default:
+		return 0, "", false
+	}
 }
 
 func scanInlineItalic(s string, i int, delim byte, st Style) (next int, out string, ok bool) {
@@ -298,7 +346,7 @@ func scanInlineLink(s string, i int, st Style) (next int, out string, ok bool) {
 	if urlEnd <= 0 {
 		return 0, "", false
 	}
-	label := s[i+1 : i+1+labelEnd]
+	label := strings.ReplaceAll(s[i+1:i+1+labelEnd], "`", "")
 	rawURL := s[urlStart : urlStart+urlEnd]
 	if strings.ContainsAny(rawURL, " \t\n") {
 		return 0, "", false
@@ -311,12 +359,14 @@ func scanInlineLink(s string, i int, st Style) (next int, out string, ok bool) {
 
 func styleCodeToken(code string, st Style) string {
 	switch code {
-	case "ACTION_REQUIRED", "CI_FAILED", "LIKELY_PR_REGRESSION", "FAILURE", "ERROR", "CONFLICTING":
+	case "ACTION_REQUIRED", "CI_FAILED", "LIKELY_PR_REGRESSION", "FAILURE", "ERROR", "CONFLICTING", "CLOSED":
 		return st.Red(code)
 	case "APPROVED_CI_FAIL", "UNKNOWN", "PENDING", "CHANGES_REQUESTED":
 		return st.Yellow(code)
 	case "APPROVED", "SUCCESS", "MERGEABLE":
 		return st.Green(code)
+	case "MERGED":
+		return st.Magenta(code)
 	default:
 		return st.Cyan(code)
 	}

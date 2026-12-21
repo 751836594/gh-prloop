@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Recognize `MERGED` and `CLOSED` PR states in `gh prloop pack` (both `author` and `reviewer` roles) and `gh prloop ci` — showing `MERGED`/`CLOSED` badges, omitting misleading `mergeable=UNKNOWN` / `ACTION_REQUIRED` push recommendations, surfacing post-commit maintainer notes under `## Recent Human Comments`, and skipping `--rerun-flakes` on already-merged or closed PRs.
+- Add adaptive terminal width detection (`TIOCGWINSZ` / `COLUMNS`) and ANSI-aware word wrapping with hanging indentation for prose paragraphs, blockquotes (`│ `), bullets, and ordered lists in TTY Markdown output (`pack` and `inbox --format md`), preventing mid-word line breaks, lost indentation, and rule overflow on narrow terminals.
+- Style nested inline code spans inside bold Markdown text (`**... `code` ...**`) without leaking raw backticks or dropping bold formatting.
+
 ## [0.6.1] - 2026-12-21
 
 ### Added

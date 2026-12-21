@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,6 +22,7 @@ const (
 type ciPRResult struct {
 	Ref       github.PRRef          `json:"-"`
 	PR        string                `json:"pr"`
+	State     string                `json:"state,omitempty"`
 	Title     string                `json:"title,omitempty"`
 	Review    string                `json:"review,omitempty"`
 	CIState   string                `json:"ciState,omitempty"`
@@ -191,6 +193,7 @@ func diagnoseSinglePR(ctx context.Context, svc githubService, ref github.PRRef, 
 	return ciPRResult{
 		Ref:       ref,
 		PR:        ref.String(),
+		State:     strings.ToUpper(strings.TrimSpace(pr.State)),
 		Title:     pr.Title,
 		Review:    triage.EffectiveReviewDecision(pr, viewer, botFilter),
 		CIState:   pr.CIState,
@@ -299,6 +302,9 @@ func (a *app) renderCIDiagnosis(res ciPRResult, st render.Style, tr i18n.Bundle)
 		lbl.CI, render.Fallback(res.CIState, "UNKNOWN"),
 		lbl.Files, res.Files,
 	)
+	if res.State == "MERGED" || res.State == "CLOSED" {
+		metaLine = fmt.Sprintf("%s: %s  ·  %s", lbl.State, tr.PRStateLabel(res.State), metaLine)
+	}
 	cardLines := []string{render.TruncateWidth(res.Title, render.DefaultRuleWidth-3), st.Dim(metaLine)}
 	a.outstr(render.HeaderCardLines(st, "gh-prloop ci", res.PR, cardLines))
 	a.outln()

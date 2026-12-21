@@ -205,3 +205,46 @@ func TestRenderMarkdownReviewerDemotesHeadings(t *testing.T) {
 		t.Fatalf("embedded ## Overview should be demoted:\n%s", out)
 	}
 }
+
+func TestRenderMarkdownMergedAndClosedPR(t *testing.T) {
+	merged := RenderMarkdown(triage.TriagedPR{
+		PR: github.PullRequest{
+			Repo:      "wader/fq",
+			Number:    1494,
+			State:     "MERGED",
+			Title:     "pcapng: fix section length",
+			Mergeable: "UNKNOWN",
+			CIState:   "SUCCESS",
+		},
+		Bucket: triage.BucketActionRequired,
+		Reason: "new comment from @wader",
+		UnaddressedFeedback: []triage.HumanEvent{
+			{Author: "wader", Kind: "comment", Body: "Thanks! for future PRs include repro notes."},
+		},
+	}, Options{})
+	for _, want := range []string{
+		"- **Status**: `MERGED` (review=`NONE`, ci=`SUCCESS`)",
+		"PR is already merged (1 post-commit human comment(s) below for reference)",
+		"## Recent Human Comments (Bot Noise Filtered)",
+		"This PR is already merged; no further commits, pushes, or reviews are needed.",
+		"Review any post-merge maintainer note(s) above for future PRs.",
+	} {
+		if !strings.Contains(merged, want) {
+			t.Fatalf("merged pack missing %q:\n%s", want, merged)
+		}
+	}
+	for _, unwanted := range []string{"ACTION_REQUIRED", "mergeable=", "Unaddressed Human Feedback", "Push the commit(s)"} {
+		if strings.Contains(merged, unwanted) {
+			t.Fatalf("merged pack should not contain %q:\n%s", unwanted, merged)
+		}
+	}
+
+	closed := RenderMarkdown(triage.TriagedPR{
+		PR:     github.PullRequest{Repo: "o/r", Number: 5, State: "CLOSED", Title: "wip", Mergeable: "UNKNOWN", CIState: "FAILURE"},
+		Bucket: triage.BucketCIFailed,
+		Reason: "1 CI check(s) failing",
+	}, Options{Role: triage.RoleReviewer})
+	if !strings.Contains(closed, "- **Status**: `CLOSED`") || !strings.Contains(closed, "This PR is closed; confirm whether a follow-up PR is needed") {
+		t.Fatalf("unexpected closed PR pack output:\n%s", closed)
+	}
+}
