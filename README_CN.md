@@ -17,6 +17,8 @@
 - **防误伤 Approved PR**：单独拆分 `APPROVED_CI_FAIL` 分组，防止因为一个外部 Flake 盲目强推冲掉已有 Approval。
 - **Agent 友好打包器**：`gh prloop pack owner/repo#123 | claude -p -`，剔除全部 Bot 垃圾信息，只保留核心行内评审线程、失败 CI 日志与可选 diff。
 
+![gh-prloop 终端工作流演示：Bot 降噪分诊、CI Flake 诊断与 Coding Agent 上下文打包](docs/demo.svg)
+
 ---
 
 ## 安装
