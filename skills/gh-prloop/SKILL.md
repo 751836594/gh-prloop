@@ -38,6 +38,7 @@ gh prloop inbox --verbose
 Use targeted flags when the user mentions a specific repo, bucket, has a large PR backlog (100+ open PRs), or wants structured output:
 
 ```bash
+gh prloop inbox --changes                         # Show changes since the previous snapshot (merged, feedback, conflicts)
 gh prloop inbox --repo owner/a,owner/b --verbose  # Fast server-side multi-repo GitHub search
 gh prloop inbox --cache 60s --verbose             # Reuse local PR snapshot across consecutive bucket checks
 gh prloop inbox --limit 50 --verbose              # Fast triage of the 50 most recently updated PRs
@@ -114,7 +115,7 @@ Persistent defaults can be configured in `~/.config/gh-prloop/config.json` (or `
 
 ## 3. Safety Rules
 
-- `gh prloop` commands are strictly read-only on GitHub (`ack` writes only local `~/.config/gh-prloop/state.json`; optional `--cache` / `cacheTTL` writes only local `~/.config/gh-prloop/inbox-cache.json`).
+- `gh prloop` commands are strictly read-only on GitHub (local files under `~/.config/gh-prloop/` are written only on opt-in: `state.json` via `ack`, `inbox-cache.json` via `--cache`/`cacheTTL`, and `snapshot.json` via `--changes`).
 - Never push commits, force-push, close PRs, merge PRs, or post GitHub comments without explicit user approval.
 - Before committing in any fresh or temporary clone of a PR repository, inspect the PR's existing commit author (`git log -1 --format='%an <%ae>'`) and set repo-local `user.name` / `user.email` to match so personal or corporate global Git emails are never accidentally leaked into public open-source PRs.
 - Never print, echo, or serialize GitHub tokens or `Authorization` headers.

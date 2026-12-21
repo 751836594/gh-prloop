@@ -300,6 +300,7 @@ Commands:
 
 Examples:
   gh prloop                                  # Show actionable open PRs
+  gh prloop inbox --changes                  # Show what changed since the last snapshot (merged, feedback, conflicts)
   gh prloop inbox --all --verbose            # Show every bucket with full feedback previews
   gh prloop ci                               # Diagnose current branch's PR
   gh prloop ci owner/repo#123 owner/repo#456 # Diagnose one or more PRs concurrently
