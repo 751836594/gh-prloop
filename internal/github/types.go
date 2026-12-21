@@ -8,13 +8,17 @@ type Author struct {
 }
 
 type Comment struct {
-	Author    *Author   `json:"author"`
-	CreatedAt time.Time `json:"createdAt"`
-	Body      string    `json:"body"`
-	DiffHunk  string    `json:"diffHunk,omitempty"`
+	DatabaseID int64     `json:"databaseId,omitempty"`
+	URL        string    `json:"url,omitempty"`
+	Author     *Author   `json:"author"`
+	CreatedAt  time.Time `json:"createdAt"`
+	Body       string    `json:"body"`
+	DiffHunk   string    `json:"diffHunk,omitempty"`
 }
 
 type Review struct {
+	DatabaseID  int64     `json:"databaseId,omitempty"`
+	URL         string    `json:"url,omitempty"`
 	Author      *Author   `json:"author"`
 	State       string    `json:"state"`
 	SubmittedAt time.Time `json:"submittedAt"`

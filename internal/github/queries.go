@@ -196,6 +196,8 @@ query($owner: String!, $repo: String!, $num: Int!) {
       }
       comments(last: 30) {
         nodes {
+          databaseId
+          url
           author { login __typename }
           createdAt
           body
@@ -203,6 +205,8 @@ query($owner: String!, $repo: String!, $num: Int!) {
       }
       reviews(last: 30) {
         nodes {
+          databaseId
+          url
           author { login __typename }
           state
           submittedAt
@@ -217,6 +221,8 @@ query($owner: String!, $repo: String!, $num: Int!) {
           line
           comments(last: 10) {
             nodes {
+              databaseId
+              url
               author { login __typename }
               createdAt
               body

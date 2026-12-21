@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/751836594/gh-prloop/internal/render"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
@@ -1098,4 +1099,14 @@ func (b Bundle) CIRerunUntouchedNote(untouched int) string {
 		return fmt.Sprintf("已保留 %d 项疑似回归 / 待排查检查未重跑（--rerun-flakes 仅作用于偶发波动）。", untouched)
 	}
 	return fmt.Sprintf("Left %d regression/unknown check(s) untouched (--rerun-flakes targets flakes only).", untouched)
+}
+
+// PackCopied formats the confirmation line printed by `gh prloop pack --copy`.
+func (b Bundle) PackCopied(ref, kind string, byteCount, estTokens int) string {
+	bytesFmt := render.FormatIntCommas(byteCount)
+	tokensFmt := render.FormatIntCommas(estTokens)
+	if b.IsZH() {
+		return fmt.Sprintf("已将 %s 的原始 %s 上下文复制到剪贴板（%s 字节 · 约 %s tokens）。", ref, kind, bytesFmt, tokensFmt)
+	}
+	return fmt.Sprintf("Copied %s raw %s bundle to clipboard (%s bytes · ~%s tokens).", ref, kind, bytesFmt, tokensFmt)
 }
