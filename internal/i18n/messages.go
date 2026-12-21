@@ -859,3 +859,73 @@ func (b Bundle) WatchNotifyTitle() string {
 	}
 	return "gh-prloop PR update"
 }
+
+// MarkdownLabels holds localized labels for `inbox --format md` reports.
+type MarkdownLabels struct {
+	Updated       string
+	Window        string
+	Changes       string
+	Queue         string
+	Reason        string
+	LatestComment string
+}
+
+// Markdown returns localized field labels for Markdown summary exports.
+func (b Bundle) Markdown() MarkdownLabels {
+	if b.IsZH() {
+		return MarkdownLabels{
+			Updated:       "更新时间",
+			Window:        "对比窗口",
+			Changes:       "变更汇总",
+			Queue:         "当前队列",
+			Reason:        "状态",
+			LatestComment: "最新反馈",
+		}
+	}
+	return MarkdownLabels{
+		Updated:       "Updated",
+		Window:        "Window",
+		Changes:       "Changes",
+		Queue:         "Current queue",
+		Reason:        "Reason",
+		LatestComment: "Latest feedback",
+	}
+}
+
+// InboxMarkdownTitle returns the top-level heading for `inbox --format md`.
+func (b Bundle) InboxMarkdownTitle(role triage.Role, viewer string) string {
+	if role == triage.RoleReviewer {
+		if b.IsZH() {
+			return fmt.Sprintf("待评审 PR 摘要（@%s）", viewer)
+		}
+		return fmt.Sprintf("PR Review Queue (@%s)", viewer)
+	}
+	if b.IsZH() {
+		return fmt.Sprintf("PR 进展摘要（@%s）", viewer)
+	}
+	return fmt.Sprintf("PR Status Summary (@%s)", viewer)
+}
+
+// ChangesMarkdownTitle returns the top-level heading for `inbox --changes --format md`.
+func (b Bundle) ChangesMarkdownTitle(role triage.Role, viewer string) string {
+	if role == triage.RoleReviewer {
+		if b.IsZH() {
+			return fmt.Sprintf("待评审 PR 增量摘要（@%s）", viewer)
+		}
+		return fmt.Sprintf("PR Review Changes Summary (@%s)", viewer)
+	}
+	if b.IsZH() {
+		return fmt.Sprintf("PR 增量进展摘要（@%s）", viewer)
+	}
+	return fmt.Sprintf("PR Changes Summary (@%s)", viewer)
+}
+
+// ChangesMarkdownWindow formats the comparison time range for `inbox --changes --format md`.
+func (b Bundle) ChangesMarkdownWindow(prevAt, currAt time.Time, since string) string {
+	prevStr := prevAt.UTC().Format("2006-01-02 15:04 UTC")
+	currStr := currAt.UTC().Format("2006-01-02 15:04 UTC")
+	if b.IsZH() {
+		return fmt.Sprintf("%s → %s（对比 %s前）", prevStr, currStr, since)
+	}
+	return fmt.Sprintf("%s → %s (vs %s ago)", prevStr, currStr, since)
+}

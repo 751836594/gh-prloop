@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Add `--format text|md|json` to `gh prloop inbox` (and `inbox --changes --format md`) to export paste-ready English or Chinese Markdown status and incremental progress summaries for standups, weekly reports, and retrospectives.
+
 ## [0.5.2] - 2026-12-21
 
 ### Changed
