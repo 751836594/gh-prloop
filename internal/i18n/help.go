@@ -144,6 +144,8 @@ var commandSpecs = []CommandSpec{
 			{Name: "anchors", IsBool: true, DescEN: "Attach matching diff snippets for file:line comment references (default true)", DescZH: "自动提取评论中 file:line 锚点对应的 diff 代码片段（默认 true）"},
 			{Name: "include-bots", IsBool: true, DescEN: "Include automated bot comments and reviews", DescZH: "包含自动化机器人评论与评审"},
 			{Name: "ignore-bots", ValueHintEN: "logins", ValueHintZH: "账号列表", DescEN: "Comma-separated extra bot logins to ignore", DescZH: "额外忽略的机器人账号（逗号分隔）"},
+			{Name: "raw", IsBool: true, DescEN: "Output raw unstyled Markdown even in an interactive terminal", DescZH: "在交互式终端中也输出原始未着色 Markdown"},
+			{Name: "no-color", IsBool: true, DescEN: "Disable ANSI terminal styling (outputs raw Markdown)", DescZH: "禁用终端彩色排版（输出原始 Markdown）"},
 		},
 		ExamplesEN: []string{
 			"gh prloop pack | pbcopy",

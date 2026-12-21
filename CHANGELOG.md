@@ -8,7 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Add zero-dependency interactive TTY Markdown renderer (`internal/render/markdown.go`) for `gh prloop pack` and `gh prloop inbox --format md` (styled headings, hairline section dividers, framed colorized `diff` blocks with 4-space tab alignment, green/red `(+add/-del)` stats, and semantic status badges) while preserving 100% pure canonical Markdown on pipes/non-TTY and adding `--raw` / `--no-color` to `pack`.
 - Publish official Homebrew Tap (`brew install 751836594/tap/gh-prloop`) with automated formula updates wired into `.github/workflows/release.yml` and `make sync-homebrew`.
+
+### Fixed
+- Omit misleading `(+0/-0)` line counts on binary or zero-line-change files in `gh prloop pack` `## Changed Files`, unify `Head Commit` timestamps to `YYYY-MM-DD HH:MM UTC`, and add consistent blank lines after `##` Markdown headings.
 
 ## [0.6.0] - 2026-12-21
 

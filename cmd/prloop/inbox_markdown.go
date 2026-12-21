@@ -71,18 +71,20 @@ func (a *app) renderInboxMarkdown(
 	showAll, verbose, fromCache bool,
 	cacheAge time.Duration,
 	bucketFilter map[triage.Bucket]struct{},
+	st render.Style,
 	tr i18n.Bundle,
 ) {
 	counts, grouped, ackedCount := groupTriagedPRs(triaged)
 	lbl := tr.Markdown()
+	var sb strings.Builder
 
-	a.outf("# %s\n\n", tr.InboxMarkdownTitle(role, viewer))
+	fmt.Fprintf(&sb, "# %s\n\n", tr.InboxMarkdownTitle(role, viewer))
 	meta := fmt.Sprintf("%s: %s · %s", lbl.Updated, a.now().UTC().Format("2006-01-02 15:04 UTC"), tr.OpenPRsCount(len(triaged)))
 	if fromCache {
 		meta += " · " + tr.CacheMeta(cacheAge)
 	}
-	a.outf("> %s\n", meta)
-	a.outf("> %s: %s\n\n", lbl.Queue, formatMarkdownQueueSummary(counts, tr))
+	fmt.Fprintf(&sb, "> %s\n", meta)
+	fmt.Fprintf(&sb, "> %s: %s\n\n", lbl.Queue, formatMarkdownQueueSummary(counts, tr))
 
 	shown := 0
 	for _, b := range inboxBucketsToShow(showAll, bucketFilter) {
@@ -91,18 +93,20 @@ func (a *app) renderInboxMarkdown(
 			continue
 		}
 		secTitle, _ := tr.BucketHeadingForRole(role, b)
-		a.outf("## %s (%d)\n\n", secTitle, len(items))
+		fmt.Fprintf(&sb, "## %s (%d)\n\n", secTitle, len(items))
 		for _, item := range items {
 			shown++
-			a.renderInboxMarkdownItem(role, b, item, ackState, verbose, lbl, tr)
+			writeInboxMarkdownItem(&sb, role, b, item, ackState, verbose, lbl, tr)
 		}
-		a.outln()
+		sb.WriteByte('\n')
 	}
 
-	a.renderInboxMarkdownFooter(role, shown, len(triaged), ackedCount, showAll, len(bucketFilter) > 0, tr)
+	writeInboxMarkdownFooter(&sb, role, shown, len(triaged), ackedCount, showAll, len(bucketFilter) > 0, tr)
+	a.outstr(render.Markdown(sb.String(), st))
 }
 
-func (a *app) renderInboxMarkdownItem(
+func writeInboxMarkdownItem(
+	sb *strings.Builder,
 	role triage.Role,
 	b triage.Bucket,
 	item triage.TriagedPR,
@@ -119,7 +123,8 @@ func (a *app) renderInboxMarkdownItem(
 	if role == triage.RoleReviewer && pr.Author != "" {
 		line += " (@" + pr.Author + ")"
 	}
-	a.outln(line)
+	sb.WriteString(line)
+	sb.WriteByte('\n')
 
 	if role != triage.RoleReviewer && (b == triage.BucketWaitingReview || b == triage.BucketApproved) {
 		return
@@ -131,7 +136,7 @@ func (a *app) renderInboxMarkdownItem(
 			reason += " · \"" + cleanMarkdownInline(note) + "\""
 		}
 	}
-	a.outf("  - %s: %s\n", lbl.Reason, cleanMarkdownInline(reason))
+	fmt.Fprintf(sb, "  - %s: %s\n", lbl.Reason, cleanMarkdownInline(reason))
 
 	if b != triage.BucketActionRequired || len(item.UnaddressedFeedback) == 0 {
 		return
@@ -140,29 +145,30 @@ func (a *app) renderInboxMarkdownItem(
 		for i, ev := range item.UnaddressedFeedback {
 			header := tr.VerboseEventHeader(ev, i, len(item.UnaddressedFeedback))
 			lines := formatVerboseLines(ev.Body, verboseFeedbackMaxLines, verboseFeedbackMaxRunes)
-			a.outf("  - %s %s\n", header, cleanMarkdownInline(strings.Join(lines, " ")))
+			fmt.Fprintf(sb, "  - %s %s\n", header, cleanMarkdownInline(strings.Join(lines, " ")))
 		}
 		return
 	}
 	latest := item.UnaddressedFeedback[len(item.UnaddressedFeedback)-1]
 	preview := render.TruncateWidth(cleanMarkdownInline(latest.Body), markdownFeedbackPreviewWidth)
-	a.outf("  - %s (@%s): %q\n", lbl.LatestComment, latest.Author, preview)
+	fmt.Fprintf(sb, "  - %s (@%s): %q\n", lbl.LatestComment, latest.Author, preview)
 }
 
-func (a *app) renderInboxMarkdownFooter(role triage.Role, shown, total, ackedCount int, showAll, filtered bool, tr i18n.Bundle) {
+func writeInboxMarkdownFooter(sb *strings.Builder, role triage.Role, shown, total, ackedCount int, showAll, filtered bool, tr i18n.Bundle) {
 	if shown == 0 {
-		a.outln(tr.InboxEmptyMessageForRole(role, total, filtered))
+		sb.WriteString(tr.InboxEmptyMessageForRole(role, total, filtered))
+		sb.WriteByte('\n')
 		if tip := tr.InboxEmptyTip(total, ackedCount, showAll, filtered); tip != "" {
-			a.outf("\n_%s_\n", tip)
+			fmt.Fprintf(sb, "\n_%s_\n", tip)
 		}
 		return
 	}
 	if !showAll && !filtered && total > shown {
-		a.outf("_%s_\n", tr.InboxHiddenFooter(total-shown, ackedCount))
+		fmt.Fprintf(sb, "_%s_\n", tr.InboxHiddenFooter(total-shown, ackedCount))
 		return
 	}
 	if (showAll || filtered) && ackedCount > 0 {
-		a.outf("_%s_\n", tr.InboxAckedFooter(ackedCount))
+		fmt.Fprintf(sb, "_%s_\n", tr.InboxAckedFooter(ackedCount))
 	}
 }
 
@@ -173,6 +179,7 @@ func (a *app) renderInboxDeltaMarkdown(
 	triaged []triage.TriagedPR,
 	fromCache bool,
 	cacheAge time.Duration,
+	st render.Style,
 	tr i18n.Bundle,
 ) {
 	counts, _, _ := groupTriagedPRs(triaged)
@@ -181,18 +188,21 @@ func (a *app) renderInboxDeltaMarkdown(
 	if fromCache {
 		cacheNote = tr.CacheMeta(cacheAge)
 	}
+	var sb strings.Builder
 
-	a.outf("# %s\n\n", tr.ChangesMarkdownTitle(role, viewer))
+	fmt.Fprintf(&sb, "# %s\n\n", tr.ChangesMarkdownTitle(role, viewer))
 	if delta.Baseline {
 		meta := fmt.Sprintf("%s: %s · %s", lbl.Updated, delta.CurrentAt.UTC().Format("2006-01-02 15:04 UTC"), tr.OpenPRsCount(delta.CurrentOpen))
 		if cacheNote != "" {
 			meta += " · " + cacheNote
 		}
-		a.outf("> %s\n", meta)
-		a.outf("> %s: %s\n\n", lbl.Queue, formatMarkdownQueueSummary(counts, tr))
+		fmt.Fprintf(&sb, "> %s\n", meta)
+		fmt.Fprintf(&sb, "> %s: %s\n\n", lbl.Queue, formatMarkdownQueueSummary(counts, tr))
 		msg, tip := tr.ChangesBaselineSaved(delta.CurrentOpen)
-		a.outln(msg)
-		a.outf("\n_%s_\n", tip)
+		sb.WriteString(msg)
+		sb.WriteByte('\n')
+		fmt.Fprintf(&sb, "\n_%s_\n", tip)
+		a.outstr(render.Markdown(sb.String(), st))
 		return
 	}
 
@@ -200,12 +210,14 @@ func (a *app) renderInboxDeltaMarkdown(
 	for _, ch := range delta.Changes {
 		grouped[ch.Kind] = append(grouped[ch.Kind], ch)
 	}
-	a.outf("> %s\n", formatDeltaMarkdownWindow(lbl.Window, delta, cacheNote, tr))
-	a.outf("> %s: %s\n", lbl.Changes, formatDeltaMarkdownSummary(grouped, tr))
-	a.outf("> %s: %s\n\n", lbl.Queue, formatMarkdownQueueSummary(counts, tr))
+	fmt.Fprintf(&sb, "> %s\n", formatDeltaMarkdownWindow(lbl.Window, delta, cacheNote, tr))
+	fmt.Fprintf(&sb, "> %s: %s\n", lbl.Changes, formatDeltaMarkdownSummary(grouped, tr))
+	fmt.Fprintf(&sb, "> %s: %s\n\n", lbl.Queue, formatMarkdownQueueSummary(counts, tr))
 
 	if len(delta.Changes) == 0 {
-		a.outln(tr.ChangesNone())
+		sb.WriteString(tr.ChangesNone())
+		sb.WriteByte('\n')
+		a.outstr(render.Markdown(sb.String(), st))
 		return
 	}
 
@@ -224,12 +236,14 @@ func (a *app) renderInboxDeltaMarkdown(
 			continue
 		}
 		secTitle, _ := tr.DeltaHeading(kind)
-		a.outf("## %s (%d)\n\n", secTitle, len(items))
+		fmt.Fprintf(&sb, "## %s (%d)\n\n", secTitle, len(items))
 		for _, ch := range items {
-			a.outln(formatDeltaMarkdownItem(ch, tr))
+			sb.WriteString(formatDeltaMarkdownItem(ch, tr))
+			sb.WriteByte('\n')
 		}
-		a.outln()
+		sb.WriteByte('\n')
 	}
+	a.outstr(render.Markdown(sb.String(), st))
 }
 
 func formatDeltaMarkdownWindow(label string, delta triage.InboxDelta, cacheNote string, tr i18n.Bundle) string {

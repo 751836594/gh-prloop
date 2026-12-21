@@ -42,7 +42,7 @@ func (a *app) runInboxChanges(
 	case inboxFormatJSON:
 		return a.writeJSON(delta)
 	case inboxFormatMarkdown:
-		a.renderInboxDeltaMarkdown(role, fetched.viewer, delta, triaged, fetched.fromCache, fetched.cacheAge, tr)
+		a.renderInboxDeltaMarkdown(role, fetched.viewer, delta, triaged, fetched.fromCache, fetched.cacheAge, a.style(noColor), tr)
 		return 0
 	default:
 		a.renderInboxDelta(tr.ChangesTitle(role), fetched.viewer, delta, fetched.fromCache, fetched.cacheAge, render.NewStyleFor(a.stdout, noColor), tr)

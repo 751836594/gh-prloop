@@ -7,6 +7,7 @@ import (
 
 	"github.com/751836594/gh-prloop/internal/github"
 	"github.com/751836594/gh-prloop/internal/pack"
+	"github.com/751836594/gh-prloop/internal/render"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
@@ -23,6 +24,8 @@ func (a *app) runPack(ctx context.Context, args []string) int {
 	includeAnchors := fs.Bool("anchors", true, "Attach matching diff snippets for file:line references in unaddressed comments")
 	includeBots := fs.Bool("include-bots", false, "Include automated bot comments/reviews")
 	extraBots := fs.String("ignore-bots", "", "Comma-separated extra bot logins to ignore")
+	rawOut := fs.Bool("raw", false, "Output raw unstyled Markdown even in an interactive terminal")
+	noColor := fs.Bool("no-color", false, "Disable ANSI terminal styling (outputs raw Markdown)")
 	if handled, code := a.parseSubcommandFlags(fs, "pack", args, true); handled {
 		return code
 	}
@@ -58,7 +61,11 @@ func (a *app) runPack(ctx context.Context, args []string) int {
 	botFilter := triage.NewBotFilter(*includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(*extraBots)))
 	item := classifyForPack(role, pr, viewer, botFilter)
 	opts := a.buildPackOptions(ctx, svc, ref, item, role, *includeCI, wantDiff, *includeAnchors, effectiveMaxDiff, fileFilters)
-	a.outstr(pack.RenderMarkdown(item, opts))
+	md := pack.RenderMarkdown(item, opts)
+	if !*rawOut {
+		md = render.Markdown(md, a.style(*noColor))
+	}
+	a.outstr(md)
 	return 0
 }
 
