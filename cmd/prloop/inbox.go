@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/751836594/gh-prloop/internal/config"
+	"github.com/751836594/gh-prloop/internal/github"
 	"github.com/751836594/gh-prloop/internal/render"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
@@ -17,12 +18,24 @@ const (
 	verboseFeedbackMaxRunes = 480
 )
 
+var allBucketsOrdered = []triage.Bucket{
+	triage.BucketActionRequired,
+	triage.BucketConflicting,
+	triage.BucketCIFailed,
+	triage.BucketApprovedCIFail,
+	triage.BucketApproved,
+	triage.BucketAwaitingReReview,
+	triage.BucketWaitingReview,
+}
+
 func (a *app) runInbox(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("inbox", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
 	repoFilter := fs.String("repo", "", "Filter to a single repository (owner/repo)")
 	limit := fs.Int("limit", 0, "Max open PRs to fetch (0 = all)")
 	showAll := fs.Bool("all", false, "Show all buckets (default shows actionable + approved-with-CI-fail)")
+	bucketArg := fs.String("bucket", "", "Comma-separated buckets to show (e.g. ACTION_REQUIRED,CI_FAILED)")
+	noDrafts := fs.Bool("no-drafts", false, "Exclude draft PRs from inbox results")
 	verbose := fs.Bool("verbose", false, "Show full unaddressed feedback bodies for ACTION_REQUIRED PRs")
 	noAcks := fs.Bool("no-acks", false, "Ignore local acknowledgments saved by `gh prloop ack`")
 	includeBots := fs.Bool("include-bots", false, "Do not filter out automated bot comments/reviews")
@@ -34,6 +47,12 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 	}
 	if fs.NArg() > 0 {
 		a.errf("unexpected argument %q (use --repo owner/repo to filter)\n", fs.Arg(0))
+		return 2
+	}
+
+	bucketFilter, err := parseBucketFilter(*bucketArg)
+	if err != nil {
+		a.errf("error: %v\n", err)
 		return 2
 	}
 
@@ -54,18 +73,30 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		return 1
 	}
 
+	cfg := a.loadConfig()
+	excludeDrafts := cfg.ExcludeDrafts
+	if flagProvided(fs, "no-drafts") {
+		excludeDrafts = *noDrafts
+	}
+	if excludeDrafts {
+		prs = filterNonDrafts(prs)
+	}
+
 	var acks map[string]time.Time
 	if !*noAcks {
 		acks = a.loadAcks()
 	}
 
-	filter := triage.NewBotFilter(*includeBots, splitCSV(*extraBots))
+	filter := triage.NewBotFilter(*includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(*extraBots)))
 	triaged := triage.TriageAllWithAcks(prs, viewer, filter, acks)
 	if *jsonOut {
+		if len(bucketFilter) > 0 {
+			triaged = filterTriagedByBuckets(triaged, bucketFilter)
+		}
 		return a.writeJSON(triaged)
 	}
 
-	a.renderInbox(viewer, triaged, *showAll, *verbose, render.NewStyleFor(a.stdout, *noColor))
+	a.renderInbox(viewer, triaged, *showAll, *verbose, bucketFilter, render.NewStyleFor(a.stdout, *noColor))
 	return 0
 }
 
@@ -85,7 +116,13 @@ func (a *app) loadAcks() map[string]time.Time {
 	return st.Acks
 }
 
-func (a *app) renderInbox(viewer string, triaged []triage.TriagedPR, showAll, verbose bool, st render.Style) {
+func (a *app) renderInbox(
+	viewer string,
+	triaged []triage.TriagedPR,
+	showAll, verbose bool,
+	bucketFilter map[triage.Bucket]struct{},
+	st render.Style,
+) {
 	counts := map[triage.Bucket]int{}
 	grouped := map[triage.Bucket][]triage.TriagedPR{}
 	for _, item := range triaged {
@@ -105,7 +142,7 @@ func (a *app) renderInbox(viewer string, triaged []triage.TriagedPR, showAll, ve
 	)
 
 	shown := 0
-	for _, b := range inboxBucketsToShow(showAll) {
+	for _, b := range inboxBucketsToShow(showAll, bucketFilter) {
 		items := grouped[b]
 		if len(items) == 0 {
 			continue
@@ -118,7 +155,7 @@ func (a *app) renderInbox(viewer string, triaged []triage.TriagedPR, showAll, ve
 		a.outln()
 	}
 
-	a.renderInboxFooter(shown, len(triaged), showAll, st)
+	a.renderInboxFooter(shown, len(triaged), showAll, len(bucketFilter) > 0, st)
 }
 
 func (a *app) renderInboxItem(b triage.Bucket, item triage.TriagedPR, verbose bool, st render.Style) {
@@ -177,20 +214,33 @@ func formatVerboseLines(body string, maxLines, maxRunes int) []string {
 	return out
 }
 
-func (a *app) renderInboxFooter(shown, total int, showAll bool, st render.Style) {
+func (a *app) renderInboxFooter(shown, total int, showAll, filtered bool, st render.Style) {
 	if shown == 0 {
+		if filtered {
+			a.outln(st.Dim("No PRs matched the selected --bucket filter."))
+			return
+		}
 		a.outln(st.Green("Inbox zero! No PRs require immediate action."))
 		if !showAll && total > 0 {
 			a.outln(st.Dim("Tip: run `gh prloop inbox --all` to view approved and waiting PRs."))
 		}
 		return
 	}
-	if !showAll && total > shown {
+	if !showAll && !filtered && total > shown {
 		a.outln(st.Dim(fmt.Sprintf("(%d approved / awaiting-review PRs hidden; pass --all to view)", total-shown)))
 	}
 }
 
-func inboxBucketsToShow(showAll bool) []triage.Bucket {
+func inboxBucketsToShow(showAll bool, filter map[triage.Bucket]struct{}) []triage.Bucket {
+	if len(filter) > 0 {
+		out := make([]triage.Bucket, 0, len(filter))
+		for _, b := range allBucketsOrdered {
+			if _, ok := filter[b]; ok {
+				out = append(out, b)
+			}
+		}
+		return out
+	}
 	buckets := []triage.Bucket{
 		triage.BucketActionRequired,
 		triage.BucketConflicting,
@@ -201,6 +251,49 @@ func inboxBucketsToShow(showAll bool) []triage.Bucket {
 		buckets = append(buckets, triage.BucketApproved, triage.BucketAwaitingReReview, triage.BucketWaitingReview)
 	}
 	return buckets
+}
+
+func parseBucketFilter(raw string) (map[triage.Bucket]struct{}, error) {
+	parts := splitCSV(raw)
+	if len(parts) == 0 {
+		return nil, nil
+	}
+	valid := make(map[triage.Bucket]struct{}, len(allBucketsOrdered))
+	for _, b := range allBucketsOrdered {
+		valid[b] = struct{}{}
+	}
+	out := make(map[triage.Bucket]struct{}, len(parts))
+	for _, p := range parts {
+		b := triage.Bucket(strings.ToUpper(strings.TrimSpace(p)))
+		if b == "" {
+			continue
+		}
+		if _, ok := valid[b]; !ok {
+			return nil, fmt.Errorf("unknown bucket %q (valid: ACTION_REQUIRED, CONFLICTING, CI_FAILED, APPROVED_CI_FAIL, APPROVED, AWAITING_RE_REVIEW, WAITING_REVIEW)", p)
+		}
+		out[b] = struct{}{}
+	}
+	return out, nil
+}
+
+func filterNonDrafts(prs []github.PullRequest) []github.PullRequest {
+	out := make([]github.PullRequest, 0, len(prs))
+	for _, pr := range prs {
+		if !pr.IsDraft {
+			out = append(out, pr)
+		}
+	}
+	return out
+}
+
+func filterTriagedByBuckets(items []triage.TriagedPR, allowed map[triage.Bucket]struct{}) []triage.TriagedPR {
+	out := make([]triage.TriagedPR, 0, len(items))
+	for _, item := range items {
+		if _, ok := allowed[item.Bucket]; ok {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func splitCSV(raw string) []string {

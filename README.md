@@ -42,6 +42,7 @@ Authentication uses `GH_TOKEN`, `GITHUB_TOKEN`, or automatically falls back to y
 gh prloop                    # Show only actionable PRs + approved-with-CI-fail warnings
 gh prloop inbox --all        # Show every bucket including waiting/approved PRs
 gh prloop inbox --verbose    # Show full unaddressed feedback bodies for ACTION_REQUIRED PRs
+gh prloop inbox --no-drafts --bucket ACTION_REQUIRED,CI_FAILED
 gh prloop inbox --repo owner/repo --limit 20
 gh prloop inbox --ignore-bots custom-ci-bot --json
 ```
@@ -109,7 +110,17 @@ gh prloop stats
 gh prloop stats --json
 ```
 
-Run `gh prloop <command> --help` to see all flags (`--no-color`, `--verbose`, `--no-acks`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--max-diff-lines`, etc.).
+Run `gh prloop <command> --help` to see all flags (`--no-color`, `--verbose`, `--no-acks`, `--no-drafts`, `--bucket`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--max-diff-lines`, etc.).
+
+### Optional configuration (`~/.config/gh-prloop/config.json`)
+Set persistent defaults (overridden by CLI flags and configurable via `GH_PRLOOP_CONFIG_DIR` or `XDG_CONFIG_HOME`):
+```json
+{
+  "ignoreBots": ["custom-ci-bot"],
+  "excludeDrafts": false,
+  "maxDiffLines": 400
+}
+```
 
 ---
 

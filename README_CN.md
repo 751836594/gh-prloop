@@ -42,6 +42,7 @@ go install github.com/751836594/gh-prloop@latest
 gh prloop                    # 默认只展示需要关注的 PR（含 APPROVED_CI_FAIL 提醒）
 gh prloop inbox --all        # 展示全部分组（含纯等待 Review 与已 Approved）
 gh prloop inbox --verbose    # 展开展示 ACTION_REQUIRED PR 的完整未处理反馈正文
+gh prloop inbox --no-drafts --bucket ACTION_REQUIRED,CI_FAILED
 gh prloop inbox --repo owner/repo --limit 20
 gh prloop inbox --ignore-bots custom-ci-bot --json
 ```
@@ -109,7 +110,17 @@ gh prloop stats
 gh prloop stats --json
 ```
 
-运行 `gh prloop <command> --help` 可查看完整参数（`--no-color`、`--verbose`、`--no-acks`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--max-diff-lines` 等）。
+运行 `gh prloop <command> --help` 可查看完整参数（`--no-color`、`--verbose`、`--no-acks`、`--no-drafts`、`--bucket`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--max-diff-lines` 等）。
+
+### 可选配置文件（`~/.config/gh-prloop/config.json`）
+可通过 JSON 持久化默认配置（命令行参数始终优先生效，支持 `GH_PRLOOP_CONFIG_DIR` 与 `XDG_CONFIG_HOME`）：
+```json
+{
+  "ignoreBots": ["custom-ci-bot"],
+  "excludeDrafts": false,
+  "maxDiffLines": 400
+}
+```
 
 ---
 

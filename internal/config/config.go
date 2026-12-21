@@ -1,0 +1,80 @@
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	configFileName    = "config.json"
+	maxConfigFileSize = 1 << 20 // 1 MiB
+)
+
+// Config holds optional persistent user defaults loaded from config.json.
+type Config struct {
+	IgnoreBots    []string `json:"ignoreBots,omitempty"`
+	ExcludeDrafts bool     `json:"excludeDrafts,omitempty"`
+	MaxDiffLines  *int     `json:"maxDiffLines,omitempty"`
+}
+
+// LoadConfig reads user configuration from dir/config.json. Missing files return a zero Config.
+func LoadConfig(dir string) (Config, error) {
+	if strings.TrimSpace(dir) == "" {
+		return Config{}, nil
+	}
+	f, err := os.Open(filepath.Join(dir, configFileName))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return Config{}, nil
+		}
+		return Config{}, fmt.Errorf("open config file: %w", err)
+	}
+	defer f.Close()
+
+	data, err := io.ReadAll(io.LimitReader(f, maxConfigFileSize+1))
+	if err != nil {
+		return Config{}, fmt.Errorf("read config file: %w", err)
+	}
+	if len(data) > maxConfigFileSize {
+		return Config{}, fmt.Errorf("config file exceeds %d bytes", maxConfigFileSize)
+	}
+	if strings.TrimSpace(string(data)) == "" {
+		return Config{}, nil
+	}
+
+	var cfg Config
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return Config{}, fmt.Errorf("parse config file: %w", err)
+	}
+	if cfg.MaxDiffLines != nil && *cfg.MaxDiffLines < 0 {
+		return Config{}, errors.New("config maxDiffLines must be >= 0")
+	}
+	cfg.IgnoreBots = cleanBotList(cfg.IgnoreBots)
+	return cfg, nil
+}
+
+func cleanBotList(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		s := strings.TrimSpace(entry)
+		if s == "" {
+			continue
+		}
+		key := strings.ToLower(s)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, s)
+	}
+	return out
+}
