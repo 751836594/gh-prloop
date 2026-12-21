@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
 ### Added
 - Add dual-role inbox support via `gh prloop inbox --role reviewer` (fetches `review-requested:@me`, triages fresh review requests and post-review author updates into `ACTION_REQUIRED`, separates drafts / waiting-on-author PRs, and isolates reviewer cache and `--changes` snapshots from author queues).
 - Automatically extract `file:line(-end)` / `#L` references and GitHub blob line links from unaddressed comments in `gh prloop pack` and embed matching diff context snippets inline without dumping the full PR diff (disable with `--anchors=false`).
@@ -16,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add `gh prloop inbox --changes` (and `--changes --json`) to diff open PRs against the previous local snapshot (`~/.config/gh-prloop/snapshot.json`), highlighting newly merged or closed PRs, new human feedback, bucket transitions (conflicts/approvals), CI status shifts, and newly opened PRs.
 
 ### Changed
-- Redesign terminal rendering across `inbox`, `inbox --changes`, `ci`, `stats`, and `ack` with CJK-aware display-width alignment, open-right rounded header cards, hairline section dividers, tree connectors, approved-PR `*` markers, collapsed single-PR flake rows, and inline repository bars.
+- Redesign terminal rendering across `inbox`, `inbox --changes`, `ci`, `stats`, and `ack` with CJK-aware 84-column alignment, word-boundary truncation, tab-safe soft-wrapping for `--verbose` feedback and CI error lines, open-right rounded header cards with 4-column `●`/`○` metric grids, hairline section dividers, tree connectors, approved-PR `*` markers, collapsed single-PR flake rows, comma-aligned repository stars, and inline repository bars.
 
 ## [0.3.0] - 2026-12-21
 
@@ -68,7 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/751836594/gh-prloop/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/751836594/gh-prloop/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/751836594/gh-prloop/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/751836594/gh-prloop/compare/v0.1.0...v0.2.0
