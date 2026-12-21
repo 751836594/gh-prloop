@@ -86,9 +86,11 @@ gh-prloop inbox  @you (18 open PRs)
 gh prloop ci                                # 自动推断当前 Git 分支对应的 PR
 gh prloop ci owner/repo#123
 gh prloop ci owner/repo#123 owner/repo#456  # 一次并发诊断多个 PR 的失败任务
+gh prloop ci --failed --summary             # 自动扫描所有红灯 PR 并按失败根因聚类汇总
+gh prloop ci --failed --bucket APPROVED_CI_FAIL --json
 gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
-并发拉取失败的 GitHub Actions 日志，去除 ANSI 转义与时间戳，抽取核心报错行并结合 PR 修改文件列表自动归类为 `LIKELY_PR_REGRESSION`（疑似本次 PR 回归）或 `LIKELY_EXTERNAL_OR_FLAKE`（疑似外链 429、测试 worker 崩溃、超时或上游数据过期）。
+并发拉取失败的 GitHub Actions 日志，去除 ANSI 转义与时间戳，抽取核心报错行并结合 PR 修改文件列表自动归类为 `LIKELY_PR_REGRESSION`（疑似本次 PR 回归）或 `LIKELY_EXTERNAL_OR_FLAKE`（疑似外链 429、测试 worker 崩溃、超时或上游数据过期）；在批量或 `--failed` 模式下会自动按失败签名做根因聚类。
 
 ### 3. 一键打包跟进上下文喂给 Coding Agent
 ```bash

@@ -859,3 +859,96 @@ func TestAppInboxChanges(t *testing.T) {
 		t.Fatalf("unexpected no-change json: err=%v decoded=%+v", err, decoded)
 	}
 }
+
+func TestAppCIFailedAutoScanAndGrouping(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	svc := &fakeService{
+		viewer: "me",
+		openPRs: []github.PullRequest{
+			{
+				Repo: "org/katana", Number: 1, Title: "approved flake 1", Mergeable: "MERGEABLE",
+				ReviewDecision: "APPROVED", CIState: "FAILURE", HeadCommitDate: t0,
+				Checks: []github.CheckContext{{Name: "Test Builds (windows-latest)", Conclusion: "FAILURE", JobID: 201}},
+			},
+			{
+				Repo: "org/katana", Number: 2, Title: "approved flake 2", Mergeable: "MERGEABLE",
+				ReviewDecision: "APPROVED", CIState: "FAILURE", HeadCommitDate: t0,
+				Checks: []github.CheckContext{{Name: "Test Builds (macOS-latest)", Conclusion: "FAILURE", JobID: 202}},
+			},
+			{
+				Repo: "org/app", Number: 3, Title: "real regression", Mergeable: "MERGEABLE",
+				CIState: "FAILURE", HeadCommitDate: t0,
+				Checks: []github.CheckContext{{Name: "unit", Conclusion: "FAILURE", JobID: 203}},
+			},
+			{
+				Repo: "org/clean", Number: 4, Title: "green pr", Mergeable: "MERGEABLE",
+				CIState: "SUCCESS", HeadCommitDate: t0,
+			},
+		},
+		prsByRef: map[string]github.PullRequest{
+			"org/katana#1": {
+				Repo: "org/katana", Number: 1, Title: "approved flake 1", ReviewDecision: "APPROVED",
+				CIState: "FAILURE", ChangedFiles: []string{"pkg/scope/scope.go"},
+				Checks: []github.CheckContext{{Name: "Test Builds (windows-latest)", Conclusion: "FAILURE", JobID: 201}},
+			},
+			"org/katana#2": {
+				Repo: "org/katana", Number: 2, Title: "approved flake 2", ReviewDecision: "APPROVED",
+				CIState: "FAILURE", ChangedFiles: []string{"pkg/output/har.go"},
+				Checks: []github.CheckContext{{Name: "Test Builds (macOS-latest)", Conclusion: "FAILURE", JobID: 202}},
+			},
+			"org/app#3": {
+				Repo: "org/app", Number: 3, Title: "real regression",
+				CIState: "FAILURE", ChangedFiles: []string{"pkg/auth.go"},
+				Checks: []github.CheckContext{{Name: "unit", Conclusion: "FAILURE", JobID: 203}},
+			},
+		},
+		jobLogs: map[int64]string{
+			201: "--- FAIL: TestFormFill (31.0s)\ncontext deadline exceeded\n",
+			202: "--- FAIL: TestFormFill (29.0s)\ncontext deadline exceeded\n",
+			203: "--- FAIL: TestAuthToken (0.1s)\npkg/auth.go:42: expected nil\n",
+		},
+	}
+
+	h := newTestHarness(svc, nil)
+
+	// Invalid flag combinations return exit code 2.
+	for _, args := range [][]string{
+		{"ci", "--failed", "org/app#3"},
+		{"ci", "--failed", "--bucket", "APPROVED"},
+		{"ci", "--repo", "org/app"},
+		{"ci", "--failed", "--cache=-5s"},
+	} {
+		if code := h.app.run(context.Background(), args); code != 2 {
+			t.Fatalf("args %v code=%d, want 2", args, code)
+		}
+	}
+
+	// Full --failed --summary groups the 2 katana flakes and orders regression first.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ci", "--failed", "--summary", "--no-color"}); code != 0 {
+		t.Fatalf("ci --failed --summary code=%d err=%q", code, h.stderr.String())
+	}
+	out := h.stdout.String()
+	idxReg := strings.Index(out, "TestAuthToken")
+	idxFlake := strings.Index(out, "TestFormFill (2 check(s))")
+	if idxReg < 0 || idxFlake <= idxReg || strings.Contains(out, "CI Diagnosis  org/app#3") {
+		t.Fatalf("unexpected --failed --summary output:\n%s", out)
+	}
+
+	// --failed --bucket APPROVED_CI_FAIL --json returns structured report for approved flakes only.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ci", "--failed", "--bucket", "APPROVED_CI_FAIL", "--json"}); code != 0 {
+		t.Fatalf("ci --failed json code=%d err=%q", code, h.stderr.String())
+	}
+	var report ciFailedReport
+	if err := json.Unmarshal(h.stdout.Bytes(), &report); err != nil || report.TotalPRs != 2 || len(report.Groups) != 1 || report.Groups[0].Count != 2 {
+		t.Fatalf("unexpected ciFailedReport: err=%v report=%+v", err, report)
+	}
+
+	// Zero failing PRs prints clean green message.
+	svc.openPRs = []github.PullRequest{{Repo: "org/clean", Number: 4, Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0}}
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ci", "--failed", "--no-color"}); code != 0 || !strings.Contains(h.stdout.String(), "No open PRs with failing CI checks found") {
+		t.Fatalf("zero failing PRs: code=%d out=%q", code, h.stdout.String())
+	}
+}
