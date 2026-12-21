@@ -33,8 +33,14 @@ type InboxCache struct {
 	Entries map[string]InboxCacheEntry `json:"entries,omitempty"`
 }
 
-// InboxCacheKey returns a canonical cache key for a repoFilter + limit inbox query.
+// InboxCacheKey returns a canonical cache key for an author-role repoFilter + limit inbox query.
 func InboxCacheKey(repoFilter string, limit int) string {
+	return InboxCacheKeyForRole("author", repoFilter, limit)
+}
+
+// InboxCacheKeyForRole returns a canonical cache/snapshot scope key partitioned by inbox role.
+// Author keys omit a role prefix to remain backward-compatible with existing cache/snapshot files.
+func InboxCacheKeyForRole(role, repoFilter string, limit int) string {
 	var repos []string
 	if strings.TrimSpace(repoFilter) != "" {
 		seen := make(map[string]struct{})
@@ -51,7 +57,12 @@ func InboxCacheKey(repoFilter string, limit int) string {
 		}
 		sort.Strings(repos)
 	}
-	return "repos=" + strings.Join(repos, ",") + "|limit=" + strconv.Itoa(limit)
+	base := "repos=" + strings.Join(repos, ",") + "|limit=" + strconv.Itoa(limit)
+	normRole := strings.ToLower(strings.TrimSpace(role))
+	if normRole == "" || normRole == "author" {
+		return base
+	}
+	return "role=" + normRole + "|" + base
 }
 
 // LoadInboxCache returns a cached inbox snapshot if it exists and is within ttl of now.

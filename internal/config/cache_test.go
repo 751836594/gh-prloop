@@ -18,6 +18,12 @@ func TestInboxCacheKeyNormalization(t *testing.T) {
 	if got := InboxCacheKey("", 0); got != "repos=|limit=0" {
 		t.Fatalf("empty key = %q", got)
 	}
+	if got := InboxCacheKeyForRole("author", "org/a", 10); got != "repos=org/a|limit=10" {
+		t.Fatalf("author key = %q", got)
+	}
+	if got := InboxCacheKeyForRole("reviewer", "org/a", 10); got != "role=reviewer|repos=org/a|limit=10" {
+		t.Fatalf("reviewer key = %q", got)
+	}
 }
 
 func TestInboxCacheSaveLoadAndPrune(t *testing.T) {

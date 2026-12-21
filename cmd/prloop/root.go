@@ -35,6 +35,7 @@ func buildVersion() string {
 // githubService is the consumer-side interface required by CLI commands.
 type githubService interface {
 	ListOpenPRs(ctx context.Context, repoFilter string, limit int, onProgress func(loaded int)) (string, []github.PullRequest, error)
+	ListReviewRequestedPRs(ctx context.Context, repoFilter string, limit int, onProgress func(loaded int)) (string, []github.PullRequest, error)
 	GetPullRequest(ctx context.Context, ref github.PRRef) (string, github.PullRequest, error)
 	FindOpenPRByBranch(ctx context.Context, owner, repo, branch, headRepo string) (github.PRRef, error)
 	FetchJobLog(ctx context.Context, owner, repo string, jobID int64) (string, error)

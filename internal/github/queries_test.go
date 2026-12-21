@@ -274,6 +274,51 @@ func TestListOpenPRsValidationAndLimit(t *testing.T) {
 			t.Fatalf("prs=%d pageSizes=%v", len(prs), seenPageSizes)
 		}
 	})
+
+	t.Run("fetches review-requested PRs with real author login and optional repo filter", func(t *testing.T) {
+		var gotQuery string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Variables map[string]any `json:"variables"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			gotQuery, _ = body.Variables["q"].(string)
+			_, _ = w.Write([]byte(`{
+				"data": {
+					"viewer": {"login": "me"},
+					"search": {
+						"pageInfo": {"hasNextPage": false, "endCursor": ""},
+						"nodes": [{
+							"number": 88,
+							"state": "OPEN",
+							"title": "feat: add parser",
+							"url": "https://github.com/org/a/pull/88",
+							"author": {"login": "alice"},
+							"mergeable": "MERGEABLE",
+							"repository": {"nameWithOwner": "org/a", "stargazerCount": 12},
+							"commits": {"nodes": []},
+							"comments": {"nodes": []},
+							"reviews": {"nodes": []},
+							"reviewThreads": {"nodes": []}
+						}]
+					}
+				}
+			}`))
+		}))
+		defer srv.Close()
+
+		c := NewClientWithEndpoints("tok", srv.URL, srv.URL, srv.Client())
+		viewer, prs, err := c.ListReviewRequestedPRs(context.Background(), "org/a,org/b", 10, nil)
+		if err != nil {
+			t.Fatalf("ListReviewRequestedPRs error: %v", err)
+		}
+		if viewer != "me" || len(prs) != 1 || prs[0].Author != "alice" {
+			t.Fatalf("unexpected result: viewer=%q prs=%+v", viewer, prs)
+		}
+		if !strings.Contains(gotQuery, "review-requested:@me") || !strings.Contains(gotQuery, "repo:org/a repo:org/b") {
+			t.Fatalf("unexpected search query: %q", gotQuery)
+		}
+	})
 }
 
 func TestGetPullRequest(t *testing.T) {

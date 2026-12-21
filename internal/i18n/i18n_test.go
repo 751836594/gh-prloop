@@ -89,6 +89,12 @@ func TestBilingualMessagesAndFormatters(t *testing.T) {
 	for _, b := range []Bundle{en, zh} {
 		_ = b.FetchingStatus(0)
 		_ = b.FetchingStatus(42)
+		_ = b.FetchingStatusForRole(triage.RoleReviewer, 0)
+		_ = b.FetchingStatusForRole(triage.RoleReviewer, 5)
+		_ = b.InboxTitle(triage.RoleAuthor)
+		_ = b.InboxTitle(triage.RoleReviewer)
+		_ = b.ChangesTitle(triage.RoleAuthor)
+		_ = b.ChangesTitle(triage.RoleReviewer)
 		_ = b.OpenPRsCount(1)
 		_ = b.OpenPRsCount(5)
 		_ = b.FormatDuration(-time.Second)
@@ -109,6 +115,10 @@ func TestBilingualMessagesAndFormatters(t *testing.T) {
 			title, _ := b.BucketHeading(bucket)
 			if title == "" {
 				t.Errorf("empty BucketHeading for %s", bucket)
+			}
+			revTitle, _ := b.BucketHeadingForRole(triage.RoleReviewer, bucket)
+			if revTitle == "" {
+				t.Errorf("empty reviewer BucketHeading for %s", bucket)
 			}
 		}
 
@@ -205,6 +215,9 @@ func TestLocalizedReasons(t *testing.T) {
 	for _, tc := range cases {
 		if got := zh.FormatTriageReason(tc); got == "" {
 			t.Errorf("empty ZH triage reason for %s", tc.Bucket)
+		}
+		if got := zh.FormatTriageReasonForRole(triage.RoleReviewer, tc); got == "" {
+			t.Errorf("empty ZH reviewer triage reason for %s", tc.Bucket)
 		}
 	}
 	if got := en.FormatTriageReason(cases[0]); got != cases[0].Reason {

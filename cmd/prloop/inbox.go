@@ -33,6 +33,7 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("inbox", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
 	repoFilter := fs.String("repo", "", "Filter to one or more repositories (comma-separated owner/repo)")
+	roleArg := fs.String("role", "author", "Triage role: author (default, your open PRs) or reviewer (review-requested:@me)")
 	limit := fs.Int("limit", 0, "Max open PRs to fetch (0 = all)")
 	showAll := fs.Bool("all", false, "Show all buckets (default shows actionable + approved-with-CI-fail)")
 	bucketArg := fs.String("bucket", "", "Comma-separated buckets to show (e.g. ACTION_REQUIRED,CI_FAILED)")
@@ -58,6 +59,11 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		return 2
 	}
 
+	role, err := triage.ParseRole(*roleArg)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 2
+	}
 	bucketFilter, err := parseBucketFilter(*bucketArg)
 	if err != nil {
 		a.errf("error: %v\n", err)
@@ -75,7 +81,7 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		effectiveCacheTTL = *cacheTTL
 	}
 
-	fetched, code := a.fetchInboxPRs(ctx, *repoFilter, *limit, effectiveCacheTTL, tr)
+	fetched, code := a.fetchInboxPRs(ctx, role, *repoFilter, *limit, effectiveCacheTTL, tr)
 	if code != 0 {
 		return code
 	}
@@ -95,9 +101,9 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 	}
 
 	filter := triage.NewBotFilter(*includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(*extraBots)))
-	triaged := triage.TriageAllWithAcks(prs, fetched.viewer, filter, acks)
+	triaged := triage.TriageAllForRole(role, prs, fetched.viewer, filter, acks)
 	if *changes {
-		return a.runInboxChanges(ctx, *repoFilter, *limit, fetched, triaged, bucketFilter, *jsonOut, *noColor, tr)
+		return a.runInboxChanges(ctx, role, *repoFilter, *limit, fetched, triaged, bucketFilter, *jsonOut, *noColor, tr)
 	}
 	if *jsonOut {
 		if len(bucketFilter) > 0 {
@@ -106,7 +112,7 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		return a.writeJSON(triaged)
 	}
 
-	a.renderInbox(fetched.viewer, triaged, *showAll, *verbose, fetched.fromCache, fetched.cacheAge, bucketFilter, render.NewStyleFor(a.stdout, *noColor), tr)
+	a.renderInbox(role, fetched.viewer, triaged, *showAll, *verbose, fetched.fromCache, fetched.cacheAge, bucketFilter, render.NewStyleFor(a.stdout, *noColor), tr)
 	return 0
 }
 
@@ -117,8 +123,8 @@ type inboxFetchResult struct {
 	cacheAge  time.Duration
 }
 
-func (a *app) fetchInboxPRs(ctx context.Context, repoFilter string, limit int, cacheTTL time.Duration, tr i18n.Bundle) (res inboxFetchResult, exitCode int) {
-	cacheKey := config.InboxCacheKey(repoFilter, limit)
+func (a *app) fetchInboxPRs(ctx context.Context, role triage.Role, repoFilter string, limit int, cacheTTL time.Duration, tr i18n.Bundle) (res inboxFetchResult, exitCode int) {
+	cacheKey := config.InboxCacheKeyForRole(string(role), repoFilter, limit)
 	if cacheTTL > 0 {
 		if entry, ok := a.loadInboxCache(cacheKey, cacheTTL); ok {
 			return inboxFetchResult{
@@ -137,10 +143,19 @@ func (a *app) fetchInboxPRs(ctx context.Context, repoFilter string, limit int, c
 	}
 
 	status := render.NewStatusLine(a.stderr)
-	status.Update(tr.FetchingStatus(0))
-	viewer, prs, err := svc.ListOpenPRs(ctx, repoFilter, limit, func(loaded int) {
-		status.Update(tr.FetchingStatus(loaded))
-	})
+	status.Update(tr.FetchingStatusForRole(role, 0))
+	onProgress := func(loaded int) {
+		status.Update(tr.FetchingStatusForRole(role, loaded))
+	}
+	var (
+		viewer string
+		prs    []github.PullRequest
+	)
+	if role == triage.RoleReviewer {
+		viewer, prs, err = svc.ListReviewRequestedPRs(ctx, repoFilter, limit, onProgress)
+	} else {
+		viewer, prs, err = svc.ListOpenPRs(ctx, repoFilter, limit, onProgress)
+	}
 	status.Clear()
 	if err != nil {
 		a.errf("error fetching open PRs: %v\n", err)
@@ -199,6 +214,7 @@ func (a *app) loadAcks() map[string]time.Time {
 }
 
 func (a *app) renderInbox(
+	role triage.Role,
 	viewer string,
 	triaged []triage.TriagedPR,
 	showAll, verbose, fromCache bool,
@@ -233,7 +249,7 @@ func (a *app) renderInbox(
 		{Label: tr.BucketShortLabel(triage.BucketAwaitingReReview), Count: counts[triage.BucketAwaitingReReview], Color: st.Cyan},
 		{Label: tr.BucketShortLabel(triage.BucketWaitingReview), Count: counts[triage.BucketWaitingReview], Color: st.Dim},
 	})
-	a.outstr(render.HeaderCardLines(st, "gh-prloop inbox", meta, []string{actionRow, queueRow}))
+	a.outstr(render.HeaderCardLines(st, tr.InboxTitle(role), meta, []string{actionRow, queueRow}))
 	a.outln()
 
 	shown := 0
@@ -242,13 +258,13 @@ func (a *app) renderInbox(
 		if len(items) == 0 {
 			continue
 		}
-		title, sub := tr.BucketHeading(b)
+		title, sub := tr.BucketHeadingForRole(role, b)
 		badge := colorBucketBadge(st, b, fmt.Sprintf("● %s (%d)", title, len(items)))
 		a.outln(render.SectionDivider(st, badge, sub))
 		a.outln()
 		for i, item := range items {
 			shown++
-			a.renderInboxItem(b, item, verbose, st, tr)
+			a.renderInboxItem(role, b, item, verbose, st, tr)
 			if i < len(items)-1 && b != triage.BucketWaitingReview {
 				a.outln()
 			}
@@ -259,19 +275,23 @@ func (a *app) renderInbox(
 	a.renderInboxFooter(shown, len(triaged), ackedCount, showAll, len(bucketFilter) > 0, st, tr)
 }
 
-func (a *app) renderInboxItem(b triage.Bucket, item triage.TriagedPR, verbose bool, st render.Style, tr i18n.Bundle) {
+func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.TriagedPR, verbose bool, st render.Style, tr i18n.Bundle) {
 	pr := item.PR
 	ref := fmt.Sprintf("%s#%d", pr.Repo, pr.Number)
-	a.outf("  %s  %s\n", st.Bold(ref), render.TruncateWidth(pr.Title, 72))
+	authorTag := ""
+	if role == triage.RoleReviewer && pr.Author != "" {
+		authorTag = "  " + st.Dim("(@"+pr.Author+")")
+	}
+	a.outf("  %s  %s%s\n", st.Bold(ref), render.TruncateWidth(pr.Title, 72), authorTag)
 
-	if b == triage.BucketWaitingReview {
+	if b == triage.BucketWaitingReview && role != triage.RoleReviewer {
 		if pr.URL != "" {
 			a.outf("  %s %s\n", st.Dim("└─"), st.Dim(pr.URL))
 		}
 		return
 	}
 
-	reason := tr.FormatTriageReason(item)
+	reason := tr.FormatTriageReasonForRole(role, item)
 	hasFeedback := b == triage.BucketActionRequired && len(item.UnaddressedFeedback) > 0
 	if pr.URL != "" || hasFeedback {
 		a.outf("  %s %s\n", st.Dim("├─"), colorBucketAccent(st, b, reason))

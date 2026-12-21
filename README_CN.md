@@ -42,6 +42,7 @@ go install github.com/751836594/gh-prloop@latest
 ### 1. 智能分诊你的 Open PR 收件箱（自动过滤 Bot 噪音）
 ```bash
 gh prloop                    # 默认只展示需要关注的 PR（含 APPROVED_CI_FAIL 提醒）
+gh prloop inbox --role reviewer  # 审稿人/维护者视图：分诊请求你 Review 的 Open PR
 gh prloop inbox --changes    # 对比上次快照展示增量变化（新合并、新反馈、新冲突、CI 变化）
 gh prloop inbox --all        # 展示全部分组（含纯等待 Review 与已 Approved）
 gh prloop inbox --verbose    # 展开展示 ACTION_REQUIRED PR 的完整未处理反馈正文
@@ -120,7 +121,7 @@ gh prloop stats
 gh prloop stats --json
 ```
 
-运行 `gh prloop <command> --help` 可查看完整参数（`--lang`、`--no-color`、`--verbose`、`--changes`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--file`、`--max-diff-lines` 等）。
+运行 `gh prloop <command> --help` 可查看完整参数（`--lang`、`--role`、`--no-color`、`--verbose`、`--changes`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--anchors=false`、`--file`、`--max-diff-lines` 等）。
 
 ### 界面语言切换（`en` / `zh` / `auto`）
 支持在英文（默认）与简体中文终端界面之间切换，优先级：`--lang` > 环境变量 `GH_PRLOOP_LANG` > `config.json` 中的 `"lang"` > 默认 `en`：

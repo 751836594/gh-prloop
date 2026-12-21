@@ -35,6 +35,7 @@ const prListFields = `
         updatedAt
         baseRefName
         headRefName
+        author { login }
         headRepository { nameWithOwner }
         repository { nameWithOwner stargazerCount }
         commits(last: 1) {
@@ -513,6 +514,29 @@ func (c *Client) ListOpenPRs(
 	return c.listAllOpenPRs(ctx, limit, pageSize, onProgress)
 }
 
+// ListReviewRequestedPRs fetches open PRs where the authenticated viewer's review is requested,
+// optionally filtered by comma-separated owner/repo values and capped at limit (0 = all).
+func (c *Client) ListReviewRequestedPRs(
+	ctx context.Context,
+	repoFilter string,
+	limit int,
+	onProgress func(loaded int),
+) (string, []PullRequest, error) {
+	repos, err := parseRepoFilters(repoFilter)
+	if err != nil {
+		return "", nil, err
+	}
+	pageSize := defaultOpenPRsPageSize
+	if limit > 0 && limit < pageSize {
+		pageSize = limit
+	}
+	searchQuery := "is:pr is:open review-requested:@me sort:updated-desc"
+	if len(repos) > 0 {
+		searchQuery += " repo:" + strings.Join(repos, " repo:")
+	}
+	return c.listSearchOpenPRs(ctx, searchQuery, false, limit, pageSize, onProgress)
+}
+
 func parseRepoFilters(raw string) ([]string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
@@ -591,12 +615,22 @@ func (c *Client) listRepoOpenPRs(
 	limit, pageSize int,
 	onProgress func(loaded int),
 ) (string, []PullRequest, error) {
+	searchQuery := "is:pr is:open author:@me sort:updated-desc repo:" + strings.Join(repos, " repo:")
+	return c.listSearchOpenPRs(ctx, searchQuery, true, limit, pageSize, onProgress)
+}
+
+func (c *Client) listSearchOpenPRs(
+	ctx context.Context,
+	searchQuery string,
+	defaultViewerAsAuthor bool,
+	limit, pageSize int,
+	onProgress func(loaded int),
+) (string, []PullRequest, error) {
 	var (
 		viewerLogin string
 		prs         []PullRequest
 		cursor      *string
 	)
-	searchQuery := "is:pr is:open author:@me sort:updated-desc repo:" + strings.Join(repos, " repo:")
 	for {
 		vars := map[string]any{"q": searchQuery, "pageSize": pageSize}
 		if cursor != nil {
@@ -618,11 +652,15 @@ func (c *Client) listRepoOpenPRs(
 			return "", nil, err
 		}
 		viewerLogin = resp.Viewer.Login
+		fallbackAuthor := ""
+		if defaultViewerAsAuthor {
+			fallbackAuthor = viewerLogin
+		}
 		for _, node := range resp.Search.Nodes {
 			if node.Number == 0 {
 				continue
 			}
-			prs = append(prs, convertPRNode(node, viewerLogin))
+			prs = append(prs, convertPRNode(node, fallbackAuthor))
 			if limit > 0 && len(prs) >= limit {
 				notifyProgress(onProgress, len(prs))
 				return viewerLogin, prs, nil
