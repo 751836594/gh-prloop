@@ -106,7 +106,7 @@ type inboxFetchResult struct {
 	cacheAge  time.Duration
 }
 
-func (a *app) fetchInboxPRs(ctx context.Context, repoFilter string, limit int, cacheTTL time.Duration) (inboxFetchResult, int) {
+func (a *app) fetchInboxPRs(ctx context.Context, repoFilter string, limit int, cacheTTL time.Duration) (res inboxFetchResult, exitCode int) {
 	cacheKey := config.InboxCacheKey(repoFilter, limit)
 	if cacheTTL > 0 {
 		if entry, ok := a.loadInboxCache(cacheKey, cacheTTL); ok {
