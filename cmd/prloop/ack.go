@@ -120,7 +120,7 @@ func (a *app) runAckToggle(ctx context.Context, dir string, args []string, undo 
 	return 0
 }
 
-func (a *app) resolveAckRef(ctx context.Context, args []string) (github.PRRef, int) {
+func (a *app) resolveAckRef(ctx context.Context, args []string) (ref github.PRRef, exitCode int) {
 	if len(args) > 1 {
 		a.errln("usage: gh prloop ack [owner/repo#number|PR-URL] [--undo] [--list] [--clear]")
 		return github.PRRef{}, 2
@@ -138,7 +138,7 @@ func (a *app) resolveAckRef(ctx context.Context, args []string) (github.PRRef, i
 		a.errf("error: %v\n", err)
 		return github.PRRef{}, 1
 	}
-	ref, err := a.currentPR(ctx, svc)
+	ref, err = a.currentPR(ctx, svc)
 	if err != nil {
 		a.errf("error: %v\n", err)
 		return github.PRRef{}, 1

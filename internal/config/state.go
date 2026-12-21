@@ -69,7 +69,7 @@ func LoadState(dir string) (State, error) {
 	if len(data) > maxStateFileSize {
 		return st, fmt.Errorf("state file exceeds %d bytes", maxStateFileSize)
 	}
-	if len(strings.TrimSpace(string(data))) == 0 {
+	if strings.TrimSpace(string(data)) == "" {
 		return st, nil
 	}
 

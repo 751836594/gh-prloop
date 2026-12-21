@@ -9,19 +9,21 @@ import (
 
 func TestDirResolution(t *testing.T) {
 	t.Run("prefers GH_PRLOOP_CONFIG_DIR", func(t *testing.T) {
-		t.Setenv("GH_PRLOOP_CONFIG_DIR", "/tmp/custom-prloop")
-		t.Setenv("XDG_CONFIG_HOME", "/tmp/xdg")
+		customDir := t.TempDir()
+		t.Setenv("GH_PRLOOP_CONFIG_DIR", customDir)
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 		got, err := Dir()
-		if err != nil || got != "/tmp/custom-prloop" {
-			t.Fatalf("Dir() = (%q, %v), want /tmp/custom-prloop", got, err)
+		if err != nil || got != customDir {
+			t.Fatalf("Dir() = (%q, %v), want %q", got, err, customDir)
 		}
 	})
 
 	t.Run("uses XDG_CONFIG_HOME when set", func(t *testing.T) {
+		xdgRoot := t.TempDir()
 		t.Setenv("GH_PRLOOP_CONFIG_DIR", "")
-		t.Setenv("XDG_CONFIG_HOME", "/tmp/xdg-root")
+		t.Setenv("XDG_CONFIG_HOME", xdgRoot)
 		got, err := Dir()
-		want := filepath.Join("/tmp/xdg-root", "gh-prloop")
+		want := filepath.Join(xdgRoot, "gh-prloop")
 		if err != nil || got != want {
 			t.Fatalf("Dir() = (%q, %v), want %q", got, err, want)
 		}
