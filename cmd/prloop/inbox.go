@@ -171,7 +171,7 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		}
 		return a.writeJSON(triaged)
 	case inboxFormatMarkdown:
-		a.renderInboxMarkdown(opts.role, fetched.viewer, triaged, ackState, opts.showAll, opts.verbose, fetched.fromCache, fetched.cacheAge, opts.bucketFilter, tr)
+		a.renderInboxMarkdown(opts.role, fetched.viewer, triaged, ackState, opts.showAll, opts.verbose, fetched.fromCache, fetched.cacheAge, opts.bucketFilter, a.style(opts.noColor), tr)
 		return 0
 	default:
 		a.renderInbox(opts.role, fetched.viewer, triaged, ackState, opts.showAll, opts.verbose, fetched.fromCache, fetched.cacheAge, opts.bucketFilter, render.NewStyleFor(a.stdout, opts.noColor), tr)

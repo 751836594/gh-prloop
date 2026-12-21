@@ -90,7 +90,7 @@ func TestRenderMarkdown(t *testing.T) {
 				{Author: "alice", Kind: "thread", Path: "README.md", Body: "typo"},
 			},
 		}, Options{})
-		if !strings.Contains(noDiag, "## Failing CI Checks\n- `build`") || !strings.Contains(noDiag, " at `README.md`") {
+		if !strings.Contains(noDiag, "## Failing CI Checks\n\n- `build`") || !strings.Contains(noDiag, " at `README.md`") {
 			t.Fatalf("unexpected fallback markdown:\n%s", noDiag)
 		}
 		if !strings.Contains(noDiag, "Run `gh prloop ci o/r#1` to diagnose the failing check(s) above.") {
@@ -127,16 +127,20 @@ func TestRenderMarkdown(t *testing.T) {
 				Repo:         "o/r",
 				Number:       4,
 				Title:        "stats",
-				ChangedFiles: []string{"pkg/a.go", "pkg/b.go"},
+				ChangedFiles: []string{"pkg/a.go", "pkg/b.go", "testdata/sample.bin"},
 				FileStats: []github.ChangedFile{
 					{Path: "pkg/a.go", Additions: 14, Deletions: 3},
 					{Path: "pkg/b.go", Additions: 28, Deletions: 0},
+					{Path: "testdata/sample.bin", Additions: 0, Deletions: 0},
 				},
 			},
 			Bucket: triage.BucketWaitingReview,
 		}, Options{})
 		if !strings.Contains(out, "- `pkg/a.go` (+14/-3)") || !strings.Contains(out, "- `pkg/b.go` (+28/-0)") {
 			t.Fatalf("expected (+add/-del) counts without --diff:\n%s", out)
+		}
+		if strings.Contains(out, "(+0/-0)") || !strings.Contains(out, "- `testdata/sample.bin`\n") {
+			t.Fatalf("expected binary/zero-line file to omit (+0/-0):\n%s", out)
 		}
 	})
 

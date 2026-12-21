@@ -87,7 +87,7 @@ func writeHeader(b *strings.Builder, item triage.TriagedPR, role triage.Role) {
 			short = short[:8]
 		}
 		fmt.Fprintf(b, "- **Head Commit**: `%s` (%s) — %s\n",
-			short, pr.HeadCommitDate.UTC().Format("2006-01-02T15:04Z"), pr.HeadCommitTitle)
+			short, pr.HeadCommitDate.UTC().Format("2006-01-02 15:04 UTC"), pr.HeadCommitTitle)
 	}
 	fmt.Fprintf(b, "- **Triage Summary**: %s\n\n", item.Reason)
 }
@@ -192,10 +192,10 @@ func writeChangedFiles(b *strings.Builder, files []string, stats map[string]diff
 	if len(files) == 0 {
 		return
 	}
-	b.WriteString("## Changed Files\n")
+	b.WriteString("## Changed Files\n\n")
 	totalAdd, totalDel, counted := 0, 0, 0
 	for _, f := range files {
-		if st, ok := stats[f]; ok {
+		if st, ok := stats[f]; ok && (st.additions > 0 || st.deletions > 0) {
 			fmt.Fprintf(b, "- `%s` (+%d/-%d)\n", f, st.additions, st.deletions)
 			totalAdd += st.additions
 			totalDel += st.deletions
@@ -279,7 +279,7 @@ func writeCIDiagnosis(b *strings.Builder, diagnoses []triage.JobDiagnosis, faili
 	if len(failingChecks) == 0 {
 		return
 	}
-	b.WriteString("## Failing CI Checks\n")
+	b.WriteString("## Failing CI Checks\n\n")
 	for _, name := range failingChecks {
 		fmt.Fprintf(b, "- `%s`\n", name)
 	}
@@ -325,7 +325,7 @@ func writeNextSteps(b *strings.Builder, item triage.TriagedPR, role triage.Role,
 		return
 	}
 	pr := item.PR
-	b.WriteString("## Recommended Next Steps\n")
+	b.WriteString("## Recommended Next Steps\n\n")
 	switch item.Bucket {
 	case triage.BucketActionRequired:
 		b.WriteString("1. Address every unaddressed human feedback item above with minimal, well-scoped edits.\n")
@@ -355,7 +355,7 @@ func writeNextSteps(b *strings.Builder, item triage.TriagedPR, role triage.Role,
 }
 
 func writeReviewerChecklist(b *strings.Builder, hasDiff bool) {
-	b.WriteString("## Review Checklist (Reviewer Perspective)\n")
+	b.WriteString("## Review Checklist (Reviewer Perspective)\n\n")
 	if hasDiff {
 		b.WriteString("1. Verify correctness, edge cases, error handling, and security/concurrency implications in the diff above.\n")
 	} else {

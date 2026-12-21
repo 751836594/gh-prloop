@@ -120,7 +120,9 @@ gh prloop pack --role reviewer owner/repo#123 | claude -p -  # Reviewer mode: PR
 gh prloop pack owner/repo#123 --file internal/server.go      # Focus diff on specific file(s)
 gh prloop pack owner/repo#123 --diff --max-diff-lines=0      # Include full unfiltered-length diff
 gh prloop pack owner/repo#123 --anchors=false                # Skip automatic file:line anchor diff snippets
+gh prloop pack owner/repo#123 --raw                          # Force raw Markdown even in an interactive TTY
 ```
+In an interactive terminal, `pack` (and `inbox --format md`) automatically renders styled headings, framed color diffs, and badges for human reading while keeping piped/redirected output (`| claude -p -`, `| pbcopy`) 100% pure canonical Markdown (pass `--raw` or `--no-color` to force raw output in a TTY).
 
 ### 4. Acknowledge non-blocking maintainer notes locally
 ```bash
@@ -163,7 +165,7 @@ gh prloop ci --help --lang zh
 gh prloop help pack --lang zh
 ```
 
-Run `gh prloop <command> --help` to see all flags (`--lang`, `--role`, `--format`, `--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--anchors=false`, `--file`, `--max-diff-lines`, `--rerun-flakes`, `--dry-run`, `--note`, `--until`, `--interval`, `--count`, `--notify`, etc.).
+Run `gh prloop <command> --help` to see all flags (`--lang`, `--role`, `--format`, `--raw`, `--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--anchors=false`, `--file`, `--max-diff-lines`, `--rerun-flakes`, `--dry-run`, `--note`, `--until`, `--interval`, `--count`, `--notify`, etc.).
 
 ### Language selection (`en` / `zh` / `auto`)
 Switch terminal output between English (default) and Simplified Chinese using `--lang`, the `GH_PRLOOP_LANG` environment variable, or `"lang"` in `config.json` (priority: `--lang` > `GH_PRLOOP_LANG` > `config.json` > `en`):

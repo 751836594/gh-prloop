@@ -3,12 +3,14 @@ package prloop
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/751836594/gh-prloop/internal/config"
 	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/render"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
@@ -269,5 +271,81 @@ func TestAppInboxChangesMarkdownExport(t *testing.T) {
 	}
 	if !strings.Contains(hEmpty.stdout.String(), "Inbox zero!") || !strings.Contains(hEmpty.stdout.String(), "inbox --all") {
 		t.Fatalf("unexpected empty inbox md:\n%s", hEmpty.stdout.String())
+	}
+}
+
+func TestPackAndInboxMarkdownTTYStylingAndRawBypass(t *testing.T) {
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	svc := &fakeService{
+		viewer: "me",
+		pr: github.PullRequest{
+			Repo: "wader/fq", Number: 1494, Title: "pcapng: fix",
+			URL: "https://github.com/wader/fq/pull/1494", HeadRepo: "me/fq", HeadRef: "fix", BaseRef: "master",
+			HeadSHA: "539b7012", HeadCommitDate: t0, HeadCommitTitle: "pcapng: map names",
+			Mergeable: "MERGEABLE", CIState: "SUCCESS",
+			ChangedFiles: []string{"format/pcap/pcapng.go", "format/pcap/testdata/empty_block.pcapng"},
+			FileStats: []github.ChangedFile{
+				{Path: "format/pcap/pcapng.go", Additions: 43, Deletions: 18},
+				{Path: "format/pcap/testdata/empty_block.pcapng", Additions: 0, Deletions: 0},
+			},
+			ReviewThreads: []github.ReviewThread{
+				{
+					Path: "format/pcap/pcapng.go",
+					Comments: []github.Comment{
+						{
+							Author: &github.Author{Login: "wader", TypeName: "User"}, CreatedAt: t0.Add(time.Hour),
+							Body:     "Use an interfaceDesc struct?",
+							DiffHunk: "@@ -1,2 +1,3 @@\n \ta int\n+\tb string",
+						},
+					},
+				},
+			},
+		},
+		openPRs: []github.PullRequest{
+			{
+				Repo: "wader/fq", Number: 1494, Title: "pcapng: fix",
+				URL: "https://github.com/wader/fq/pull/1494", Author: "me",
+				Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0,
+				Comments: []github.Comment{{Author: &github.Author{Login: "wader", TypeName: "User"}, CreatedAt: t0.Add(time.Hour), Body: "Use struct?"}},
+			},
+		},
+	}
+
+	h := newTestHarness(svc, nil)
+	h.app.styleFor = func(_ io.Writer, noColor bool) render.Style {
+		return render.Style{Color: !noColor}
+	}
+
+	// Interactive TTY pack renders framed diff, dividers, and ANSI colors.
+	if code := h.app.run(context.Background(), []string{"pack", "wader/fq#1494"}); code != 0 {
+		t.Fatalf("tty pack code=%d err=%q", code, h.stderr.String())
+	}
+	ttyOut := h.stdout.String()
+	if !strings.Contains(ttyOut, "\x1b[") || !strings.Contains(render.StripANSI(ttyOut), "╭─ diff ") || !strings.Contains(render.StripANSI(ttyOut), "── ● Changed Files") {
+		t.Fatalf("expected styled TTY pack output:\n%s", ttyOut)
+	}
+	if strings.Contains(render.StripANSI(ttyOut), "(+0/-0)") {
+		t.Fatalf("binary file should not render (+0/-0):\n%s", render.StripANSI(ttyOut))
+	}
+
+	// --raw and --no-color both force pure raw Markdown even on a TTY.
+	for _, flagArg := range []string{"--raw", "--no-color"} {
+		h.stdout.Reset()
+		if code := h.app.run(context.Background(), []string{"pack", "wader/fq#1494", flagArg}); code != 0 {
+			t.Fatalf("pack %s code=%d", flagArg, code)
+		}
+		rawOut := h.stdout.String()
+		if strings.Contains(rawOut, "\x1b[") || !strings.Contains(rawOut, "# PR Follow-up Context: wader/fq#1494") || !strings.Contains(rawOut, "```diff") {
+			t.Fatalf("pack %s should output pure raw Markdown:\n%s", flagArg, rawOut)
+		}
+	}
+
+	// Interactive TTY `inbox --format md` also renders styled terminal Markdown.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--format", "md"}); code != 0 {
+		t.Fatalf("tty inbox --format md code=%d", code)
+	}
+	if !strings.Contains(h.stdout.String(), "\x1b[") || !strings.Contains(render.StripANSI(h.stdout.String()), "── ● ACTION_REQUIRED (1)") {
+		t.Fatalf("expected styled TTY inbox markdown:\n%s", h.stdout.String())
 	}
 }

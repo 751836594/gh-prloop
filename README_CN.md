@@ -120,7 +120,9 @@ gh prloop pack --role reviewer owner/repo#123 | claude -p -  # 审稿模式：�
 gh prloop pack owner/repo#123 --file internal/server.go      # 仅导出指定文件的 diff（自动开启 --diff）
 gh prloop pack owner/repo#123 --diff --max-diff-lines=0      # 输出不截断的完整 diff
 gh prloop pack owner/repo#123 --anchors=false                # 关闭评论 file:line 锚点代码片段自动抽取
+gh prloop pack owner/repo#123 --raw                          # 在交互式终端中也强制输出原始纯 Markdown
 ```
+在交互式终端（TTY）直接运行时，`pack` 与 `inbox --format md` 会自动以终端友好样式美化标题、彩色 diff 边框与状态徽章；一旦通过管道（`| claude -p -`、`| pbcopy`）或重定向文件，以及传入 `--raw` / `--no-color` / `NO_COLOR=1`，会自动回退为 100% 原始纯 Markdown。
 
 ### 4. 本地标记已读（忽略无需修改的维护者播报）
 ```bash
@@ -163,7 +165,7 @@ gh prloop ci --help --lang zh
 gh prloop help pack --lang zh
 ```
 
-运行 `gh prloop <command> --help` 可查看完整参数（`--lang`、`--role`、`--format`、`--no-color`、`--verbose`、`--changes`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--anchors=false`、`--file`、`--max-diff-lines`、`--rerun-flakes`、`--dry-run`、`--note`、`--until`、`--interval`、`--count`、`--notify` 等）。
+运行 `gh prloop <command> --help` 可查看完整参数（`--lang`、`--role`、`--format`、`--raw`、`--no-color`、`--verbose`、`--changes`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--anchors=false`、`--file`、`--max-diff-lines`、`--rerun-flakes`、`--dry-run`、`--note`、`--until`、`--interval`、`--count`、`--notify` 等）。
 
 ### 界面语言切换（`en` / `zh` / `auto`）
 支持在英文（默认）与简体中文终端界面之间切换，优先级：`--lang` > 环境变量 `GH_PRLOOP_LANG` > `config.json` 中的 `"lang"` > 默认 `en`：

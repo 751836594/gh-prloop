@@ -17,6 +17,7 @@ import (
 	"github.com/751836594/gh-prloop/internal/config"
 	"github.com/751836594/gh-prloop/internal/github"
 	"github.com/751836594/gh-prloop/internal/i18n"
+	"github.com/751836594/gh-prloop/internal/render"
 )
 
 // Version is the CLI version string, injected at build time via -ldflags.
@@ -54,8 +55,16 @@ type app struct {
 	getenv       func(string) string
 	sleep        func(context.Context, time.Duration) error
 	notify       func(context.Context, string, string) error
+	styleFor     func(io.Writer, bool) render.Style
 	onFlagSet    func(cmd string, fs *flag.FlagSet)
 	langOverride string
+}
+
+func (a *app) style(noColor bool) render.Style {
+	if a.styleFor != nil {
+		return a.styleFor(a.stdout, noColor)
+	}
+	return render.NewStyleFor(a.stdout, noColor)
 }
 
 func defaultApp() *app {
