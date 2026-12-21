@@ -30,6 +30,8 @@ func TestRenderMarkdown(t *testing.T) {
 		Reason: "new feedback from @samanhappy on src/services/oauthClientRegistration.ts",
 		UnaddressedFeedback: []triage.HumanEvent{
 			{
+				ID:     5000322897,
+				URL:    "https://github.com/samanhappy/mcphub/pull/1913#discussion_r5000322897",
 				Time:   time.Date(2026, 12, 21, 1, 50, 0, 0, time.UTC),
 				Author: "samanhappy",
 				Kind:   "thread",
@@ -44,6 +46,8 @@ func TestRenderMarkdown(t *testing.T) {
 	for _, want := range []string{
 		"# PR Follow-up Context: samanhappy/mcphub#1913",
 		"src/services/oauthClientRegistration.ts:206",
+		"id=`5000322897`",
+		"- URL: https://github.com/samanhappy/mcphub/pull/1913#discussion_r5000322897",
 		"@samanhappy",
 		"[P2] A valid token68 can start with /.",
 		"Recommended Next Steps",

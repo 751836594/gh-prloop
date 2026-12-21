@@ -115,8 +115,9 @@ gh prloop ci https://github.com/owner/repo/pull/123 --json
 ### 3. 一键打包跟进上下文喂给 Coding Agent
 ```bash
 gh prloop pack                              # 自动推断当前 Git 分支对应的 PR
-gh prloop pack owner/repo#123               # 输出精简 Markdown 上下文（含行内 diffHunk 与评论 file:line 代码片段）
-gh prloop pack owner/repo#123 | pbcopy      # 复制到剪贴板贴给 Cursor / Antigravity
+gh prloop pack owner/repo#123               # 输出精简 Markdown 上下文（含评论 ID/直达链接、行内 diffHunk 与 file:line 片段）
+gh prloop pack owner/repo#123 --copy        # 一键复制纯净原始 Markdown 到系统剪贴板并提示字节/估算 token
+gh prloop pack owner/repo#123 --json        # 输出结构化 JSON 上下文包（内含原始 Markdown 字段）
 gh prloop pack owner/repo#123 --diff | claude -p -
 gh prloop pack --role reviewer owner/repo#123 | claude -p -  # 审稿模式：自动附带 PR 描述、过滤后的 diff 与 Code Review 检查表
 gh prloop pack owner/repo#123 --file internal/server.go      # 仅导出指定文件的 diff（自动开启 --diff）

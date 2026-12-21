@@ -44,6 +44,8 @@ func BucketOrder(b Bucket) int {
 }
 
 type HumanEvent struct {
+	ID       int64     `json:"id,omitempty"`
+	URL      string    `json:"url,omitempty"`
 	Time     time.Time `json:"time"`
 	Author   string    `json:"author"`
 	Kind     string    `json:"kind"` // comment, review:CHANGES_REQUESTED, review:COMMENTED, review:APPROVED, thread
@@ -250,6 +252,8 @@ func collectCommentEvents(tl *prTimeline, comments []github.Comment, selfLogin s
 			continue
 		}
 		ev := HumanEvent{
+			ID:     c.DatabaseID,
+			URL:    c.URL,
 			Time:   c.CreatedAt,
 			Author: c.Author.Login,
 			Kind:   "comment",
@@ -270,6 +274,8 @@ func collectReviewEvents(tl *prTimeline, reviews []github.Review, selfLogin stri
 			continue
 		}
 		ev := HumanEvent{
+			ID:     r.DatabaseID,
+			URL:    r.URL,
 			Time:   r.SubmittedAt,
 			Author: r.Author.Login,
 			Kind:   "review:" + r.State,
@@ -328,6 +334,8 @@ func makeThreadEvent(th github.ReviewThread, c github.Comment) HumanEvent {
 		line = *th.Line
 	}
 	return HumanEvent{
+		ID:       c.DatabaseID,
+		URL:      c.URL,
 		Time:     c.CreatedAt,
 		Author:   c.Author.Login,
 		Kind:     "thread",

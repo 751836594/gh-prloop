@@ -115,8 +115,9 @@ Concurrently fetches failing GitHub Actions job logs — and extracts `CheckRun`
 ### 3. Pack clean follow-up context for your coding agent
 ```bash
 gh prloop pack                              # Auto-detect current git branch's PR
-gh prloop pack owner/repo#123               # Print Markdown bundle (inline diffHunk + comment file:line snippets)
-gh prloop pack owner/repo#123 | pbcopy      # Copy for Cursor / Antigravity / Chat
+gh prloop pack owner/repo#123               # Print Markdown bundle (comment IDs/links, inline diffHunk & file:line snippets)
+gh prloop pack owner/repo#123 --copy        # Copy canonical raw Markdown directly to system clipboard with token estimate
+gh prloop pack owner/repo#123 --json        # Output structured JSON context bundle (including canonical Markdown)
 gh prloop pack owner/repo#123 --diff | claude -p -
 gh prloop pack --role reviewer owner/repo#123 | claude -p -  # Reviewer mode: PR description, diff & review checklist
 gh prloop pack owner/repo#123 --file internal/server.go      # Focus diff on specific file(s)

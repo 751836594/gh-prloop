@@ -256,8 +256,11 @@ func writeFeedback(b *strings.Builder, events []triage.HumanEvent, changedFiles 
 		b.WriteString("## Unaddressed Human Feedback (Bot Noise Filtered)\n\n")
 	}
 	for i, ev := range events {
-		fmt.Fprintf(b, "### %d. @%s (%s%s, %s)\n\n",
-			i+1, ev.Author, ev.Kind, formatEventLocation(ev), ev.Time.UTC().Format("2006-01-02 15:04 UTC"))
+		fmt.Fprintf(b, "### %d. @%s (%s%s%s, %s)\n\n",
+			i+1, ev.Author, ev.Kind, formatEventLocation(ev), formatEventID(ev), ev.Time.UTC().Format("2006-01-02 15:04 UTC"))
+		if ev.URL != "" {
+			fmt.Fprintf(b, "- URL: %s\n\n", ev.URL)
+		}
 		if hunk := trimDiffHunk(ev.DiffHunk, defaultMaxDiffHunkLines); hunk != "" {
 			b.WriteString("```diff\n")
 			b.WriteString(hunk)
@@ -266,6 +269,13 @@ func writeFeedback(b *strings.Builder, events []triage.HumanEvent, changedFiles 
 		fmt.Fprintf(b, "%s\n\n", ev.Body)
 		writeEventAnchorSnippets(b, ev, changedFiles, anchorDiff)
 	}
+}
+
+func formatEventID(ev triage.HumanEvent) string {
+	if ev.ID <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(", id=`%d`", ev.ID)
 }
 
 func writeEventAnchorSnippets(b *strings.Builder, ev triage.HumanEvent, changedFiles []string, anchorDiff string) {

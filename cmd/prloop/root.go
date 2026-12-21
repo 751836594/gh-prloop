@@ -46,18 +46,19 @@ type githubService interface {
 }
 
 type app struct {
-	stdout       io.Writer
-	stderr       io.Writer
-	service      func(context.Context) (githubService, error)
-	currentPR    func(context.Context, githubService) (github.PRRef, error)
-	configDir    func() (string, error)
-	now          func() time.Time
-	getenv       func(string) string
-	sleep        func(context.Context, time.Duration) error
-	notify       func(context.Context, string, string) error
-	styleFor     func(io.Writer, bool) render.Style
-	onFlagSet    func(cmd string, fs *flag.FlagSet)
-	langOverride string
+	stdout        io.Writer
+	stderr        io.Writer
+	service       func(context.Context) (githubService, error)
+	currentPR     func(context.Context, githubService) (github.PRRef, error)
+	configDir     func() (string, error)
+	now           func() time.Time
+	getenv        func(string) string
+	sleep         func(context.Context, time.Duration) error
+	notify        func(context.Context, string, string) error
+	copyClipboard func(context.Context, string) error
+	styleFor      func(io.Writer, bool) render.Style
+	onFlagSet     func(cmd string, fs *flag.FlagSet)
+	langOverride  string
 }
 
 func (a *app) style(noColor bool) render.Style {
@@ -82,11 +83,12 @@ func defaultApp() *app {
 		currentPR: func(ctx context.Context, svc githubService) (github.PRRef, error) {
 			return github.ResolveCurrentPR(ctx, svc)
 		},
-		configDir: config.Dir,
-		now:       func() time.Time { return time.Now().UTC() },
-		getenv:    os.Getenv,
-		sleep:     sleepWithContext,
-		notify:    sendDesktopNotification,
+		configDir:     config.Dir,
+		now:           func() time.Time { return time.Now().UTC() },
+		getenv:        os.Getenv,
+		sleep:         sleepWithContext,
+		notify:        sendDesktopNotification,
+		copyClipboard: writeSystemClipboard,
 	}
 }
 
