@@ -812,26 +812,22 @@ func (b Bundle) WatchTitle(role triage.Role) string {
 // WatchMeta formats the header metadata strip for `gh prloop watch`.
 func (b Bundle) WatchMeta(interval time.Duration, repoFilter string, notify bool) string {
 	every := b.FormatDuration(interval)
-	var parts []string
+	intervalLabel := "every " + every
+	notifyLabel := "notify on"
+	stopLabel := "Ctrl+C to stop"
 	if b.IsZH() {
-		parts = append(parts, "每 "+every+"轮询")
-		if repoFilter != "" {
-			parts = append(parts, repoFilter)
-		}
-		if notify {
-			parts = append(parts, "桌面通知")
-		}
-		parts = append(parts, "Ctrl+C 退出")
-	} else {
-		parts = append(parts, "every "+every)
-		if repoFilter != "" {
-			parts = append(parts, repoFilter)
-		}
-		if notify {
-			parts = append(parts, "notify on")
-		}
-		parts = append(parts, "Ctrl+C to stop")
+		intervalLabel = "每 " + every + "轮询"
+		notifyLabel = "桌面通知"
+		stopLabel = "Ctrl+C 退出"
 	}
+	parts := []string{intervalLabel}
+	if repoFilter != "" {
+		parts = append(parts, repoFilter)
+	}
+	if notify {
+		parts = append(parts, notifyLabel)
+	}
+	parts = append(parts, stopLabel)
 	return strings.Join(parts, " · ")
 }
 
