@@ -73,10 +73,11 @@ func (a *app) renderStats(stats github.UserStats, st render.Style, tr i18n.Bundl
 		st.Dim(lbl.Open), st.Yellow(fmt.Sprintf("%d", stats.OpenPRs)),
 		st.Dim(lbl.Closed), stats.ClosedPRs,
 	)
+	ruleWidth := render.CardWidth("gh-prloop stats", name, []string{summaryLine})
 	a.outstr(render.HeaderCardLines(st, "gh-prloop stats", name, []string{summaryLine}))
 	a.outln()
 
-	a.outln(render.SectionDivider(st, st.Cyan("● "+lbl.PullSharkHeader), ""))
+	a.outln(render.SectionDividerWidth(st, st.Cyan("● "+lbl.PullSharkHeader), "", ruleWidth))
 	a.outln()
 	tier, nextTarget, nextLabel := pullSharkProgress(stats.MergedPRs)
 	labelW := max(render.DisplayWidth(lbl.CurrentTier), render.DisplayWidth(lbl.NextTier))
@@ -96,7 +97,7 @@ func (a *app) renderStats(stats github.UserStats, st render.Style, tr i18n.Bundl
 	if len(stats.RecentRepos) == 0 {
 		return
 	}
-	a.outln(render.SectionDivider(st, st.Bold("● "+lbl.TopReposHeader), lbl.TopReposSub))
+	a.outln(render.SectionDividerWidth(st, st.Bold("● "+lbl.TopReposHeader), lbl.TopReposSub, ruleWidth))
 	a.outln()
 	limit := min(statsTopReposLimit, len(stats.RecentRepos))
 	top := stats.RecentRepos[:limit]

@@ -220,6 +220,7 @@ func parseSubcommandFlags(fs *flag.FlagSet, args []string, interspersed bool) (h
 
 func (a *app) writeJSON(v any) int {
 	enc := json.NewEncoder(a.stdout)
+	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(v); err != nil {
 		a.errf("error encoding JSON: %v\n", err)

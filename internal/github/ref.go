@@ -26,11 +26,11 @@ func ParsePRRef(input string) (PRRef, error) {
 	}
 	if strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") {
 		u, err := url.Parse(s)
-		if err != nil {
-			return PRRef{}, fmt.Errorf("invalid PR URL %q: %w", input, err)
+		if err != nil || u.Host == "" {
+			return PRRef{}, fmt.Errorf("invalid PR URL %q", input)
 		}
 		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-		if len(parts) < 4 || (parts[2] != "pull" && parts[2] != "pulls") {
+		if len(parts) < 4 || !isValidRepoSegment(parts[0]) || !isValidRepoSegment(parts[1]) || (parts[2] != "pull" && parts[2] != "pulls") {
 			return PRRef{}, fmt.Errorf("invalid GitHub PR URL %q", input)
 		}
 		num, err := strconv.Atoi(parts[3])
@@ -45,7 +45,7 @@ func ParsePRRef(input string) (PRRef, error) {
 		return PRRef{}, fmt.Errorf("invalid PR reference %q (expected owner/repo#123 or GitHub URL)", input)
 	}
 	owner, repo, ok := strings.Cut(repoPart, "/")
-	if !ok || owner == "" || repo == "" {
+	if !ok || !isValidRepoSegment(owner) || !isValidRepoSegment(repo) {
 		return PRRef{}, fmt.Errorf("invalid repo in %q (expected owner/repo#123)", input)
 	}
 	num, err := strconv.Atoi(numPart)
@@ -53,4 +53,8 @@ func ParsePRRef(input string) (PRRef, error) {
 		return PRRef{}, fmt.Errorf("invalid PR number in %q", input)
 	}
 	return PRRef{Owner: owner, Repo: repo, Number: num}, nil
+}
+
+func isValidRepoSegment(s string) bool {
+	return s != "" && !strings.ContainsAny(s, "/ \t\r\n")
 }

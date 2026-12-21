@@ -13,9 +13,13 @@ func TestParsePRRef(t *testing.T) {
 		{in: "https://github.com/samanhappy/mcphub/pulls/1913/files", want: PRRef{Owner: "samanhappy", Repo: "mcphub", Number: 1913}},
 		{in: "owner/repo", wantErr: true},
 		{in: "owner/#12", wantErr: true},
+		{in: "owner/org/repo#12", wantErr: true},
+		{in: "owner/my repo#12", wantErr: true},
 		{in: "owner/repo#0", wantErr: true},
 		{in: "https://github.com/owner/repo/pull/notanumber", wantErr: true},
 		{in: "https://github.com/owner/repo/issues/12", wantErr: true},
+		{in: "https://github.com//repo/pull/12", wantErr: true},
+		{in: "https:///owner/repo/pull/12", wantErr: true},
 		{in: "", wantErr: true},
 	}
 	for _, tt := range tests {

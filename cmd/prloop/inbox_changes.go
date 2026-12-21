@@ -40,7 +40,7 @@ func (a *app) runInboxChanges(
 	if jsonOut {
 		return a.writeJSON(delta)
 	}
-	a.renderInboxDelta(role, fetched.viewer, delta, fetched.fromCache, fetched.cacheAge, render.NewStyleFor(a.stdout, noColor), tr)
+	a.renderInboxDelta(tr.ChangesTitle(role), fetched.viewer, delta, fetched.fromCache, fetched.cacheAge, render.NewStyleFor(a.stdout, noColor), tr)
 	return 0
 }
 
@@ -158,12 +158,11 @@ func filterDeltasByBuckets(changes []triage.PRDelta, allowed map[triage.Bucket]s
 	return out
 }
 
-func (a *app) renderInboxDelta(role triage.Role, viewer string, delta triage.InboxDelta, fromCache bool, cacheAge time.Duration, st render.Style, tr i18n.Bundle) {
+func (a *app) renderInboxDelta(title, viewer string, delta triage.InboxDelta, fromCache bool, cacheAge time.Duration, st render.Style, tr i18n.Bundle) {
 	cacheNote := ""
 	if fromCache {
 		cacheNote = tr.CacheMeta(cacheAge)
 	}
-	title := tr.ChangesTitle(role)
 	if delta.Baseline {
 		meta := fmt.Sprintf("@%s · %s", viewer, tr.OpenPRsCount(delta.CurrentOpen))
 		if cacheNote != "" {
