@@ -119,6 +119,8 @@ gh prloop ack --clear               # Clear all local acknowledgments
 gh prloop watch --interval 5m --notify        # Read-only polling monitor with optional desktop notifications (--count N for bounded runs, --json for NDJSON)
 gh prloop stats                     # Contributor merge rate & Pull Shark progress
 gh prloop stats --json
+gh prloop doctor                    # Self-check token source (never prints secrets), GraphQL/REST rate limits, and local config/state health
+gh prloop doctor --json
 gh prloop completion zsh            # Generate shell completions for zsh, bash, or fish (supports both gh prloop and gh-prloop)
 gh prloop help inbox --lang zh      # Show bilingual subcommand flags and examples
 ```

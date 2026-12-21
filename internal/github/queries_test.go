@@ -507,3 +507,28 @@ func TestGetUserStats(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckHealth(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/rate_limit" {
+			_, _ = w.Write([]byte(`{"resources":{"core":{"limit":5000,"remaining":4910,"reset":1798000000}}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{
+			"data": {
+				"viewer": {"login": "octocat"},
+				"rateLimit": {"limit": 5000, "remaining": 4820, "resetAt": "2026-12-21T13:00:00Z"}
+			}
+		}`))
+	}))
+	defer srv.Close()
+
+	c := NewClientWithEndpoints("tok", srv.URL+"/graphql", srv.URL, srv.Client())
+	health, err := c.CheckHealth(context.Background())
+	if err != nil {
+		t.Fatalf("CheckHealth error: %v", err)
+	}
+	if health.Viewer != "octocat" || health.GraphQL.Remaining != 4820 || health.REST == nil || health.REST.Remaining != 4910 {
+		t.Fatalf("unexpected health: %+v", health)
+	}
+}

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Add `gh prloop doctor` (`--lang`, `--json`, `--no-color`) to inspect authentication source (without ever exposing secrets), GitHub GraphQL/REST rate limits, `config.json` validity, active/CI/expired local ack counts, and local state/cache footprint.
 - Include GitHub review/comment database IDs and permalinks in `gh prloop pack` feedback entries, and add `--copy` (zero-dependency cross-platform clipboard copy with byte/token summary) and `--json` (structured bundle including canonical Markdown) to `pack`.
 - Add `--sort updated|stars|age`, `--exclude-repo` (exact `owner/repo` or `owner/*` wildcards, merged with persistent `ignoreRepos` in `config.json`), and `--stale <duration>` (e.g. `14d`, `2w`, `72h`) to `gh prloop inbox` (and honor `ignoreRepos` in `watch`).
 - Add smart CI flake snoozing via `gh prloop ack --ci` (optionally with `--note` and `--until`), recording the PR's current `headSHA` and failing check set locally in `state.json` so confirmed external `CI_FAILED` / `APPROVED_CI_FAIL` flakes stay out of `inbox` and `watch` until a new commit, a new failing check, a new human comment, or `--until` expiry wakes them automatically.

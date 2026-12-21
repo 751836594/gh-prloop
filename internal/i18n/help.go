@@ -270,6 +270,30 @@ var commandSpecs = []CommandSpec{
 		},
 	},
 	{
+		Name:      "doctor",
+		SummaryEN: "Diagnose GitHub authentication, API rate limits, and local config/state health",
+		SummaryZH: "一键自检 GitHub 认证来源、API 配额与本地配置/缓存健康状态",
+		UsageEN: []string{
+			"gh prloop doctor [flags]",
+		},
+		UsageZH: []string{
+			"gh prloop doctor [参数]",
+		},
+		Flags: []FlagSpec{
+			{Name: "lang", ValueHintEN: "en|zh|auto", DescEN: "Output language (en, zh, auto)", DescZH: "输出语言（en、zh、auto）", Values: langValues},
+			{Name: "json", IsBool: true, DescEN: "Output machine-readable JSON", DescZH: "输出机器可读 JSON"},
+			{Name: "no-color", IsBool: true, DescEN: "Disable ANSI color output", DescZH: "禁用 ANSI 彩色输出"},
+		},
+		ExamplesEN: []string{
+			"gh prloop doctor",
+			"gh prloop doctor --json",
+		},
+		ExamplesZH: []string{
+			"gh prloop doctor --lang zh",
+			"gh prloop doctor --json",
+		},
+	},
+	{
 		Name:       "completion",
 		SummaryEN:  "Generate shell completion scripts for zsh, bash, or fish (supports both gh prloop and gh-prloop)",
 		SummaryZH:  "生成 zsh、bash 或 fish 的 Shell 自动补全脚本（同时支持 gh prloop 与 gh-prloop）",

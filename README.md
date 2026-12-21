@@ -148,10 +148,12 @@ gh prloop watch --role reviewer --notify      # Monitor incoming review requests
 gh prloop watch --interval 5m --count 1 --json  # Emit compact NDJSON delta lines for scripting
 ```
 
-### 6. Contributor & Pull Shark progress stats
+### 6. Contributor stats & environment health check (`stats` / `doctor`)
 ```bash
 gh prloop stats
 gh prloop stats --json
+gh prloop doctor                            # Check token source, GraphQL/REST quotas, config.json & state.json
+gh prloop doctor --json
 ```
 
 ### 7. Shell completions (`zsh` / `bash` / `fish`) & bilingual `--help`

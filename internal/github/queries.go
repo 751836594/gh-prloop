@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -807,4 +808,68 @@ func (c *Client) GetUserStats(ctx context.Context) (UserStats, error) {
 		ClosedPRs:   resp.Viewer.Closed.TotalCount,
 		RecentRepos: repos,
 	}, nil
+}
+
+const doctorHealthQuery = `
+query {
+  viewer { login }
+  rateLimit {
+    limit
+    remaining
+    resetAt
+  }
+}
+`
+
+// CheckHealth verifies GitHub GraphQL connectivity and retrieves GraphQL and REST rate limits.
+func (c *Client) CheckHealth(ctx context.Context) (APIHealth, error) {
+	var gqlResp struct {
+		Viewer struct {
+			Login string `json:"login"`
+		} `json:"viewer"`
+		RateLimit struct {
+			Limit     int       `json:"limit"`
+			Remaining int       `json:"remaining"`
+			ResetAt   time.Time `json:"resetAt"`
+		} `json:"rateLimit"`
+	}
+	if err := c.DoGraphQL(ctx, doctorHealthQuery, nil, &gqlResp); err != nil {
+		return APIHealth{}, err
+	}
+	health := APIHealth{
+		Viewer: gqlResp.Viewer.Login,
+		GraphQL: RateLimitBucket{
+			Limit:     gqlResp.RateLimit.Limit,
+			Remaining: gqlResp.RateLimit.Remaining,
+			ResetAt:   gqlResp.RateLimit.ResetAt.UTC(),
+		},
+	}
+	if restBucket := c.fetchRESTCoreRateLimit(ctx); restBucket != nil {
+		health.REST = restBucket
+	}
+	return health, nil
+}
+
+func (c *Client) fetchRESTCoreRateLimit(ctx context.Context) *RateLimitBucket {
+	body, err := c.doAuthenticatedGET(ctx, c.restBase+"/rate_limit", "application/vnd.github+json", maxErrorBodyBytes, "rate limit")
+	if err != nil {
+		return nil
+	}
+	var parsed struct {
+		Resources struct {
+			Core struct {
+				Limit     int   `json:"limit"`
+				Remaining int   `json:"remaining"`
+				Reset     int64 `json:"reset"`
+			} `json:"core"`
+		} `json:"resources"`
+	}
+	if err := json.Unmarshal([]byte(body), &parsed); err != nil || parsed.Resources.Core.Limit <= 0 {
+		return nil
+	}
+	return &RateLimitBucket{
+		Limit:     parsed.Resources.Core.Limit,
+		Remaining: parsed.Resources.Core.Remaining,
+		ResetAt:   time.Unix(parsed.Resources.Core.Reset, 0).UTC(),
+	}
 }
