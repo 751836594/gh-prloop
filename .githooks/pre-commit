@@ -9,4 +9,7 @@ if [ -n "$unformatted" ]; then
 fi
 
 go vet ./...
+if command -v python3 >/dev/null 2>&1; then
+  python3 scripts/release_sync.py check
+fi
 go test -race -count=1 ./...

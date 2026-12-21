@@ -35,6 +35,10 @@ jobs:
         uses: golangci/golangci-lint-action@v10.0.0
         with:
           version: v2.16
+      - name: Verify docs, demo SVGs & Skill sync
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 scripts/release_sync.py check
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Run unit tests with race detector
         run: go test -race -count=1 -cover ./...
 

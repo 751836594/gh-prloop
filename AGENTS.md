@@ -20,7 +20,7 @@ This repository welcomes AI-assisted development. Follow these project rules str
    - Preserve cross-host redirect header stripping in `internal/github/client.go`.
    - Keep response body reads bounded with `io.LimitReader`.
 4. **Scoped diffs**: Keep changes minimal and focused on the requested task. Do not reformat unrelated files.
-5. **Bilingual docs**: When adding or changing CLI flags, subcommands, or buckets, update both `README.md` and `README_CN.md`.
+5. **Bilingual docs & Skill sync**: When adding or changing CLI flags, subcommands, config keys, or buckets, update `README.md`, `README_CN.md`, and `skills/gh-prloop/SKILL.md` in the same PR (verified automatically by `make check-sync`).
 
 ## Required Reading
 
@@ -33,9 +33,18 @@ This repository welcomes AI-assisted development. Follow these project rules str
 - Did this change duplicate logic across files? Consolidate shared helpers cleanly.
 - Is every new code path covered by fast, offline unit tests (`make cover`)?
 
+## Release & Auto-Sync Protocol
+
+Whenever preparing or publishing a new version `vX.Y.Z`:
+1. Run `make release-prep VERSION=vX.Y.Z` (or trigger `.github/workflows/release-sync.yml` manually) to promote `CHANGELOG.md`, sync version badges/labels in `docs/demo.svg` and `docs/demo_zh.svg`, update `skills/gh-prloop/SKILL.md`, and validate SVG XML.
+2. Review `git log <prev-tag>..HEAD` for headline `feat:` changes: if a major capability or UX shift shipped, refresh the relevant `README.md` / `README_CN.md` examples, `skills/gh-prloop/SKILL.md` playbook guidance, and `docs/demo.svg` / `docs/demo_zh.svg` showcase scenes (visually verify SVG renders in Chrome when modifying layout/text).
+3. Run `make check` (includes `make check-sync`), merge the release-prep PR into `main`, then push tag `vX.Y.Z`.
+4. `.github/workflows/release.yml` automatically builds precompiled binaries + SLSA provenance, populates GitHub Release Notes from `CHANGELOG.md`, warms `pkg.go.dev`, and opens a sync PR if any release surface drifted (`.github/workflows/release-sync.yml` handles manual Web UI releases and on-demand `workflow_dispatch` runs).
+5. Run `make sync-local` to upgrade the local `gh prloop` extension and mirror `skills/gh-prloop/SKILL.md` into installed local agent skill directories.
+
 ## Mandatory Verification Before Finishing
 
-Run `make check` (or all commands below) and ensure zero failures/warnings:
+Run `make check` (which runs `fmt-check`, `vet`, `check-sync`, race tests, and `build`) and ensure zero failures/warnings:
 
 ```bash
 make check

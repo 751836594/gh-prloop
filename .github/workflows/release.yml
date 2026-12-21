@@ -5,18 +5,65 @@ on:
     tags:
       - "v*"
 
-permissions:
-  contents: write
-  id-token: write
-  attestations: write
+permissions: {}
 
 jobs:
   release:
+    name: Build & Publish Release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Pre-flight sync check (advisory)
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if ! python3 scripts/release_sync.py check --tag "${RELEASE_TAG}"; then
+            echo "::warning::Release surfaces are not fully synced to ${RELEASE_TAG}; sync-release-surfaces job will open a follow-up PR automatically."
+          fi
       - uses: cli/gh-extension-precompile@v2
         with:
           go_version: stable
           generate_attestations: true
           go_build_options: -ldflags=-s -w -X github.com/751836594/gh-prloop/cmd/prloop.Version=${{ github.ref_name }}
+      - name: Publish Release Notes from CHANGELOG.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python3 scripts/release_sync.py notes --version "${RELEASE_TAG}" > /tmp/release-notes.md
+          gh release edit "${RELEASE_TAG}" --notes-file /tmp/release-notes.md
+      - name: Refresh pkg.go.dev index
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          REPO_NAME: ${{ github.repository }}
+        run: |
+          curl -fsS -X POST "https://pkg.go.dev/fetch/github.com/${REPO_NAME}@${RELEASE_TAG}" >/dev/null || echo "::warning::pkg.go.dev fetch failed; module will index automatically"
+
+  sync-release-surfaces:
+    name: Sync Docs, Demo SVGs & Skill
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Sync release surfaces and open PR if needed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if [[ "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            bash scripts/open-release-sync-pr.sh "${RELEASE_TAG}"
+          else
+            echo "Skipping post-release sync for non-stable tag: ${RELEASE_TAG}"
+          fi
