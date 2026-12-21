@@ -38,8 +38,14 @@ func (a *app) runPack(ctx context.Context, args []string) int {
 		return 1
 	}
 
-	item := triage.Classify(pr, viewer, triage.NewBotFilter(*includeBots, splitCSV(*extraBots)))
-	opts := a.buildPackOptions(ctx, svc, ref, item, *includeCI, *includeDiff, *maxDiffLines)
+	cfg := a.loadConfig()
+	effectiveMaxDiff := *maxDiffLines
+	if !flagProvided(fs, "max-diff-lines") && cfg.MaxDiffLines != nil {
+		effectiveMaxDiff = *cfg.MaxDiffLines
+	}
+
+	item := triage.Classify(pr, viewer, triage.NewBotFilter(*includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(*extraBots))))
+	opts := a.buildPackOptions(ctx, svc, ref, item, *includeCI, *includeDiff, effectiveMaxDiff)
 	a.outstr(pack.RenderMarkdown(item, opts))
 	return 0
 }

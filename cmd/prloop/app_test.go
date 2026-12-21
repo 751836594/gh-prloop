@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -455,6 +457,81 @@ func TestAppAckEdgeCases(t *testing.T) {
 		if code := h.app.run(context.Background(), badArgs); code != 2 {
 			t.Fatalf("args %v returned code %d, want 2", badArgs, code)
 		}
+	}
+}
+
+func TestAppConfigAndInboxFilters(t *testing.T) {
+	dir := t.TempDir()
+	cfgJSON := `{"ignoreBots":["custom-review-bot"],"excludeDrafts":true,"maxDiffLines":2}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(cfgJSON), 0o600); err != nil {
+		t.Fatalf("write config.json: %v", err)
+	}
+
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	svc := &fakeService{
+		viewer: "me",
+		openPRs: []github.PullRequest{
+			{
+				Repo: "org/draft", Number: 1, Title: "wip draft", Author: "me",
+				IsDraft: true, Mergeable: "CONFLICTING", BaseRef: "main", CIState: "SUCCESS", HeadCommitDate: t0,
+			},
+			{
+				Repo: "org/botonly", Number: 2, Title: "bot comment only", Author: "me",
+				Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0,
+				Comments: []github.Comment{
+					{Author: &github.Author{Login: "custom-review-bot", TypeName: "User"}, CreatedAt: t0.Add(time.Hour), Body: "automated check"},
+				},
+			},
+			{
+				Repo: "org/approved", Number: 3, Title: "approved ready", Author: "me",
+				Mergeable: "MERGEABLE", ReviewDecision: "APPROVED", CIState: "SUCCESS", HeadCommitDate: t0,
+			},
+		},
+		pr: github.PullRequest{
+			Repo: "org/app", Number: 10, Title: "pack config test", Author: "me",
+			Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0,
+			Comments: []github.Comment{
+				{Author: &github.Author{Login: "custom-review-bot", TypeName: "User"}, CreatedAt: t0.Add(time.Hour), Body: "bot noise"},
+			},
+		},
+		diff: "diff --git a/main.go b/main.go\n+a\n+b\n+c\n",
+	}
+
+	h := newTestHarness(svc, nil)
+	h.app.configDir = func() (string, error) { return dir, nil }
+
+	// Config excludes draft PR and ignores custom-review-bot.
+	if code := h.app.run(context.Background(), []string{"inbox", "--all", "--no-color"}); code != 0 {
+		t.Fatalf("inbox code=%d err=%q", code, h.stderr.String())
+	}
+	out := h.stdout.String()
+	if strings.Contains(out, "org/draft#1") || strings.Contains(out, "ACTION_REQUIRED —") {
+		t.Fatalf("expected draft excluded and custom-review-bot filtered:\n%s", out)
+	}
+
+	// Explicit --no-drafts=false overrides config.json, and --bucket filters both text and JSON.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--no-drafts=false", "--bucket", "CONFLICTING", "--json"}); code != 0 {
+		t.Fatalf("inbox --bucket json code=%d err=%q", code, h.stderr.String())
+	}
+	var filtered []triage.TriagedPR
+	if err := json.Unmarshal(h.stdout.Bytes(), &filtered); err != nil || len(filtered) != 1 || filtered[0].PR.Number != 1 {
+		t.Fatalf("unexpected bucket JSON: len=%d err=%v out=%s", len(filtered), err, h.stdout.String())
+	}
+
+	// Invalid --bucket returns exit code 2.
+	h.stderr.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--bucket", "NOT_A_BUCKET"}); code != 2 {
+		t.Fatalf("expected exit code 2 for invalid bucket, got %d", code)
+	}
+
+	// Pack applies config ignoreBots and maxDiffLines=2 when CLI flag is omitted.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"pack", "org/app#10", "--diff", "--ci=false"}); code != 0 {
+		t.Fatalf("pack code=%d err=%q", code, h.stderr.String())
+	}
+	if strings.Contains(h.stdout.String(), "bot noise") || !strings.Contains(h.stdout.String(), "diff truncated") {
+		t.Fatalf("expected config ignoreBots + maxDiffLines applied in pack:\n%s", h.stdout.String())
 	}
 }
 

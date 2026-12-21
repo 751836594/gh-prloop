@@ -155,6 +155,45 @@ func (a *app) writeJSON(v any) int {
 	return 0
 }
 
+func (a *app) loadConfig() config.Config {
+	if a.configDir == nil {
+		return config.Config{}
+	}
+	dir, err := a.configDir()
+	if err != nil || dir == "" {
+		return config.Config{}
+	}
+	cfg, err := config.LoadConfig(dir)
+	if err != nil {
+		a.errf("warning: could not load config.json: %v\n", err)
+		return config.Config{}
+	}
+	return cfg
+}
+
+func flagProvided(fs *flag.FlagSet, name string) bool {
+	found := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			found = true
+		}
+	})
+	return found
+}
+
+func mergeBotLists(base, extra []string) []string {
+	if len(base) == 0 {
+		return extra
+	}
+	if len(extra) == 0 {
+		return base
+	}
+	out := make([]string, 0, len(base)+len(extra))
+	out = append(out, base...)
+	out = append(out, extra...)
+	return out
+}
+
 func (a *app) resolvePRArg(ctx context.Context, args []string, usage string) (githubService, github.PRRef, int) {
 	if len(args) > 1 {
 		a.errln(usage)

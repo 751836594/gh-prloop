@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Display a transient, TTY-only progress status line on `stderr` while paging open PRs in `gh prloop inbox`.
 - Include compact inline `diffHunk` code context for unaddressed review threads in `gh prloop pack`, and automatically filter noisy lockfile/generated diffs with `--max-diff-lines` (default `400`, `0` = unlimited) when `--diff` is enabled.
 - Add local-only `gh prloop ack [PR]` (`--undo`, `--list`, `--clear`) stored in `~/.config/gh-prloop/state.json` to silence non-blocking maintainer notes until new human activity arrives, plus `gh prloop inbox --verbose` and `--no-acks`.
+- Add optional persistent JSON config (`~/.config/gh-prloop/config.json` supporting `ignoreBots`, `excludeDrafts`, and `maxDiffLines`) plus `gh prloop inbox --no-drafts` and `--bucket` filters.
 
 ### Changed
 - Filter `gh prloop inbox --repo owner/repo` server-side via GitHub GraphQL search instead of paging through all open PRs client-side.
