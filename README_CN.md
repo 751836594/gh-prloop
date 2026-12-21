@@ -143,6 +143,21 @@ gh prloop stats
 gh prloop stats --json
 ```
 
+### 7. Shell 自动补全（`zsh` / `bash` / `fish`）与全子命令双语 `--help`
+零依赖生成三端自动补全脚本（一键 Tab 补全子命令、全部参数以及 `--bucket` / `--role` / `--lang` / `--format` 枚举值，同时兼容 `gh prloop` 与独立二进制 `gh-prloop`）：
+```bash
+eval "$(gh prloop completion zsh)"        # 加入 ~/.zshrc 永久生效
+source <(gh prloop completion bash)       # 加入 ~/.bashrc（兼容 macOS Bash 3.2+）
+gh prloop completion fish | source        # 或写入 ~/.config/fish/completions/gh-prloop.fish
+```
+
+所有子命令均已升级为带示例的中英双语帮助面板：
+```bash
+gh prloop inbox --help --lang zh
+gh prloop ci --help --lang zh
+gh prloop help pack --lang zh
+```
+
 运行 `gh prloop <command> --help` 可查看完整参数（`--lang`、`--role`、`--format`、`--no-color`、`--verbose`、`--changes`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--anchors=false`、`--file`、`--max-diff-lines`、`--rerun-flakes`、`--dry-run`、`--note`、`--until`、`--interval`、`--count`、`--notify` 等）。
 
 ### 界面语言切换（`en` / `zh` / `auto`）

@@ -59,7 +59,7 @@ func (a *app) parseCIOptions(args []string) (opts ciOptions, posArgs []string, h
 	langFlag := fs.String("lang", "", "Output language (en, zh, auto)")
 	jsonOut := fs.Bool("json", false, "Output machine-readable JSON")
 	noColor := fs.Bool("no-color", false, "Disable ANSI color output")
-	if h, code := parseSubcommandFlags(fs, args, true); h {
+	if h, code := a.parseSubcommandFlags(fs, "ci", args, true); h {
 		return ciOptions{}, nil, true, code
 	}
 	if *cacheTTL < 0 {

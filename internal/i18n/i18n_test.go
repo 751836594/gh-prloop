@@ -207,6 +207,16 @@ func TestBilingualMessagesAndFormatters(t *testing.T) {
 		_ = b.CIRerunForbiddenHint("ext/repo")
 		_ = b.CIRerunDryRunTip(2)
 		_ = b.CIRerunUntouchedNote(1)
+		_ = b.HelpHint("inbox")
+		for _, spec := range Commands() {
+			txt, ok := b.SubcommandHelp(spec.Name)
+			if !ok || !strings.Contains(txt, "gh prloop "+spec.Name) {
+				t.Errorf("SubcommandHelp(%q) missing header (ok=%v)", spec.Name, ok)
+			}
+		}
+		if _, ok := b.SubcommandHelp("nonexistent"); ok {
+			t.Error("expected SubcommandHelp(nonexistent) to return false")
+		}
 	}
 }
 

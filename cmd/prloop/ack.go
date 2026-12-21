@@ -32,7 +32,7 @@ func (a *app) runAck(ctx context.Context, args []string) int {
 	langFlag := fs.String("lang", "", "Output language (en, zh, auto)")
 	jsonOut := fs.Bool("json", false, "Output machine-readable JSON (with --list)")
 	noColor := fs.Bool("no-color", false, "Disable ANSI color output")
-	if handled, code := parseSubcommandFlags(fs, args, true); handled {
+	if handled, code := a.parseSubcommandFlags(fs, "ack", args, true); handled {
 		return code
 	}
 

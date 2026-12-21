@@ -17,27 +17,28 @@ func (b Bundle) Usage() string {
   gh prloop [--lang en|zh|auto] [command] [flags]
 
 子命令:
-  inbox    按优先级分拣 Open PR 并自动过滤机器人噪音（默认）
-  ci       诊断失败的 CI 检查（提取报错日志、区分偶发波动与真实回归）
-  pack     导出面向 Coding Agent（Claude/Codex 等）的高信噪比 Markdown 上下文
-  ack      本地确认非阻塞维护者留言，直到有新动态或到期时自动恢复提醒
-  watch    持续只读轮询 PR 增量变更，仅在出现新动态时输出（支持桌面通知）
-  stats    查看个人 PR 合并统计、高频仓库与 Pull Shark 成就进度
-  version  查看当前版本信息
+  inbox       按优先级分拣 Open PR 并自动过滤机器人噪音（默认）
+  ci          诊断失败的 CI 检查（提取报错日志、聚类根因、可选重跑偶发波动）
+  pack        导出面向 Coding Agent（Claude/Codex 等）的高信噪比 Markdown 上下文
+  ack         本地确认非阻塞维护者留言，直到有新动态或到期时自动恢复提醒
+  watch       持续只读轮询 PR 增量变更，仅在出现新动态时输出（支持桌面通知）
+  stats       查看个人 PR 合并统计、高频仓库与 Pull Shark 成就进度
+  completion  生成 zsh / bash / fish 自动补全脚本
+  version     查看当前版本信息
+  help        查看顶层或指定子命令的帮助信息
 
 常用示例:
-  gh prloop --lang zh                        # 中文界面查看待处理 PR
-  gh prloop inbox --role reviewer --lang zh  # 审稿人视图：查看请求我评审的 Open PR
-  gh prloop inbox --changes --lang zh        # 对比上次快照的增量变更（合并/新反馈/冲突/CI）
-  gh prloop inbox --all --verbose            # 查看全部分桶及完整评审留言
-  gh prloop ci                               # 诊断当前分支关联的 PR
-  gh prloop ci owner/repo#123 owner/repo#456 # 并发诊断多个指定 PR
-  gh prloop ci --failed --summary --lang zh  # 自动扫描所有失败 PR 并按根因聚类汇总
-  gh prloop pack | pbcopy                    # 打包当前分支 PR 上下文到剪贴板
+  gh prloop --lang zh                              # 中文界面查看待处理 PR
+  gh prloop inbox --role reviewer --lang zh        # 审稿人视图：查看请求我评审的 Open PR
+  gh prloop inbox --changes --format md --lang zh  # 导出可直接贴进周报的 Markdown 进展摘要
+  gh prloop ci --failed --summary --lang zh        # 自动扫描所有失败 PR 并按根因聚类汇总
+  gh prloop ci --failed --rerun-flakes --dry-run   # 预览可重跑的偶发失败 Actions Job（只读）
+  gh prloop pack | pbcopy                          # 打包当前分支 PR 上下文到剪贴板
   gh prloop pack --role reviewer owner/repo#123 | claude -p -
   gh prloop ack owner/repo#123 --note "周六合并" --until 3d
-  gh prloop watch --interval 5m --notify     # 后台静默守望增量变更并推送桌面通知
-  gh prloop stats --lang zh                  # 查看个人合并统计
+  gh prloop watch --interval 5m --notify           # 后台静默守望增量变更并推送桌面通知
+  gh prloop completion zsh                         # 生成 Zsh 自动补全脚本
+  gh prloop help inbox --lang zh                   # 查看指定子命令的参数与示例
 
 语言配置:
   优先级: --lang 标志 > 环境变量 GH_PRLOOP_LANG > ~/.config/gh-prloop/config.json ("lang") > 默认 en
@@ -49,27 +50,28 @@ Usage:
   gh prloop [--lang en|zh|auto] [command] [flags]
 
 Commands:
-  inbox    Triage open PRs into actionable buckets with bot noise filtered (default)
-  ci       Diagnose failing CI checks on a PR (extract errors + classify flake vs regression)
-  pack     Export a token-efficient Markdown prompt bundle for coding agents (Claude/Codex/etc.)
-  ack      Acknowledge a PR locally until new human activity or --until expiry
-  watch    Poll open PRs read-only and print only incremental changes (optional desktop notifications)
-  stats    Show PR merge statistics and Pull Shark achievement progress
-  version  Print version information
+  inbox       Triage open PRs into actionable buckets with bot noise filtered (default)
+  ci          Diagnose failing CI checks (extract errors, cluster root causes, optional flake re-run)
+  pack        Export a token-efficient Markdown prompt bundle for coding agents (Claude/Codex/etc.)
+  ack         Acknowledge a PR locally until new human activity or --until expiry
+  watch       Poll open PRs read-only and print only incremental changes (optional desktop notifications)
+  stats       Show PR merge statistics and Pull Shark achievement progress
+  completion  Generate zsh, bash, or fish shell completion scripts
+  version     Print version information
+  help        Show help for gh-prloop or a specific subcommand
 
 Examples:
-  gh prloop                                  # Show actionable open PRs
-  gh prloop inbox --role reviewer            # Reviewer mode: triage PRs requesting your review
-  gh prloop inbox --changes                  # Show what changed since the last snapshot (merged, feedback, conflicts)
-  gh prloop inbox --all --verbose            # Show every bucket with full feedback previews
-  gh prloop ci                               # Diagnose current branch's PR
-  gh prloop ci owner/repo#123 owner/repo#456 # Diagnose one or more PRs concurrently
-  gh prloop ci --failed --summary            # Auto-scan all failing PRs grouped by root cause
-  gh prloop pack | pbcopy                    # Pack current branch's PR
+  gh prloop                                        # Show actionable open PRs
+  gh prloop inbox --role reviewer                  # Reviewer mode: triage PRs requesting your review
+  gh prloop inbox --changes --format md            # Export a Markdown progress report for standups
+  gh prloop ci --failed --summary                  # Auto-scan all failing PRs grouped by root cause
+  gh prloop ci --failed --rerun-flakes --dry-run   # Preview flaky Actions jobs eligible for re-run
+  gh prloop pack | pbcopy                          # Pack current branch's PR
   gh prloop pack --role reviewer owner/repo#123 | claude -p -
   gh prloop ack owner/repo#123 --note "Saturday merge" --until 3d
-  gh prloop watch --interval 5m --notify     # Quietly monitor PR changes with desktop notifications
-  gh prloop stats
+  gh prloop watch --interval 5m --notify           # Quietly monitor PR changes with desktop notifications
+  gh prloop completion zsh                         # Generate Zsh completion script
+  gh prloop help inbox                             # Show flags and examples for a subcommand
 
 Language:
   Priority: --lang flag > GH_PRLOOP_LANG env > ~/.config/gh-prloop/config.json ("lang") > en

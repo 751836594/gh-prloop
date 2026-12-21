@@ -68,7 +68,7 @@ func (a *app) parseInboxOptions(args []string) (opts inboxOptions, handled bool,
 	langFlag := fs.String("lang", "", "Output language (en, zh, auto)")
 	jsonOut := fs.Bool("json", false, "Output machine-readable JSON")
 	noColor := fs.Bool("no-color", false, "Disable ANSI color output")
-	if h, code := parseSubcommandFlags(fs, args, false); h {
+	if h, code := a.parseSubcommandFlags(fs, "inbox", args, false); h {
 		return inboxOptions{}, true, code
 	}
 	if fs.NArg() > 0 {

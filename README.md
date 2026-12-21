@@ -143,6 +143,21 @@ gh prloop stats
 gh prloop stats --json
 ```
 
+### 7. Shell completions (`zsh` / `bash` / `fish`) & bilingual `--help`
+Generate zero-dependency tab completion scripts (supporting subcommands, flags, enum values like `--bucket` / `--role` / `--lang` / `--format`, and both `gh prloop` and standalone `gh-prloop`):
+```bash
+eval "$(gh prloop completion zsh)"        # Add to ~/.zshrc
+source <(gh prloop completion bash)       # Add to ~/.bashrc (Bash 3.2+ compatible)
+gh prloop completion fish | source        # Or save to ~/.config/fish/completions/gh-prloop.fish
+```
+
+Every subcommand includes a bilingual help panel with aligned flags and examples:
+```bash
+gh prloop inbox --help
+gh prloop ci --help --lang zh
+gh prloop help pack --lang zh
+```
+
 Run `gh prloop <command> --help` to see all flags (`--lang`, `--role`, `--format`, `--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--anchors=false`, `--file`, `--max-diff-lines`, `--rerun-flakes`, `--dry-run`, `--note`, `--until`, `--interval`, `--count`, `--notify`, etc.).
 
 ### Language selection (`en` / `zh` / `auto`)

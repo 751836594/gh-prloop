@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Add zero-dependency `gh prloop completion zsh|bash|fish` shell completion script generator covering subcommands, flags, and enum values (`--bucket`, `--role`, `--lang`, `--format`) for both `gh prloop` and standalone `gh-prloop` (Bash 3.2+ compatible).
+- Upgrade every subcommand (`inbox`, `ci`, `pack`, `ack`, `watch`, `stats`, `completion`) to a unified bilingual English/Chinese `--help` panel with aligned flags and usage examples (also accessible via `gh prloop help <subcommand>`).
 - Add explicit opt-in `--rerun-flakes` (with `--dry-run` preview) to `gh prloop ci` to re-run only `LIKELY_EXTERNAL_OR_FLAKE` GitHub Actions jobs while leaving `LIKELY_PR_REGRESSION` and `UNKNOWN` checks untouched, skipping external non-Actions checks cleanly, and surfacing direct job links with actionable permission hints on HTTP 403 responses.
 - Add `--format text|md|json` to `gh prloop inbox` (and `inbox --changes --format md`) to export paste-ready English or Chinese Markdown status and incremental progress summaries for standups, weekly reports, and retrospectives.
 
