@@ -21,6 +21,8 @@ If unavailable, install as a precompiled `gh` CLI extension (no Go required) or 
 gh extension install 751836594/gh-prloop
 # Upgrade an existing install:
 gh extension upgrade prloop
+# Or via Homebrew (macOS / Linux, installs standalone binary + shell completions):
+brew install 751836594/tap/gh-prloop
 # Or standalone with Go:
 go install github.com/751836594/gh-prloop@latest
 ```
