@@ -536,18 +536,7 @@ func (b Bundle) CIFooterLegend(hasApproved bool, firstRegressionPR string, showI
 		}
 	}
 	if firstRegressionPR != "" {
-		if b.IsZH() {
-			if showInspectHint {
-				nextStep = fmt.Sprintf("下一步: gh prloop ci %s  ·  gh prloop pack %s --diff", firstRegressionPR, firstRegressionPR)
-			} else {
-				nextStep = fmt.Sprintf("下一步: gh prloop pack %s --diff", firstRegressionPR)
-			}
-		} else if showInspectHint {
-			nextStep = fmt.Sprintf("Next: gh prloop ci %s  |  gh prloop pack %s --diff", firstRegressionPR, firstRegressionPR)
-		} else {
-			nextStep = fmt.Sprintf("Next: gh prloop pack %s --diff", firstRegressionPR)
-		}
-		return legend, nextStep
+		return legend, b.ciRegressionNextStep(firstRegressionPR, showInspectHint)
 	}
 	if !showInspectHint {
 		return legend, ""
@@ -558,6 +547,19 @@ func (b Bundle) CIFooterLegend(hasApproved bool, firstRegressionPR string, showI
 		nextStep = "Inspect logs: gh prloop ci <owner/repo#number>"
 	}
 	return legend, nextStep
+}
+
+func (b Bundle) ciRegressionNextStep(pr string, showInspectHint bool) string {
+	switch {
+	case b.IsZH() && showInspectHint:
+		return fmt.Sprintf("下一步: gh prloop ci %s  ·  gh prloop pack %s --diff", pr, pr)
+	case b.IsZH():
+		return fmt.Sprintf("下一步: gh prloop pack %s --diff", pr)
+	case showInspectHint:
+		return fmt.Sprintf("Next: gh prloop ci %s  |  gh prloop pack %s --diff", pr, pr)
+	default:
+		return fmt.Sprintf("Next: gh prloop pack %s --diff", pr)
+	}
 }
 
 // CIDetailLabels holds localized field labels for single-PR CI diagnosis output.
