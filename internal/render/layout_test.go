@@ -181,3 +181,15 @@ func TestInlineBarAndCleanCheckLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestHeaderCardAdaptsToNarrowTerminalWidth(t *testing.T) {
+	st := Style{Color: true, Width: 76}
+	card := StripANSI(HeaderCard(st, "gh-prloop doctor", "@me · v0.7.0", []Metric{
+		{Label: "Pass", Count: 7, Color: st.Green},
+	}))
+	for _, line := range strings.Split(strings.TrimSpace(card), "\n") {
+		if DisplayWidth(line) > 76 {
+			t.Fatalf("narrow HeaderCard exceeded width 76 (got %d): %q", DisplayWidth(line), line)
+		}
+	}
+}

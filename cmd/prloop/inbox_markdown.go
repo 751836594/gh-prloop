@@ -68,7 +68,7 @@ func (a *app) renderInboxMarkdown(
 	viewer string,
 	triaged []triage.TriagedPR,
 	ackState config.State,
-	showAll, verbose, showStars, fromCache bool,
+	showAll, verbose, showStars, filteredOut, fromCache bool,
 	cacheAge time.Duration,
 	bucketFilter map[triage.Bucket]struct{},
 	st render.Style,
@@ -101,7 +101,7 @@ func (a *app) renderInboxMarkdown(
 		sb.WriteByte('\n')
 	}
 
-	writeInboxMarkdownFooter(&sb, role, shown, len(triaged), ackedCount, showAll, len(bucketFilter) > 0, tr)
+	writeInboxMarkdownFooter(&sb, role, shown, len(triaged), ackedCount, showAll, filteredOut || len(bucketFilter) > 0, tr)
 	a.outstr(render.Markdown(sb.String(), st))
 }
 

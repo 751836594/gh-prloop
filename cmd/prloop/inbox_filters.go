@@ -116,9 +116,9 @@ func sortTriagedPRs(triaged []triage.TriagedPR, sortBy inboxSort) {
 
 func formatCompactStars(stars int) string {
 	if stars >= 1000 {
-		return fmt.Sprintf("★ %.1fk", float64(stars)/1000)
+		return fmt.Sprintf("★%.1fk", float64(stars)/1000)
 	}
-	return fmt.Sprintf("★ %d", stars)
+	return fmt.Sprintf("★%d", stars)
 }
 
 func resolveInboxDisplayModes(opts inboxOptions) (sortBy inboxSort, showAll bool) {

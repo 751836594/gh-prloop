@@ -67,7 +67,7 @@ func TestInboxSortExcludeRepoAndStale(t *testing.T) {
 	if code := h.app.run(context.Background(), []string{"inbox", "--all", "--sort", "stars", "--no-color"}); code != 0 {
 		t.Fatalf("inbox text --sort stars failed: %d", code)
 	}
-	if !strings.Contains(h.stdout.String(), "★ 15.4k") {
+	if !strings.Contains(h.stdout.String(), "★15.4k") {
 		t.Fatalf("expected star badge in text output:\n%s", h.stdout.String())
 	}
 
@@ -81,6 +81,17 @@ func TestInboxSortExcludeRepoAndStale(t *testing.T) {
 	staleOut := h.stdout.String()
 	if !strings.Contains(staleOut, "big/project#2") || strings.Contains(staleOut, "small/lib#1") {
 		t.Fatalf("unexpected --stale 14d output:\n%s", staleOut)
+	}
+
+	// 4. Filtering all open PRs out via --stale reports active-filter mismatch instead of "no open PRs".
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{
+		"inbox", "--stale", "90d", "--no-color",
+	}); code != 0 {
+		t.Fatalf("inbox --stale 90d failed (code=%d): %s", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stdout.String(), "No PRs matched the active filters.") {
+		t.Fatalf("expected active-filter empty state, got:\n%s", h.stdout.String())
 	}
 }
 
