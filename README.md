@@ -17,6 +17,8 @@
 - **Approval-safe CI alerts** — separates `APPROVED_CI_FAIL` from `CI_FAILED` so you don't accidentally force-push over an approved PR because of a flaky CI job.
 - **Agent-ready prompt packer** — `gh prloop pack owner/repo#123 | claude -p -` strips bot spam and sends only the exact review threads, failing CI lines, and optional diff.
 
+![gh-prloop terminal workflow: inbox triage, CI flake diagnosis, and coding-agent Markdown packer](docs/demo.svg)
+
 ---
 
 ## Install

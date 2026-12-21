@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="568" viewBox="0 0 760 568" role="img" aria-label="gh-prloop terminal workflow: inbox triage, CI flake diagnosis, and coding-agent Markdown packer">
+  <defs>
+    <style>
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+      .prompt { fill: #3fb950; font-size: 12.5px; font-weight: 700; }
+      .cmd { fill: #f0f6fc; font-size: 12.5px; font-weight: 700; }
+      .comment { fill: #7d8590; font-size: 11.5px; }
+      .hdr { fill: #f0f6fc; font-size: 12.5px; font-weight: 700; }
+      .text { fill: #c9d1d9; font-size: 12px; }
+      .dim { fill: #8b949e; font-size: 11.5px; }
+      .red { fill: #ff7b72; font-size: 12px; font-weight: 700; }
+      .yellow { fill: #d29922; font-size: 12px; font-weight: 700; }
+      .green { fill: #3fb950; font-size: 12px; font-weight: 700; }
+      .cyan { fill: #56d4dd; font-size: 12px; font-weight: 700; }
+      .blue { fill: #79c0ff; font-size: 12px; }
+      .sumred { fill: #ff7b72; font-size: 10.5px; font-weight: 700; }
+      .sumyel { fill: #d29922; font-size: 10.5px; font-weight: 700; }
+      .sumgrn { fill: #3fb950; font-size: 10.5px; font-weight: 700; }
+      .sumtxt { fill: #c9d1d9; font-size: 10.5px; }
+      .sumdim { fill: #8b949e; font-size: 10.5px; }
+      .diffadd { fill: #3fb950; font-size: 11.5px; }
+      .diffhdr { fill: #a5d6ff; font-size: 11.5px; }
+      .repo { fill: #f0f6fc; font-size: 12px; font-weight: 700; }
+    </style>
+  </defs>
+
+  <!-- Terminal window shell -->
+  <rect x="2" y="2" width="756" height="564" rx="12" fill="#0d1117" stroke="#30363d" stroke-width="1.5"/>
+
+  <!-- Title bar -->
+  <path d="M2 14 Q2 2 14 2 L746 2 Q758 2 758 14 L758 38 L2 38 Z" fill="#161b22"/>
+  <line x1="2" y1="38" x2="758" y2="38" stroke="#30363d" stroke-width="1"/>
+  <circle cx="20" cy="20" r="5.5" fill="#ff5f56"/>
+  <circle cx="38" cy="20" r="5.5" fill="#ffbd2e"/>
+  <circle cx="56" cy="20" r="5.5" fill="#27c93f"/>
+  <text x="380" y="24" text-anchor="middle" class="sans" fill="#8b949e" font-size="12" font-weight="600">gh-prloop — post-PR follow-up loop</text>
+  <rect x="620" y="9" width="122" height="22" rx="11" fill="#1f2937" stroke="#30363d" stroke-width="1"/>
+  <text x="681" y="23.5" text-anchor="middle" class="mono" fill="#79c0ff" font-size="10.5">v0.2.0 · zero deps</text>
+
+  <!-- SECTION 1: INBOX -->
+  <text x="20" y="63" class="mono">
+    <tspan class="prompt">$</tspan>
+    <tspan class="cmd" dx="5">gh prloop</tspan>
+    <tspan class="comment" dx="14"># 1. Triage open PRs with bot noise filtered</tspan>
+  </text>
+
+  <text x="20" y="86" class="mono">
+    <tspan class="hdr">gh-prloop inbox</tspan>
+    <tspan class="dim" dx="10">@you (18 open PRs)</tspan>
+  </text>
+
+  <text x="24" y="105" class="mono">
+    <tspan class="sumred">ACTION_REQUIRED:</tspan><tspan class="sumtxt"> 1</tspan>
+    <tspan class="sumdim" dx="4">|</tspan>
+    <tspan class="sumyel" dx="4">CONFLICTING:</tspan><tspan class="sumtxt"> 1</tspan>
+    <tspan class="sumdim" dx="4">|</tspan>
+    <tspan class="sumred" dx="4">CI_FAILED:</tspan><tspan class="sumtxt"> 0</tspan>
+    <tspan class="sumdim" dx="4">|</tspan>
+    <tspan class="sumyel" dx="4">APPROVED_CI_FAIL:</tspan><tspan class="sumtxt"> 1</tspan>
+    <tspan class="sumdim" dx="4">|</tspan>
+    <tspan class="sumgrn" dx="4">APPROVED:</tspan><tspan class="sumtxt"> 5</tspan>
+    <tspan class="sumdim" dx="4">|</tspan>
+    <tspan class="sumdim" dx="4">WAITING: 10</tspan>
+  </text>
+
+  <text x="20" y="131" class="mono red">● ACTION_REQUIRED — unaddressed human feedback (1)</text>
+  <text x="32" y="149" class="mono repo">owner/project#142</text>
+  <text x="212" y="149" class="mono text">fix(oauth): handle slash in token68 header</text>
+  <text x="44" y="166" class="mono dim">↳ new feedback from @maintainer on src/oauth.ts:206</text>
+  <text x="56" y="183" class="mono blue">"Please consume a complete token68 including / and trailing padding."</text>
+
+  <text x="20" y="209" class="mono yellow">● APPROVED_CI_FAIL — approved with failing CI (check before pushing) (1)</text>
+  <text x="32" y="227" class="mono repo">owner/service#305</text>
+  <text x="212" y="227" class="mono text">fix: avoid nil dereference in worker pool</text>
+  <text x="44" y="244" class="mono" fill="#e3b341" font-size="11.5">↳ approved, but 1 CI check(s) failing (do not force-push blindly)</text>
+
+  <line x1="20" y1="261" x2="740" y2="261" stroke="#21262d" stroke-width="1"/>
+
+  <!-- SECTION 2: CI FLAKE DIAGNOSIS -->
+  <text x="20" y="285" class="mono">
+    <tspan class="prompt">$</tspan>
+    <tspan class="cmd" dx="5">gh prloop ci owner/service#305</tspan>
+    <tspan class="comment" dx="14"># 2. Diagnose before touching an approved PR</tspan>
+  </text>
+
+  <text x="20" y="308" class="mono">
+    <tspan class="hdr">Test Builds (windows-latest)</tspan>
+    <tspan class="cyan" dx="10">[LIKELY_EXTERNAL_OR_FLAKE]</tspan>
+  </text>
+  <text x="32" y="326" class="mono text">Reason: timeout / context deadline exceeded</text>
+  <text x="32" y="343" class="mono dim">Key error: form_constraints_browser_test.go:86: context deadline exceeded</text>
+  <text x="32" y="361" class="mono green">✓ Approved PR safe — re-run CI job instead of force-pushing over approval</text>
+
+  <line x1="20" y1="378" x2="740" y2="378" stroke="#21262d" stroke-width="1"/>
+
+  <!-- SECTION 3: PACK FOR CODING AGENT -->
+  <text x="20" y="402" class="mono">
+    <tspan class="prompt">$</tspan>
+    <tspan class="cmd" dx="5">gh prloop pack owner/project#142 | claude -p -</tspan>
+    <tspan class="comment" dx="12"># 3. Feed bot-free context + diffHunk</tspan>
+  </text>
+
+  <rect x="20" y="415" width="720" height="135" rx="8" fill="#161b22" stroke="#30363d" stroke-width="1"/>
+  <text x="34" y="436" class="mono" fill="#79c0ff" font-size="12" font-weight="700"># PR Follow-up Context: owner/project#142</text>
+  <text x="34" y="454" class="mono dim">- Status: ACTION_REQUIRED  |  Changed Files: src/oauth.ts, tests/oauth.test.ts</text>
+  <text x="34" y="474" class="mono">
+    <tspan class="hdr" font-size="11.5">### 1. @maintainer (thread at src/oauth.ts:206)</tspan>
+    <tspan class="dim" dx="10">· bot noise stripped</tspan>
+  </text>
+  <text x="34" y="492" class="mono diffhdr">@@ -201,6 +201,7 @@ parseResourceMetadata()</text>
+  <text x="34" y="508" class="mono diffadd">+  const [word, afterWord] = readToken(i);</text>
+  <text x="34" y="524" class="mono diffadd">+  if (!word) { break; }</text>
+  <text x="34" y="541" class="mono text">&gt; Please consume a complete token68 including / and trailing padding.</text>
+</svg>
