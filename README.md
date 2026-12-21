@@ -41,6 +41,7 @@ Authentication uses `GH_TOKEN`, `GITHUB_TOKEN`, or automatically falls back to y
 ```bash
 gh prloop                    # Show only actionable PRs + approved-with-CI-fail warnings
 gh prloop inbox --all        # Show every bucket including waiting/approved PRs
+gh prloop inbox --verbose    # Show full unaddressed feedback bodies for ACTION_REQUIRED PRs
 gh prloop inbox --repo owner/repo --limit 20
 gh prloop inbox --ignore-bots custom-ci-bot --json
 ```
@@ -92,13 +93,23 @@ gh prloop pack owner/repo#123 --diff | claude -p -
 gh prloop pack owner/repo#123 --diff --max-diff-lines=0  # Include full unfiltered-length diff
 ```
 
-### 4. Contributor & Pull Shark progress stats
+### 4. Acknowledge non-blocking maintainer notes locally
+```bash
+gh prloop ack owner/repo#123          # Hide from ACTION_REQUIRED until new human activity arrives
+gh prloop ack                         # Acknowledge current git branch's PR
+gh prloop ack --list                  # List locally acknowledged PRs
+gh prloop ack --undo owner/repo#123   # Restore PR to normal triage
+gh prloop ack --clear                 # Clear all local acknowledgments
+```
+Acknowledgments are stored locally in `~/.config/gh-prloop/state.json` (zero GitHub write side-effects) and never suppress merge conflicts or failing CI checks. Pass `gh prloop inbox --no-acks` to ignore them temporarily.
+
+### 5. Contributor & Pull Shark progress stats
 ```bash
 gh prloop stats
 gh prloop stats --json
 ```
 
-Run `gh prloop <command> --help` to see all flags (`--no-color`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--max-diff-lines`, etc.).
+Run `gh prloop <command> --help` to see all flags (`--no-color`, `--verbose`, `--no-acks`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--max-diff-lines`, etc.).
 
 ---
 

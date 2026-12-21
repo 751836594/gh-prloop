@@ -1,6 +1,7 @@
 package triage
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -463,6 +464,58 @@ func TestClassifyCommitOwnership(t *testing.T) {
 		got := Classify(pr, "me", nil)
 		if got.Bucket != BucketActionRequired || !got.LastSelfActionAt.IsZero() {
 			t.Fatalf("got bucket=%s lastSelf=%v, want ACTION_REQUIRED with zero lastSelf", got.Bucket, got.LastSelfActionAt)
+		}
+	})
+}
+
+func TestClassifyWithAck(t *testing.T) {
+	t0 := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	t1 := t0.Add(1 * time.Hour)
+	t2 := t0.Add(2 * time.Hour)
+	t3 := t0.Add(3 * time.Hour)
+
+	pr := github.PullRequest{
+		Repo:           "asheshgoplani/agent-deck",
+		Number:         3662,
+		Author:         "me",
+		Mergeable:      "MERGEABLE",
+		CIState:        "SUCCESS",
+		HeadCommitDate: t0,
+		Comments: []github.Comment{
+			{Author: &github.Author{Login: "asheshgoplani", TypeName: "User"}, CreatedAt: t1, Body: "Nothing needed from you."},
+		},
+	}
+
+	t.Run("ack moves old maintainer status comment out of ACTION_REQUIRED", func(t *testing.T) {
+		acks := map[string]time.Time{"asheshgoplani/agent-deck#3662": t2}
+		got := TriageAllWithAcks([]github.PullRequest{pr}, "me", nil, acks)
+		if len(got) != 1 || got[0].Bucket != BucketAwaitingReReview {
+			t.Fatalf("got %+v, want AWAITING_RE_REVIEW", got)
+		}
+		if !strings.Contains(got[0].Reason, "acknowledged locally") {
+			t.Fatalf("expected acknowledged locally reason, got %q", got[0].Reason)
+		}
+	})
+
+	t.Run("new comment posted after ack resurfaces PR in ACTION_REQUIRED", func(t *testing.T) {
+		withNew := pr
+		withNew.Comments = append([]github.Comment{}, pr.Comments...)
+		withNew.Comments = append(withNew.Comments, github.Comment{
+			Author: &github.Author{Login: "asheshgoplani", TypeName: "User"}, CreatedAt: t3, Body: "actually please rebase",
+		})
+		got := ClassifyWithAck(withNew, "me", nil, t2)
+		if got.Bucket != BucketActionRequired || len(got.UnaddressedFeedback) != 1 {
+			t.Fatalf("got bucket=%s feedback=%d, want ACTION_REQUIRED with 1 item", got.Bucket, len(got.UnaddressedFeedback))
+		}
+	})
+
+	t.Run("ack does not suppress merge conflicts or CI failures", func(t *testing.T) {
+		conflicting := pr
+		conflicting.Mergeable = "CONFLICTING"
+		conflicting.BaseRef = "main"
+		got := ClassifyWithAck(conflicting, "me", nil, t2)
+		if got.Bucket != BucketConflicting {
+			t.Fatalf("got %s, want CONFLICTING", got.Bucket)
 		}
 	})
 }

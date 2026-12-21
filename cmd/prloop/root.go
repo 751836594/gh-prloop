@@ -12,7 +12,9 @@ import (
 	"runtime/debug"
 	"strings"
 	"syscall"
+	"time"
 
+	"github.com/751836594/gh-prloop/internal/config"
 	"github.com/751836594/gh-prloop/internal/github"
 )
 
@@ -44,6 +46,8 @@ type app struct {
 	stderr    io.Writer
 	service   func(context.Context) (githubService, error)
 	currentPR func(context.Context, githubService) (github.PRRef, error)
+	configDir func() (string, error)
+	now       func() time.Time
 }
 
 func defaultApp() *app {
@@ -61,6 +65,8 @@ func defaultApp() *app {
 		currentPR: func(ctx context.Context, svc githubService) (github.PRRef, error) {
 			return github.ResolveCurrentPR(ctx, svc)
 		},
+		configDir: config.Dir,
+		now:       func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -83,6 +89,8 @@ func (a *app) run(ctx context.Context, args []string) int {
 		return a.runCI(ctx, args[1:])
 	case "pack":
 		return a.runPack(ctx, args[1:])
+	case "ack":
+		return a.runAck(ctx, args[1:])
 	case "stats":
 		return a.runStats(ctx, args[1:])
 	case "version", "--version", "-v":
@@ -228,16 +236,18 @@ Commands:
   inbox    Triage open PRs into actionable buckets with bot noise filtered (default)
   ci       Diagnose failing CI checks on a PR (extract errors + classify flake vs regression)
   pack     Export a token-efficient Markdown prompt bundle for coding agents (Claude/Codex/etc.)
+  ack      Acknowledge a PR locally until new human activity arrives
   stats    Show PR merge statistics and Pull Shark achievement progress
   version  Print version information
 
 Examples:
   gh prloop                                  # Show actionable open PRs
-  gh prloop inbox --all                      # Show every bucket including waiting PRs
+  gh prloop inbox --all --verbose            # Show every bucket with full feedback previews
   gh prloop ci                               # Diagnose current branch's PR
   gh prloop ci owner/repo#123
   gh prloop pack | pbcopy                    # Pack current branch's PR
   gh prloop pack owner/repo#123 --diff | claude -p -
+  gh prloop ack owner/repo#123               # Silence non-blocking note until new activity
   gh prloop stats
 `)
 }

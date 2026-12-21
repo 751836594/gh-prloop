@@ -86,6 +86,8 @@ func newTestHarness(svc githubService, svcErr error) testHarness {
 		currentPR: func(_ context.Context, _ githubService) (github.PRRef, error) {
 			return github.PRRef{}, errors.New("no current branch PR configured in test")
 		},
+		configDir: func() (string, error) { return "", nil },
+		now:       func() time.Time { return time.Date(2026, 12, 21, 5, 0, 0, 0, time.UTC) },
 	}
 	return testHarness{app: a, stdout: &out, stderr: &errBuf}
 }
@@ -108,7 +110,7 @@ func TestAppRoutingAndExitCodes(t *testing.T) {
 	}
 
 	// Subcommand --help returns exit code 0.
-	for _, sub := range []string{"inbox", "ci", "pack", "stats"} {
+	for _, sub := range []string{"inbox", "ci", "pack", "ack", "stats"} {
 		h.stdout.Reset()
 		h.stderr.Reset()
 		if code := h.app.run(context.Background(), []string{sub, "--help"}); code != 0 {
@@ -361,6 +363,98 @@ func TestAppPackDiffOptions(t *testing.T) {
 	hNeg := newTestHarness(svc, nil)
 	if code := hNeg.app.run(context.Background(), []string{"pack", "org/app#9", "--max-diff-lines=-1"}); code != 2 {
 		t.Fatalf("expected exit code 2 on negative --max-diff-lines, got %d", code)
+	}
+}
+
+func TestAppAckAndVerboseInbox(t *testing.T) {
+	dir := t.TempDir()
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	svc := &fakeService{
+		viewer: "me",
+		openPRs: []github.PullRequest{
+			{
+				Repo: "org/deck", Number: 3662, Title: "fix: ipv6",
+				URL: "https://github.com/org/deck/pull/3662", Author: "me",
+				Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0,
+				Comments: []github.Comment{
+					{Author: &github.Author{Login: "maint", TypeName: "User"}, CreatedAt: t0.Add(time.Hour), Body: "Line one status.\nNothing needed from you."},
+				},
+			},
+		},
+	}
+
+	h := newTestHarness(svc, nil)
+	h.app.configDir = func() (string, error) { return dir, nil }
+
+	// Verbose inbox shows multi-line feedback body.
+	if code := h.app.run(context.Background(), []string{"inbox", "--verbose", "--no-color"}); code != 0 {
+		t.Fatalf("verbose inbox code=%d err=%q", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stdout.String(), "Nothing needed from you.") {
+		t.Fatalf("expected full verbose body, got:\n%s", h.stdout.String())
+	}
+
+	// Ack PR locally, then verify inbox reaches inbox zero while --no-acks still shows ACTION_REQUIRED.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ack", "org/deck#3662"}); code != 0 {
+		t.Fatalf("ack code=%d err=%q", code, h.stderr.String())
+	}
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--no-color"}); code != 0 || !strings.Contains(h.stdout.String(), "Inbox zero") {
+		t.Fatalf("expected inbox zero after ack, code=%d out=%q", code, h.stdout.String())
+	}
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--no-acks", "--no-color"}); code != 0 || !strings.Contains(h.stdout.String(), "ACTION_REQUIRED") {
+		t.Fatalf("expected ACTION_REQUIRED with --no-acks, code=%d out=%q", code, h.stdout.String())
+	}
+
+	// List, undo, and clear.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ack", "--list"}); code != 0 || !strings.Contains(h.stdout.String(), "org/deck#3662") {
+		t.Fatalf("ack --list: code=%d out=%q", code, h.stdout.String())
+	}
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ack", "--undo", "org/deck#3662"}); code != 0 || !strings.Contains(h.stdout.String(), "Removed") {
+		t.Fatalf("ack --undo: code=%d out=%q", code, h.stdout.String())
+	}
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ack", "--clear"}); code != 0 || !strings.Contains(h.stdout.String(), "Cleared 0") {
+		t.Fatalf("ack --clear: code=%d out=%q", code, h.stdout.String())
+	}
+}
+
+func TestAppAckEdgeCases(t *testing.T) {
+	dir := t.TempDir()
+	h := newTestHarness(&fakeService{viewer: "me"}, nil)
+	h.app.configDir = func() (string, error) { return dir, nil }
+	h.app.currentPR = func(_ context.Context, _ githubService) (github.PRRef, error) {
+		return github.PRRef{Owner: "org", Repo: "auto", Number: 7}, nil
+	}
+
+	// Zero-arg ack uses currentPR auto-detection, then --list --json outputs JSON map.
+	if code := h.app.run(context.Background(), []string{"ack"}); code != 0 || !strings.Contains(h.stdout.String(), "org/auto#7") {
+		t.Fatalf("auto ack: code=%d out=%q err=%q", code, h.stdout.String(), h.stderr.String())
+	}
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ack", "--list", "--json"}); code != 0 || !strings.Contains(h.stdout.String(), "org/auto#7") {
+		t.Fatalf("ack --list --json: code=%d out=%q", code, h.stdout.String())
+	}
+
+	// Undo on missing key is a clean no-op; invalid refs/extra args return exit code 2.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ack", "--undo", "org/missing#99"}); code != 0 || !strings.Contains(h.stdout.String(), "No local acknowledgment") {
+		t.Fatalf("ack --undo missing: code=%d out=%q", code, h.stdout.String())
+	}
+	for _, badArgs := range [][]string{
+		{"ack", "bad-ref"},
+		{"ack", "a/b#1", "a/b#2"},
+		{"ack", "--list", "extra"},
+		{"ack", "--clear", "extra"},
+	} {
+		h.stderr.Reset()
+		if code := h.app.run(context.Background(), badArgs); code != 2 {
+			t.Fatalf("args %v returned code %d, want 2", badArgs, code)
+		}
 	}
 }
 
