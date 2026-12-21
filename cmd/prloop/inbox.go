@@ -95,10 +95,14 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		prs = filterNonDrafts(prs)
 	}
 
-	var acks map[string]time.Time
+	var (
+		ackState config.State
+		acks     map[string]time.Time
+	)
 	if !*noAcks {
-		acks = a.loadAcks()
-		a.pruneStaleAcks(acks, role, *repoFilter, *limit, fetched.fromCache, fetched.prs)
+		ackState = a.loadAckState()
+		a.pruneStaleAcks(ackState.Acks, role, *repoFilter, *limit, fetched.fromCache, fetched.prs)
+		acks = ackState.ActiveAcks(a.now().UTC())
 	}
 
 	filter := triage.NewBotFilter(*includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(*extraBots)))
@@ -113,7 +117,7 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		return a.writeJSON(triaged)
 	}
 
-	a.renderInbox(role, fetched.viewer, triaged, *showAll, *verbose, fetched.fromCache, fetched.cacheAge, bucketFilter, render.NewStyleFor(a.stdout, *noColor), tr)
+	a.renderInbox(role, fetched.viewer, triaged, ackState, *showAll, *verbose, fetched.fromCache, fetched.cacheAge, bucketFilter, render.NewStyleFor(a.stdout, *noColor), tr)
 	return 0
 }
 
@@ -198,20 +202,20 @@ func (a *app) saveInboxCache(key, viewer string, prs []github.PullRequest) {
 	}
 }
 
-func (a *app) loadAcks() map[string]time.Time {
+func (a *app) loadAckState() config.State {
 	if a.configDir == nil {
-		return nil
+		return config.State{}
 	}
 	dir, err := a.configDir()
 	if err != nil || dir == "" {
-		return nil
+		return config.State{}
 	}
 	st, err := config.LoadState(dir)
 	if err != nil {
 		a.errf("warning: could not load local ack state: %v\n", err)
-		return nil
+		return config.State{}
 	}
-	return st.Acks
+	return st
 }
 
 func (a *app) pruneStaleAcks(
@@ -262,6 +266,7 @@ func (a *app) renderInbox(
 	role triage.Role,
 	viewer string,
 	triaged []triage.TriagedPR,
+	ackState config.State,
 	showAll, verbose, fromCache bool,
 	cacheAge time.Duration,
 	bucketFilter map[triage.Bucket]struct{},
@@ -314,7 +319,7 @@ func (a *app) renderInbox(
 		compactBucket := role != triage.RoleReviewer && (b == triage.BucketWaitingReview || b == triage.BucketApproved)
 		for i, item := range items {
 			shown++
-			a.renderInboxItem(role, b, item, verbose, st, tr)
+			a.renderInboxItem(role, b, item, ackState, verbose, st, tr)
 			if i < len(items)-1 && !compactBucket {
 				a.outln()
 			}
@@ -325,7 +330,7 @@ func (a *app) renderInbox(
 	a.renderInboxFooter(role, shown, len(triaged), ackedCount, showAll, len(bucketFilter) > 0, st, tr)
 }
 
-func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.TriagedPR, verbose bool, st render.Style, tr i18n.Bundle) {
+func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.TriagedPR, ackState config.State, verbose bool, st render.Style, tr i18n.Bundle) {
 	pr := item.PR
 	ref := fmt.Sprintf("%s#%d", pr.Repo, pr.Number)
 	authorPlain := ""
@@ -345,6 +350,11 @@ func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.Tri
 	}
 
 	reason := tr.FormatTriageReasonForRole(role, item)
+	if item.AckedLocally {
+		if note := ackState.AckNote(config.AckKey(pr.Repo, pr.Number)); note != "" {
+			reason += " · \"" + render.TruncateWidth(note, 48) + "\""
+		}
+	}
 	hasFeedback := b == triage.BucketActionRequired && len(item.UnaddressedFeedback) > 0
 	if pr.URL != "" || hasFeedback {
 		a.outf("  %s %s\n", st.Dim("├─"), colorBucketAccent(st, b, reason))

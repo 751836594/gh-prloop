@@ -1353,3 +1353,68 @@ func TestAppPackReviewerRole(t *testing.T) {
 		t.Fatalf("expected --diff=false to omit diff:\n%s", h.stdout.String())
 	}
 }
+
+func TestAppAckNoteAndUntilExpiry(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	now := t0
+	dir := t.TempDir()
+	svc := &fakeService{
+		viewer: "me",
+		openPRs: []github.PullRequest{
+			{
+				Repo: "org/deck", Number: 42, Title: "fix: race", URL: "https://github.com/org/deck/pull/42",
+				Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0.Add(-2 * time.Hour),
+				Comments: []github.Comment{
+					{Author: &github.Author{Login: "maint", TypeName: "User"}, CreatedAt: t0.Add(-time.Hour), Body: "Queued for Saturday merge."},
+				},
+			},
+		},
+	}
+	h := newTestHarness(svc, nil)
+	h.app.configDir = func() (string, error) { return dir, nil }
+	h.app.now = func() time.Time { return now }
+
+	// Reject invalid combinations and bad --until.
+	for _, bad := range [][]string{
+		{"ack", "--undo", "--note", "x", "org/deck#42"},
+		{"ack", "--list", "--until", "3d"},
+		{"ack", "--until", "bad", "org/deck#42"},
+	} {
+		if code := h.app.run(context.Background(), bad); code != 2 {
+			t.Fatalf("args %v code=%d, want 2", bad, code)
+		}
+	}
+
+	// Ack with --note and --until 2d hides PR from ACTION_REQUIRED and surfaces note in --all and --list.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ack", "org/deck#42", "--note", "Saturday merge", "--until", "2d"}); code != 0 {
+		t.Fatalf("ack with note/until code=%d err=%q", code, h.stderr.String())
+	}
+	assertContainsAll(t, h.stdout.String(), "Saturday merge", "2026-12-23")
+
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--all", "--no-color"}); code != 0 {
+		t.Fatalf("inbox --all code=%d", code)
+	}
+	assertContainsAll(t, h.stdout.String(), "AWAITING_RE_REVIEW", "Saturday merge")
+
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ack", "--list", "--no-color"}); code != 0 {
+		t.Fatalf("ack --list code=%d", code)
+	}
+	assertContainsAll(t, h.stdout.String(), "expires in 2d", "Saturday merge")
+
+	// Advance clock past expiry: PR automatically resurfaces into ACTION_REQUIRED and --list marks it expired.
+	now = t0.Add(49 * time.Hour)
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--no-color"}); code != 0 {
+		t.Fatalf("inbox after expiry code=%d", code)
+	}
+	assertContainsAll(t, h.stdout.String(), "ACTION_REQUIRED (1)", "org/deck#42")
+
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ack", "--list", "--json"}); code != 0 {
+		t.Fatalf("ack --list --json code=%d", code)
+	}
+	assertContainsAll(t, h.stdout.String(), `"note": "Saturday merge"`, `"expired": true`)
+}

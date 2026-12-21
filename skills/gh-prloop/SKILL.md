@@ -73,8 +73,9 @@ Avoid running multiple uncached full-inbox fetches back-to-back on large queues:
      - If no action is needed: do **not** post noisy "thanks" replies just to clear the inbox; acknowledge one or more PRs locally in a single call instead:
        ```bash
        gh prloop ack owner/repo#123 owner/repo#456
+       gh prloop ack owner/repo#123 --note "Saturday merge train" --until 3d
        ```
-       Local acknowledgments live in `~/.config/gh-prloop/state.json` and automatically resurface the PR if a maintainer posts newer feedback.
+       Local acknowledgments live in `~/.config/gh-prloop/state.json` and automatically resurface the PR when newer feedback arrives or when an optional `--until` deadline (e.g. `3d`, `12h`, `1w`, `YYYY-MM-DD`) expires.
 
 2. **`APPROVED_CI_FAIL` (approval-safe CI alert)**
    - **Never push or force-push blindly** — this PR is already approved, and pushing commits may dismiss existing approvals.
