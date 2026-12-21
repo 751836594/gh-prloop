@@ -55,6 +55,8 @@ gh prloop inbox --all        # Show every bucket including waiting/approved PRs
 gh prloop inbox --verbose    # Show full unaddressed feedback bodies for ACTION_REQUIRED PRs
 gh prloop inbox --no-drafts --bucket ACTION_REQUIRED,CI_FAILED
 gh prloop inbox --repo owner/a,owner/b --limit 20
+gh prloop inbox --sort stars --exclude-repo org/noisy,vendor/*  # Prioritize high-star repos & hide noisy ones
+gh prloop inbox --stale 14d                                     # Find untouched PRs older than 14d (oldest first)
 gh prloop inbox --cache 60s --bucket ACTION_REQUIRED
 gh prloop inbox --ignore-bots custom-ci-bot --json
 ```
@@ -181,6 +183,7 @@ Set persistent defaults (overridden by CLI flags and configurable via `GH_PRLOOP
 ```json
 {
   "ignoreBots": ["custom-ci-bot"],
+  "ignoreRepos": ["org/noisy-repo", "vendor/*"],
   "excludeDrafts": false,
   "maxDiffLines": 400,
   "cacheTTL": "60s",

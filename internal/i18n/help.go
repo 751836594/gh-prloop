@@ -38,6 +38,7 @@ var (
 	roleValues          = []string{"author", "reviewer"}
 	langValues          = []string{"en", "zh", "auto"}
 	inboxFormatValues   = []string{"text", "md", "markdown", "json"}
+	inboxSortValues     = []string{"updated", "stars", "age"}
 	shellValues         = []string{"zsh", "bash", "fish"}
 )
 
@@ -57,6 +58,9 @@ var commandSpecs = []CommandSpec{
 		Flags: []FlagSpec{
 			{Name: "role", ValueHintEN: "author|reviewer", DescEN: "Triage perspective: author (default, your open PRs) or reviewer (review-requested:@me)", DescZH: "分拣视角：author（默认，本人 PR）或 reviewer（请求我评审的 PR）", Values: roleValues},
 			{Name: "repo", ValueHintEN: "owner/repo,...", DescEN: "Filter to one or more repositories (comma-separated owner/repo)", DescZH: "按仓库过滤，支持逗号分隔多个 owner/repo"},
+			{Name: "exclude-repo", ValueHintEN: "owner/repo,...", DescEN: "Exclude repositories (comma-separated owner/repo or owner/*; merged with config ignoreRepos)", DescZH: "排除指定仓库（支持逗号分隔 owner/repo 或 owner/*，并与 config.json 中 ignoreRepos 合并）"},
+			{Name: "sort", ValueHintEN: "updated|stars|age", DescEN: "Sort PRs within each bucket: updated (default), stars, or age", DescZH: "分组内排序方式：updated（默认最新更新）、stars（星标从高到低）或 age（最久未更新）", Values: inboxSortValues},
+			{Name: "stale", ValueHintEN: "duration", ValueHintZH: "时长", DescEN: "Only show PRs untouched for at least this duration (e.g. 14d, 2w, 72h; defaults to all buckets sorted by age)", DescZH: "仅显示超过指定时长未更新的 PR（如 14d、2w、72h；默认展开全部分组并按 age 排序）"},
 			{Name: "bucket", ValueHintEN: "LIST", DescEN: "Show only specific buckets (comma-separated, e.g. ACTION_REQUIRED,CI_FAILED)", DescZH: "仅显示指定分组（逗号分隔，如 ACTION_REQUIRED,CI_FAILED）", Values: allBucketValues, CSVValues: true},
 			{Name: "all", IsBool: true, DescEN: "Show all buckets including APPROVED, AWAITING_RE_REVIEW, and WAITING_REVIEW", DescZH: "显示全部分组（含已审批、待复审、待评审）"},
 			{Name: "verbose", IsBool: true, DescEN: "Show full unaddressed feedback bodies for ACTION_REQUIRED PRs", DescZH: "展开 ACTION_REQUIRED 的完整未处理评审意见正文"},
@@ -74,15 +78,15 @@ var commandSpecs = []CommandSpec{
 		},
 		ExamplesEN: []string{
 			"gh prloop inbox --verbose",
-			"gh prloop inbox --role reviewer --verbose",
+			"gh prloop inbox --sort stars --exclude-repo org/noisy",
+			"gh prloop inbox --stale 14d",
 			"gh prloop inbox --changes --format md",
-			"gh prloop inbox --bucket ACTION_REQUIRED,CI_FAILED --cache 60s",
 		},
 		ExamplesZH: []string{
 			"gh prloop inbox --verbose --lang zh",
-			"gh prloop inbox --role reviewer --lang zh",
+			"gh prloop inbox --sort stars --exclude-repo org/noisy --lang zh",
+			"gh prloop inbox --stale 14d --lang zh",
 			"gh prloop inbox --changes --format md --lang zh",
-			"gh prloop inbox --bucket ACTION_REQUIRED,CI_FAILED --cache 60s --lang zh",
 		},
 	},
 	{

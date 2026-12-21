@@ -1,0 +1,99 @@
+package prloop
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/triage"
+)
+
+func TestInboxSortExcludeRepoAndStale(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	prs := []github.PullRequest{
+		{
+			Repo: "small/lib", RepoStars: 120, Number: 1, Title: "recent small",
+			Mergeable: "MERGEABLE", CIState: "SUCCESS",
+			UpdatedAt: now.Add(-2 * 24 * time.Hour), HeadCommitDate: now.Add(-2 * 24 * time.Hour),
+		},
+		{
+			Repo: "big/project", RepoStars: 15400, Number: 2, Title: "older big repo",
+			Mergeable: "MERGEABLE", CIState: "SUCCESS",
+			UpdatedAt: now.Add(-20 * 24 * time.Hour), HeadCommitDate: now.Add(-20 * 24 * time.Hour),
+		},
+		{
+			Repo: "noisy/service", RepoStars: 99999, Number: 3, Title: "ignored by config",
+			Mergeable: "MERGEABLE", CIState: "SUCCESS",
+			UpdatedAt: now.Add(-30 * 24 * time.Hour), HeadCommitDate: now.Add(-30 * 24 * time.Hour),
+		},
+		{
+			Repo: "vendor/tool", RepoStars: 500, Number: 4, Title: "excluded by wildcard",
+			Mergeable: "MERGEABLE", CIState: "SUCCESS",
+			UpdatedAt: now.Add(-40 * 24 * time.Hour), HeadCommitDate: now.Add(-40 * 24 * time.Hour),
+		},
+	}
+
+	cfgDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.json"), []byte(`{"ignoreRepos":["noisy/service"]}`), 0o600); err != nil {
+		t.Fatalf("write config.json: %v", err)
+	}
+
+	svc := &fakeService{viewer: "me", openPRs: prs}
+	h := newTestHarness(svc, nil)
+	h.app.configDir = func() (string, error) { return cfgDir, nil }
+	h.app.now = func() time.Time { return now }
+
+	// 1. --sort stars + --exclude-repo wildcard + config ignoreRepos.
+	if code := h.app.run(context.Background(), []string{
+		"inbox", "--all", "--sort", "stars", "--exclude-repo", "vendor/*", "--json",
+	}); code != 0 {
+		t.Fatalf("inbox --sort stars failed (code=%d): %s", code, h.stderr.String())
+	}
+	var sorted []triage.TriagedPR
+	if err := json.Unmarshal(h.stdout.Bytes(), &sorted); err != nil {
+		t.Fatalf("unmarshal json: %v", err)
+	}
+	if len(sorted) != 2 || sorted[0].PR.Repo != "big/project" || sorted[1].PR.Repo != "small/lib" {
+		t.Fatalf("expected [big/project, small/lib], got %+v", sorted)
+	}
+
+	// 2. --sort stars text & md output include compact star badge.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--all", "--sort", "stars", "--no-color"}); code != 0 {
+		t.Fatalf("inbox text --sort stars failed: %d", code)
+	}
+	if !strings.Contains(h.stdout.String(), "★ 15.4k") {
+		t.Fatalf("expected star badge in text output:\n%s", h.stdout.String())
+	}
+
+	// 3. --stale 14d automatically shows waiting buckets sorted oldest-first and filters out recent PRs.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{
+		"inbox", "--stale", "14d", "--exclude-repo", "vendor/*", "--no-color",
+	}); code != 0 {
+		t.Fatalf("inbox --stale failed (code=%d): %s", code, h.stderr.String())
+	}
+	staleOut := h.stdout.String()
+	if !strings.Contains(staleOut, "big/project#2") || strings.Contains(staleOut, "small/lib#1") {
+		t.Fatalf("unexpected --stale 14d output:\n%s", staleOut)
+	}
+}
+
+func TestInboxSortAndStaleValidation(t *testing.T) {
+	h := newTestHarness(&fakeService{viewer: "me"}, nil)
+	for _, args := range [][]string{
+		{"inbox", "--sort", "bogus"},
+		{"inbox", "--stale", "not-a-duration"},
+		{"inbox", "--stale", "14d", "--changes"},
+	} {
+		h.stderr.Reset()
+		if code := h.app.run(context.Background(), args); code != 2 {
+			t.Fatalf("args %v expected exit 2, got %d (stderr=%q)", args, code, h.stderr.String())
+		}
+	}
+}

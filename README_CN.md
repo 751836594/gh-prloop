@@ -55,6 +55,8 @@ gh prloop inbox --all        # 展示全部分组（含纯等待 Review 与已 A
 gh prloop inbox --verbose    # 展开展示 ACTION_REQUIRED PR 的完整未处理反馈正文
 gh prloop inbox --no-drafts --bucket ACTION_REQUIRED,CI_FAILED
 gh prloop inbox --repo owner/a,owner/b --limit 20
+gh prloop inbox --sort stars --exclude-repo org/noisy,vendor/*  # 按仓库星标优先排序并排除指定仓库
+gh prloop inbox --stale 14d                                     # 筛出超过 14 天未更新的 PR（默认按最久未动排序）
 gh prloop inbox --cache 60s --bucket ACTION_REQUIRED
 gh prloop inbox --ignore-bots custom-ci-bot --json
 ```
@@ -181,6 +183,7 @@ gh prloop stats --lang auto                # 按 LC_ALL / LC_MESSAGES / LANG 自
 ```json
 {
   "ignoreBots": ["custom-ci-bot"],
+  "ignoreRepos": ["org/noisy-repo", "vendor/*"],
   "excludeDrafts": false,
   "maxDiffLines": 400,
   "cacheTTL": "60s",

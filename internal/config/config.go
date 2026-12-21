@@ -21,6 +21,7 @@ const (
 // Config holds optional persistent user defaults loaded from config.json.
 type Config struct {
 	IgnoreBots       []string      `json:"ignoreBots,omitempty"`
+	IgnoreRepos      []string      `json:"ignoreRepos,omitempty"`
 	ExcludeDrafts    bool          `json:"excludeDrafts,omitempty"`
 	MaxDiffLines     *int          `json:"maxDiffLines,omitempty"`
 	CacheTTL         string        `json:"cacheTTL,omitempty"`
@@ -79,6 +80,7 @@ func LoadConfig(dir string) (Config, error) {
 		cfg.Lang = string(norm)
 	}
 	cfg.IgnoreBots = cleanBotList(cfg.IgnoreBots)
+	cfg.IgnoreRepos = cleanBotList(cfg.IgnoreRepos)
 	return cfg, nil
 }
 

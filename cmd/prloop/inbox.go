@@ -31,9 +31,14 @@ var allBucketsOrdered = []triage.Bucket{
 
 type inboxOptions struct {
 	repoFilter   string
+	excludeRepos []string
 	role         triage.Role
+	sortBy       inboxSort
+	sortSet      bool
+	staleAfter   time.Duration
 	limit        int
 	showAll      bool
+	showAllSet   bool
 	bucketFilter map[triage.Bucket]struct{}
 	noDrafts     bool
 	noDraftsSet  bool
@@ -53,7 +58,10 @@ func (a *app) parseInboxOptions(args []string) (opts inboxOptions, handled bool,
 	fs := flag.NewFlagSet("inbox", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
 	repoFilter := fs.String("repo", "", "Filter to one or more repositories (comma-separated owner/repo)")
+	excludeRepo := fs.String("exclude-repo", "", "Exclude repositories (comma-separated owner/repo or owner/*; merged with config ignoreRepos)")
 	roleArg := fs.String("role", "author", "Triage role: author (default, your open PRs) or reviewer (review-requested:@me)")
+	sortArg := fs.String("sort", "updated", "Sort PRs within each bucket: updated (default), stars, or age")
+	staleArg := fs.String("stale", "", "Only show PRs untouched for at least this duration (e.g. 14d, 2w, 72h)")
 	limit := fs.Int("limit", 0, "Max open PRs to fetch (0 = all)")
 	showAll := fs.Bool("all", false, "Show all buckets (default shows actionable + approved-with-CI-fail)")
 	bucketArg := fs.String("bucket", "", "Comma-separated buckets to show (e.g. ACTION_REQUIRED,CI_FAILED)")
@@ -79,40 +87,104 @@ func (a *app) parseInboxOptions(args []string) (opts inboxOptions, handled bool,
 		a.errln("error: --cache must be >= 0")
 		return inboxOptions{}, true, 2
 	}
-	role, err := triage.ParseRole(*roleArg)
+	opts, err := buildValidatedInboxOptions(fs, inboxRawFlags{
+		repoFilter:  *repoFilter,
+		excludeRepo: *excludeRepo,
+		roleArg:     *roleArg,
+		sortArg:     *sortArg,
+		staleArg:    *staleArg,
+		limit:       *limit,
+		showAll:     *showAll,
+		bucketArg:   *bucketArg,
+		noDrafts:    *noDrafts,
+		verbose:     *verbose,
+		changes:     *changes,
+		formatArg:   *formatArg,
+		noAcks:      *noAcks,
+		cacheTTL:    *cacheTTL,
+		includeBots: *includeBots,
+		extraBots:   *extraBots,
+		langFlag:    *langFlag,
+		jsonOut:     *jsonOut,
+		noColor:     *noColor,
+	})
 	if err != nil {
 		a.errf("error: %v\n", err)
 		return inboxOptions{}, true, 2
 	}
-	bucketFilter, err := parseBucketFilter(*bucketArg)
+	return opts, false, 0
+}
+
+type inboxRawFlags struct {
+	repoFilter  string
+	excludeRepo string
+	roleArg     string
+	sortArg     string
+	staleArg    string
+	limit       int
+	showAll     bool
+	bucketArg   string
+	noDrafts    bool
+	verbose     bool
+	changes     bool
+	formatArg   string
+	noAcks      bool
+	cacheTTL    time.Duration
+	includeBots bool
+	extraBots   string
+	langFlag    string
+	jsonOut     bool
+	noColor     bool
+}
+
+func buildValidatedInboxOptions(fs *flag.FlagSet, raw inboxRawFlags) (inboxOptions, error) {
+	role, err := triage.ParseRole(raw.roleArg)
 	if err != nil {
-		a.errf("error: %v\n", err)
-		return inboxOptions{}, true, 2
+		return inboxOptions{}, err
 	}
-	format, err := parseInboxFormat(*formatArg, flagProvided(fs, "format"), *jsonOut)
+	sortBy, err := parseInboxSort(raw.sortArg)
 	if err != nil {
-		a.errf("error: %v\n", err)
-		return inboxOptions{}, true, 2
+		return inboxOptions{}, err
+	}
+	staleAfter, err := config.ParseDuration(raw.staleArg)
+	if err != nil {
+		return inboxOptions{}, fmt.Errorf("invalid --stale %q (use duration like 14d, 2w, 72h): %w", raw.staleArg, err)
+	}
+	if staleAfter > 0 && raw.changes {
+		return inboxOptions{}, fmt.Errorf("--stale cannot be combined with --changes")
+	}
+	bucketFilter, err := parseBucketFilter(raw.bucketArg)
+	if err != nil {
+		return inboxOptions{}, err
+	}
+	format, err := parseInboxFormat(raw.formatArg, flagProvided(fs, "format"), raw.jsonOut)
+	if err != nil {
+		return inboxOptions{}, err
 	}
 	return inboxOptions{
-		repoFilter:   *repoFilter,
+		repoFilter:   raw.repoFilter,
+		excludeRepos: splitCSV(raw.excludeRepo),
 		role:         role,
-		limit:        *limit,
-		showAll:      *showAll,
+		sortBy:       sortBy,
+		sortSet:      flagProvided(fs, "sort"),
+		staleAfter:   staleAfter,
+		limit:        raw.limit,
+		showAll:      raw.showAll,
+		showAllSet:   flagProvided(fs, "all"),
 		bucketFilter: bucketFilter,
-		noDrafts:     *noDrafts,
+		noDrafts:     raw.noDrafts,
 		noDraftsSet:  flagProvided(fs, "no-drafts"),
-		verbose:      *verbose,
-		changes:      *changes,
-		noAcks:       *noAcks,
-		cacheTTL:     *cacheTTL,
+		verbose:      raw.verbose,
+		changes:      raw.changes,
+		noAcks:       raw.noAcks,
+		cacheTTL:     raw.cacheTTL,
 		cacheSet:     flagProvided(fs, "cache"),
-		includeBots:  *includeBots,
-		extraBots:    *extraBots,
-		langFlag:     *langFlag,
+		includeBots:  raw.includeBots,
+		extraBots:    raw.extraBots,
+		langFlag:     raw.langFlag,
 		format:       format,
-		noColor:      *noColor,
-	}, false, 0
+		noColor:      raw.noColor,
+	}, nil
 }
 
 func (a *app) runInbox(ctx context.Context, args []string) int {
@@ -140,14 +212,7 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		return code
 	}
 
-	prs := fetched.prs
-	excludeDrafts := cfg.ExcludeDrafts
-	if opts.noDraftsSet {
-		excludeDrafts = opts.noDrafts
-	}
-	if excludeDrafts {
-		prs = filterNonDrafts(prs)
-	}
+	prs := a.applyInboxPRFilters(fetched.prs, cfg, opts)
 
 	var (
 		ackState config.State
@@ -161,6 +226,10 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 
 	filter := triage.NewBotFilter(opts.includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(opts.extraBots)))
 	triaged := triage.TriageAllForRoleWithAckInfo(opts.role, prs, fetched.viewer, filter, acks)
+
+	effectiveSort, effectiveShowAll := resolveInboxDisplayModes(opts)
+	sortTriagedPRs(triaged, effectiveSort)
+
 	if opts.changes {
 		return a.runInboxChanges(ctx, opts.role, opts.repoFilter, opts.limit, fetched, triaged, opts.bucketFilter, opts.format, opts.noColor, tr)
 	}
@@ -171,12 +240,27 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		}
 		return a.writeJSON(triaged)
 	case inboxFormatMarkdown:
-		a.renderInboxMarkdown(opts.role, fetched.viewer, triaged, ackState, opts.showAll, opts.verbose, fetched.fromCache, fetched.cacheAge, opts.bucketFilter, a.style(opts.noColor), tr)
+		a.renderInboxMarkdown(opts.role, fetched.viewer, triaged, ackState, effectiveShowAll, opts.verbose, effectiveSort == inboxSortStars, fetched.fromCache, fetched.cacheAge, opts.bucketFilter, a.style(opts.noColor), tr)
 		return 0
 	default:
-		a.renderInbox(opts.role, fetched.viewer, triaged, ackState, opts.showAll, opts.verbose, fetched.fromCache, fetched.cacheAge, opts.bucketFilter, render.NewStyleFor(a.stdout, opts.noColor), tr)
+		a.renderInbox(opts.role, fetched.viewer, triaged, ackState, effectiveShowAll, opts.verbose, effectiveSort == inboxSortStars, fetched.fromCache, fetched.cacheAge, opts.bucketFilter, render.NewStyleFor(a.stdout, opts.noColor), tr)
 		return 0
 	}
+}
+
+func (a *app) applyInboxPRFilters(prs []github.PullRequest, cfg config.Config, opts inboxOptions) []github.PullRequest {
+	excludeDrafts := cfg.ExcludeDrafts
+	if opts.noDraftsSet {
+		excludeDrafts = opts.noDrafts
+	}
+	if excludeDrafts {
+		prs = filterNonDrafts(prs)
+	}
+	prs = filterExcludedRepos(prs, mergeBotLists(cfg.IgnoreRepos, opts.excludeRepos))
+	if opts.staleAfter > 0 {
+		prs = filterStalePRs(prs, a.now().UTC(), opts.staleAfter)
+	}
+	return prs
 }
 
 type inboxFetchResult struct {
@@ -325,7 +409,7 @@ func (a *app) renderInbox(
 	viewer string,
 	triaged []triage.TriagedPR,
 	ackState config.State,
-	showAll, verbose, fromCache bool,
+	showAll, verbose, showStars, fromCache bool,
 	cacheAge time.Duration,
 	bucketFilter map[triage.Bucket]struct{},
 	st render.Style,
@@ -368,7 +452,7 @@ func (a *app) renderInbox(
 		compactBucket := role != triage.RoleReviewer && (b == triage.BucketWaitingReview || b == triage.BucketApproved)
 		for i, item := range items {
 			shown++
-			a.renderInboxItem(role, b, item, ackState, verbose, st, tr)
+			a.renderInboxItem(role, b, item, ackState, verbose, showStars, st, tr)
 			if i < len(items)-1 && !compactBucket {
 				a.outln()
 			}
@@ -379,17 +463,22 @@ func (a *app) renderInbox(
 	a.renderInboxFooter(role, shown, len(triaged), ackedCount, showAll, len(bucketFilter) > 0, st, tr)
 }
 
-func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.TriagedPR, ackState config.State, verbose bool, st render.Style, tr i18n.Bundle) {
+func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.TriagedPR, ackState config.State, verbose, showStars bool, st render.Style, tr i18n.Bundle) {
 	pr := item.PR
 	ref := fmt.Sprintf("%s#%d", pr.Repo, pr.Number)
-	authorPlain := ""
-	authorTag := ""
-	if role == triage.RoleReviewer && pr.Author != "" {
-		authorPlain = "  (@" + pr.Author + ")"
-		authorTag = "  " + st.Dim("(@"+pr.Author+")")
+	metaPlain := ""
+	metaTag := ""
+	if showStars && pr.RepoStars > 0 {
+		stars := formatCompactStars(pr.RepoStars)
+		metaPlain += "  " + stars
+		metaTag += "  " + st.Dim(stars)
 	}
-	titleBudget := max(24, render.DefaultRuleWidth-4-render.DisplayWidth(ref)-render.DisplayWidth(authorPlain))
-	a.outf("  %s  %s%s\n", st.Bold(ref), render.TruncateWidth(pr.Title, titleBudget), authorTag)
+	if role == triage.RoleReviewer && pr.Author != "" {
+		metaPlain += "  (@" + pr.Author + ")"
+		metaTag += "  " + st.Dim("(@"+pr.Author+")")
+	}
+	titleBudget := max(24, render.DefaultRuleWidth-4-render.DisplayWidth(ref)-render.DisplayWidth(metaPlain))
+	a.outf("  %s  %s%s\n", st.Bold(ref), render.TruncateWidth(pr.Title, titleBudget), metaTag)
 
 	if role != triage.RoleReviewer && !item.AckedLocally && (b == triage.BucketWaitingReview || b == triage.BucketApproved) {
 		if pr.URL != "" {
