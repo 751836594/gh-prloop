@@ -304,6 +304,7 @@ Examples:
   gh prloop inbox --all --verbose            # Show every bucket with full feedback previews
   gh prloop ci                               # Diagnose current branch's PR
   gh prloop ci owner/repo#123 owner/repo#456 # Diagnose one or more PRs concurrently
+  gh prloop ci --failed --summary            # Auto-scan all failing PRs grouped by root cause
   gh prloop pack | pbcopy                    # Pack current branch's PR
   gh prloop pack owner/repo#123 --diff | claude -p -
   gh prloop ack owner/repo#123               # Silence non-blocking note until new activity

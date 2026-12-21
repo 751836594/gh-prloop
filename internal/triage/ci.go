@@ -27,6 +27,7 @@ type JobDiagnosis struct {
 	DetailsURL     string           `json:"detailsUrl,omitempty"`
 	Classification CIClassification `json:"classification"`
 	Reason         string           `json:"reason"`
+	Signature      string           `json:"signature,omitempty"`
 	ErrorLines     []string         `json:"errorLines"`
 }
 
@@ -282,26 +283,25 @@ func DiagnoseJob(checkName string, jobID int64, detailsURL, rawLog string, chang
 		ErrorLines:     errLines,
 	}
 
-	if reason, ok := matchModifiedFile(joined, changedFiles); ok {
-		diag.Classification = CILikelyPRRegression
-		diag.Reason = reason
-		return diag
+	diag.Classification, diag.Reason = classifyJobFailure(joined, changedFiles)
+	diag.Signature = FailureSignature(diag)
+	return diag
+}
+
+func classifyJobFailure(joined string, changedFiles []string) (class CIClassification, reason string) {
+	if r, ok := matchModifiedFile(joined, changedFiles); ok {
+		return CILikelyPRRegression, r
 	}
-	if reason, ok := matchExternalFlake(joined); ok {
-		diag.Classification = CILikelyExternalFlake
-		diag.Reason = reason
-		return diag
+	if r, ok := matchExternalFlake(joined); ok {
+		return CILikelyExternalFlake, r
 	}
-	if reason, ok := matchModifiedDir(joined, changedFiles); ok {
-		diag.Classification = CILikelyPRRegression
-		diag.Reason = reason
-		return diag
+	if r, ok := matchModifiedDir(joined, changedFiles); ok {
+		return CILikelyPRRegression, r
 	}
 	if len(changedFiles) > 0 && looksLikeExternalTestFile(joined) {
-		diag.Classification = CILikelyExternalFlake
-		diag.Reason = "failing test/doc appears outside files modified by this PR"
+		return CILikelyExternalFlake, "failing test/doc appears outside files modified by this PR"
 	}
-	return diag
+	return CIUnknown, "inspect extracted failure lines"
 }
 
 func matchModifiedFile(joined string, changedFiles []string) (string, bool) {

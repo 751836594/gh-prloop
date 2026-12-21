@@ -30,10 +30,31 @@ type ciPRResult struct {
 func (a *app) runCI(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("ci", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
+	failedMode := fs.Bool("failed", false, "Automatically scan open PRs with failing CI checks (CI_FAILED and APPROVED_CI_FAIL)")
+	repoFilter := fs.String("repo", "", "Filter repositories when --failed is set (comma-separated owner/repo)")
+	bucketArg := fs.String("bucket", "", "Filter failing buckets when --failed is set (CI_FAILED,APPROVED_CI_FAIL)")
+	limit := fs.Int("limit", 0, "Max open PRs to scan when --failed is set (0 = all)")
+	cacheTTL := fs.Duration("cache", 0, "Reuse cached inbox snapshot when --failed is set (e.g. 60s; 0 disables)")
+	summaryOnly := fs.Bool("summary", false, "Show only root-cause summary groups (omit per-PR detail blocks)")
 	jsonOut := fs.Bool("json", false, "Output machine-readable JSON")
 	noColor := fs.Bool("no-color", false, "Disable ANSI color output")
 	if handled, code := parseSubcommandFlags(fs, args, true); handled {
 		return code
+	}
+	if *cacheTTL < 0 {
+		a.errln("error: --cache must be >= 0")
+		return 2
+	}
+	if !*failedMode && (*repoFilter != "" || *bucketArg != "" || *limit > 0) {
+		a.errln("error: --repo, --bucket, and --limit require --failed")
+		return 2
+	}
+	if *failedMode {
+		if fs.NArg() > 0 {
+			a.errln("error: --failed cannot be combined with explicit PR arguments")
+			return 2
+		}
+		return a.runCIFailed(ctx, *repoFilter, *bucketArg, *limit, *cacheTTL, flagProvided(fs, "cache"), *jsonOut, *noColor, *summaryOnly)
 	}
 
 	svc, refs, code := a.resolveCIArgs(ctx, fs.Args())
@@ -44,10 +65,10 @@ func (a *app) runCI(ctx context.Context, args []string) int {
 	cfg := a.loadConfig()
 	botFilter := triage.NewBotFilter(false, cfg.IgnoreBots)
 	results := diagnosePRs(ctx, svc, refs, botFilter)
-	if len(results) == 1 {
+	if len(results) == 1 && !*summaryOnly {
 		return a.renderSingleCIResult(results[0], *jsonOut, *noColor)
 	}
-	return a.renderBatchCIResults(results, *jsonOut, *noColor)
+	return a.renderBatchCIResults(results, *jsonOut, *noColor, *summaryOnly)
 }
 
 func (a *app) resolveCIArgs(ctx context.Context, args []string) (svc githubService, refs []github.PRRef, exitCode int) {
@@ -131,13 +152,8 @@ func (a *app) renderSingleCIResult(res ciPRResult, jsonOut, noColor bool) int {
 	return 0
 }
 
-func (a *app) renderBatchCIResults(results []ciPRResult, jsonOut, noColor bool) int {
-	hasErr := false
-	for _, r := range results {
-		if r.err != nil {
-			hasErr = true
-		}
-	}
+func (a *app) renderBatchCIResults(results []ciPRResult, jsonOut, noColor, summaryOnly bool) int {
+	hasErr := hasBatchCIErrors(results)
 	if jsonOut {
 		if code := a.writeJSON(results); code != 0 {
 			return code
@@ -149,6 +165,25 @@ func (a *app) renderBatchCIResults(results []ciPRResult, jsonOut, noColor bool) 
 	}
 
 	st := render.NewStyleFor(a.stdout, noColor)
+	if groups := buildCIGroups(results); len(groups) > 0 || summaryOnly {
+		a.renderCIRootCauseSummary(results, groups, st)
+		if summaryOnly {
+			a.logBatchCIErrors(results)
+			if hasErr {
+				return 1
+			}
+			return 0
+		}
+		a.outln(st.Dim("---"))
+	}
+	a.renderCIResultList(results, st)
+	if hasErr {
+		return 1
+	}
+	return 0
+}
+
+func (a *app) renderCIResultList(results []ciPRResult, st render.Style) {
 	rendered := 0
 	for _, r := range results {
 		if r.err != nil {
@@ -161,10 +196,6 @@ func (a *app) renderBatchCIResults(results []ciPRResult, jsonOut, noColor bool) 
 		a.renderCIDiagnosis(r, st)
 		rendered++
 	}
-	if hasErr {
-		return 1
-	}
-	return 0
 }
 
 func (a *app) renderCIDiagnosis(res ciPRResult, st render.Style) {

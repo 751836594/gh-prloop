@@ -74,6 +74,7 @@ Avoid running multiple uncached full-inbox fetches back-to-back on large queues:
      ```bash
      gh prloop ci owner/repo#123
      gh prloop ci owner/repo#123 owner/repo#456  # Diagnose multiple failing PRs concurrently
+     gh prloop ci --failed --summary             # Auto-scan all failing PRs grouped by root cause
      # Or inside the PR branch checkout:
      gh prloop ci
      ```

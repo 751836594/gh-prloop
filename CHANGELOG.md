@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Add `gh prloop ci --failed` (with `--bucket`, `--repo`, `--limit`, `--cache`, `--summary`, and `--json`) plus normalized failure signature extraction and root-cause clustering across multi-PR CI diagnostics.
 - Add `gh prloop inbox --changes` (and `--changes --json`) to diff open PRs against the previous local snapshot (`~/.config/gh-prloop/snapshot.json`), highlighting newly merged or closed PRs, new human feedback, bucket transitions (conflicts/approvals), CI status shifts, and newly opened PRs.
 
 ## [0.3.0] - 2026-12-21
