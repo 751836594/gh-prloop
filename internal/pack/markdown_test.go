@@ -120,88 +120,88 @@ func TestRenderMarkdown(t *testing.T) {
 			t.Fatalf("expected effective APPROVED review in pack header:\n%s", out)
 		}
 	})
+}
 
-	t.Run("renders GraphQL FileStats additions and deletions without --diff", func(t *testing.T) {
-		out := RenderMarkdown(triage.TriagedPR{
-			PR: github.PullRequest{
-				Repo:         "o/r",
-				Number:       4,
-				Title:        "stats",
-				ChangedFiles: []string{"pkg/a.go", "pkg/b.go", "testdata/sample.bin"},
-				FileStats: []github.ChangedFile{
-					{Path: "pkg/a.go", Additions: 14, Deletions: 3},
-					{Path: "pkg/b.go", Additions: 28, Deletions: 0},
-					{Path: "testdata/sample.bin", Additions: 0, Deletions: 0},
-				},
+func TestRenderMarkdownFileStats(t *testing.T) {
+	out := RenderMarkdown(triage.TriagedPR{
+		PR: github.PullRequest{
+			Repo:         "o/r",
+			Number:       4,
+			Title:        "stats",
+			ChangedFiles: []string{"pkg/a.go", "pkg/b.go", "testdata/sample.bin"},
+			FileStats: []github.ChangedFile{
+				{Path: "pkg/a.go", Additions: 14, Deletions: 3},
+				{Path: "pkg/b.go", Additions: 28, Deletions: 0},
+				{Path: "testdata/sample.bin", Additions: 0, Deletions: 0},
 			},
-			Bucket: triage.BucketWaitingReview,
-		}, Options{})
-		if !strings.Contains(out, "- `pkg/a.go` (+14/-3)") || !strings.Contains(out, "- `pkg/b.go` (+28/-0)") {
-			t.Fatalf("expected (+add/-del) counts without --diff:\n%s", out)
-		}
-		if strings.Contains(out, "(+0/-0)") || !strings.Contains(out, "- `testdata/sample.bin`\n") {
-			t.Fatalf("expected binary/zero-line file to omit (+0/-0):\n%s", out)
-		}
-	})
+		},
+		Bucket: triage.BucketWaitingReview,
+	}, Options{})
+	if !strings.Contains(out, "- `pkg/a.go` (+14/-3)") || !strings.Contains(out, "- `pkg/b.go` (+28/-0)") {
+		t.Fatalf("expected (+add/-del) counts without --diff:\n%s", out)
+	}
+	if strings.Contains(out, "(+0/-0)") || !strings.Contains(out, "- `testdata/sample.bin`\n") {
+		t.Fatalf("expected binary/zero-line file to omit (+0/-0):\n%s", out)
+	}
+}
 
-	t.Run("renders reviewer perspective with PR description, total diff volume, and review checklist", func(t *testing.T) {
-		longBody := "Motivation: fix race.\n\n" + strings.Repeat("a", maxPRBodyRunes+50)
-		out := RenderMarkdown(triage.TriagedPR{
-			PR: github.PullRequest{
-				Repo:         "o/r",
-				Number:       9,
-				Author:       "alice",
-				Title:        "fix: mutex lock",
-				Body:         longBody,
-				ChangedFiles: []string{"pkg/lock.go", "pkg/util.go"},
-				FileStats: []github.ChangedFile{
-					{Path: "pkg/lock.go", Additions: 1, Deletions: 0},
-					{Path: "pkg/util.go", Additions: 10, Deletions: 2},
-				},
+func TestRenderMarkdownReviewerPerspective(t *testing.T) {
+	longBody := "Motivation: fix race.\n\n" + strings.Repeat("a", maxPRBodyRunes+50)
+	out := RenderMarkdown(triage.TriagedPR{
+		PR: github.PullRequest{
+			Repo:         "o/r",
+			Number:       9,
+			Author:       "alice",
+			Title:        "fix: mutex lock",
+			Body:         longBody,
+			ChangedFiles: []string{"pkg/lock.go", "pkg/util.go"},
+			FileStats: []github.ChangedFile{
+				{Path: "pkg/lock.go", Additions: 1, Deletions: 0},
+				{Path: "pkg/util.go", Additions: 10, Deletions: 2},
 			},
-			Bucket: triage.BucketActionRequired,
-			Reason: "initial review requested by @alice",
-			UnaddressedFeedback: []triage.HumanEvent{
-				{Author: "alice", Kind: "comment", Body: "Ready for review!"},
-			},
-		}, Options{Role: triage.RoleReviewer, IncludeDiff: true, DiffText: "diff --git a/pkg/lock.go b/pkg/lock.go\n+mu.Lock()\n"})
-		for _, want := range []string{
-			"# PR Review Context: o/r#9",
-			"- **Author**: @alice",
-			"## PR Description",
-			"*... description truncated*",
-			"*Total diff volume: +11/-2 across 2 file(s)*",
-			"## Review Discussion & Human Comments (Bot Noise Filtered)",
-			"## Review Checklist (Reviewer Perspective)",
-		} {
-			if !strings.Contains(out, want) {
-				t.Fatalf("reviewer bundle missing %q:\n%s", want, out)
-			}
+		},
+		Bucket: triage.BucketActionRequired,
+		Reason: "initial review requested by @alice",
+		UnaddressedFeedback: []triage.HumanEvent{
+			{Author: "alice", Kind: "comment", Body: "Ready for review!"},
+		},
+	}, Options{Role: triage.RoleReviewer, IncludeDiff: true, DiffText: "diff --git a/pkg/lock.go b/pkg/lock.go\n+mu.Lock()\n"})
+	for _, want := range []string{
+		"# PR Review Context: o/r#9",
+		"- **Author**: @alice",
+		"## PR Description",
+		"*... description truncated*",
+		"*Total diff volume: +11/-2 across 2 file(s)*",
+		"## Review Discussion & Human Comments (Bot Noise Filtered)",
+		"## Review Checklist (Reviewer Perspective)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("reviewer bundle missing %q:\n%s", want, out)
 		}
-	})
+	}
+}
 
-	t.Run("demotes embedded PR description headings outside code fences and adapts no-diff checklist", func(t *testing.T) {
-		body := "## Overview\nDetails\n### Edge Cases\n```bash\n# shell comment\n## not a heading\n```\n"
-		out := RenderMarkdown(triage.TriagedPR{
-			PR: github.PullRequest{
-				Repo: "o/r", Number: 10, Author: "bob", Title: "refactor", Body: body,
-				ChangedFiles: []string{"a.go"},
-			},
-			Bucket: triage.BucketActionRequired,
-		}, Options{Role: triage.RoleReviewer, IncludeDiff: false})
-		for _, want := range []string{
-			"### Overview",
-			"#### Edge Cases",
-			"# shell comment",
-			"## not a heading",
-			"omit `--diff=false` to inspect the full diff",
-		} {
-			if !strings.Contains(out, want) {
-				t.Fatalf("expected %q in reviewer bundle:\n%s", want, out)
-			}
+func TestRenderMarkdownReviewerDemotesHeadings(t *testing.T) {
+	body := "## Overview\nDetails\n### Edge Cases\n```bash\n# shell comment\n## not a heading\n```\n"
+	out := RenderMarkdown(triage.TriagedPR{
+		PR: github.PullRequest{
+			Repo: "o/r", Number: 10, Author: "bob", Title: "refactor", Body: body,
+			ChangedFiles: []string{"a.go"},
+		},
+		Bucket: triage.BucketActionRequired,
+	}, Options{Role: triage.RoleReviewer, IncludeDiff: false})
+	for _, want := range []string{
+		"### Overview",
+		"#### Edge Cases",
+		"# shell comment",
+		"## not a heading",
+		"omit `--diff=false` to inspect the full diff",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in reviewer bundle:\n%s", want, out)
 		}
-		if strings.Contains(out, "\n## Overview") {
-			t.Fatalf("embedded ## Overview should be demoted:\n%s", out)
-		}
-	})
+	}
+	if strings.Contains(out, "\n## Overview") {
+		t.Fatalf("embedded ## Overview should be demoted:\n%s", out)
+	}
 }
