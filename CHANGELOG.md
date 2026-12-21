@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-21
+
 ### Added
 - Add zero-dependency interactive TTY Markdown renderer (`internal/render/markdown.go`) for `gh prloop pack` and `gh prloop inbox --format md` (styled headings, hairline section dividers, framed colorized `diff` blocks with 4-space tab alignment, green/red `(+add/-del)` stats, and semantic status badges) while preserving 100% pure canonical Markdown on pipes/non-TTY and adding `--raw` / `--no-color` to `pack`.
 - Publish official Homebrew Tap (`brew install 751836594/tap/gh-prloop`) with automated formula updates wired into `.github/workflows/release.yml` and `make sync-homebrew`.
@@ -131,7 +133,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/751836594/gh-prloop/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/751836594/gh-prloop/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/751836594/gh-prloop/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/751836594/gh-prloop/compare/v0.5.0...v0.5.1
