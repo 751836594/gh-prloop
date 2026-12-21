@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-21
+
 ### Changed
 - Embed the local wall-clock timestamp directly inside `gh prloop watch` change-event card headers (`gh-prloop watch · HH:MM:SS`) instead of printing an orphaned timestamp line above a `gh-prloop changes` card, and size `gh prloop stats` section dividers dynamically to the header card width.
 - Default `gh prloop inbox --changes` to live GitHub fetches even when `config.json` sets `cacheTTL` (an explicit `--cache` flag still overrides).
@@ -114,7 +116,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/751836594/gh-prloop/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/751836594/gh-prloop/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/751836594/gh-prloop/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/751836594/gh-prloop/compare/v0.4.0...v0.4.1
