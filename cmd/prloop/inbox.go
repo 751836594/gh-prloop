@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	verboseFeedbackMaxLines = 6
-	verboseFeedbackMaxRunes = 480
+	verboseFeedbackMaxLines = 10
+	verboseFeedbackMaxRunes = 1000
 )
 
 var allBucketsOrdered = []triage.Bucket{
@@ -125,9 +125,13 @@ func (a *app) renderInbox(
 ) {
 	counts := map[triage.Bucket]int{}
 	grouped := map[triage.Bucket][]triage.TriagedPR{}
+	ackedCount := 0
 	for _, item := range triaged {
 		counts[item.Bucket]++
 		grouped[item.Bucket] = append(grouped[item.Bucket], item)
+		if item.AckedLocally {
+			ackedCount++
+		}
 	}
 
 	a.outf("%s  %s (%d open PRs)\n", st.Bold("gh-prloop inbox"), st.Dim("@"+viewer), len(triaged))
@@ -155,7 +159,7 @@ func (a *app) renderInbox(
 		a.outln()
 	}
 
-	a.renderInboxFooter(shown, len(triaged), showAll, len(bucketFilter) > 0, st)
+	a.renderInboxFooter(shown, len(triaged), ackedCount, showAll, len(bucketFilter) > 0, st)
 }
 
 func (a *app) renderInboxItem(b triage.Bucket, item triage.TriagedPR, verbose bool, st render.Style) {
@@ -214,20 +218,30 @@ func formatVerboseLines(body string, maxLines, maxRunes int) []string {
 	return out
 }
 
-func (a *app) renderInboxFooter(shown, total int, showAll, filtered bool, st render.Style) {
+func (a *app) renderInboxFooter(shown, total, ackedCount int, showAll, filtered bool, st render.Style) {
 	if shown == 0 {
 		if filtered {
 			a.outln(st.Dim("No PRs matched the selected --bucket filter."))
 			return
 		}
 		a.outln(st.Green("Inbox zero! No PRs require immediate action."))
-		if !showAll && total > 0 {
+		if ackedCount > 0 {
+			a.outln(st.Dim(fmt.Sprintf("Tip: %d PR(s) locally acknowledged (pass --no-acks to include).", ackedCount)))
+		} else if !showAll && total > 0 {
 			a.outln(st.Dim("Tip: run `gh prloop inbox --all` to view approved and waiting PRs."))
 		}
 		return
 	}
 	if !showAll && !filtered && total > shown {
+		if ackedCount > 0 {
+			a.outln(st.Dim(fmt.Sprintf("(%d approved / awaiting-review PRs hidden, including %d locally acked; pass --all or --no-acks to view)", total-shown, ackedCount)))
+			return
+		}
 		a.outln(st.Dim(fmt.Sprintf("(%d approved / awaiting-review PRs hidden; pass --all to view)", total-shown)))
+		return
+	}
+	if showAll && ackedCount > 0 {
+		a.outln(st.Dim(fmt.Sprintf("(%d PR(s) locally acknowledged; pass --no-acks to view unacked state)", ackedCount)))
 	}
 }
 

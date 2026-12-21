@@ -402,8 +402,8 @@ func TestAppAckAndVerboseInbox(t *testing.T) {
 		t.Fatalf("ack code=%d err=%q", code, h.stderr.String())
 	}
 	h.stdout.Reset()
-	if code := h.app.run(context.Background(), []string{"inbox", "--no-color"}); code != 0 || !strings.Contains(h.stdout.String(), "Inbox zero") {
-		t.Fatalf("expected inbox zero after ack, code=%d out=%q", code, h.stdout.String())
+	if code := h.app.run(context.Background(), []string{"inbox", "--no-color"}); code != 0 || !strings.Contains(h.stdout.String(), "Inbox zero") || !strings.Contains(h.stdout.String(), "1 PR(s) locally acknowledged") {
+		t.Fatalf("expected inbox zero with local ack tip, code=%d out=%q", code, h.stdout.String())
 	}
 	h.stdout.Reset()
 	if code := h.app.run(context.Background(), []string{"inbox", "--no-acks", "--no-color"}); code != 0 || !strings.Contains(h.stdout.String(), "ACTION_REQUIRED") {

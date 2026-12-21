@@ -60,6 +60,7 @@ type TriagedPR struct {
 	Reason              string             `json:"reason"`
 	UnaddressedFeedback []HumanEvent       `json:"unaddressedFeedback,omitempty"`
 	FailingChecks       []string           `json:"failingChecks,omitempty"`
+	AckedLocally        bool               `json:"ackedLocally,omitempty"`
 	LastHumanAt         *time.Time         `json:"lastHumanAt,omitempty"`
 	LastHumanBy         string             `json:"lastHumanBy,omitempty"`
 	LastSelfActionAt    time.Time          `json:"lastSelfActionAt"`
@@ -166,6 +167,7 @@ func ClassifyWithAck(pr github.PullRequest, selfLogin string, filter *BotFilter,
 	}
 
 	res.Bucket, res.Reason = decideBucket(pr, approved, ackedLocally, res.LastHumanBy, len(tl.allHumans) > 0, unaddressed, failing)
+	res.AckedLocally = ackedLocally && res.Bucket == BucketAwaitingReReview
 	return res
 }
 
@@ -326,6 +328,17 @@ func failingCheckNames(checks []github.CheckContext) []string {
 	return names
 }
 
+func formatFailingChecks(failing []string) string {
+	const maxPreview = 2
+	if len(failing) == 0 {
+		return ""
+	}
+	if len(failing) <= maxPreview {
+		return ": " + strings.Join(failing, ", ")
+	}
+	return fmt.Sprintf(": %s (+%d more)", strings.Join(failing[:maxPreview], ", "), len(failing)-maxPreview)
+}
+
 func decideBucket(
 	pr github.PullRequest,
 	approved bool,
@@ -347,9 +360,9 @@ func decideBucket(
 	case pr.Mergeable == "CONFLICTING":
 		return BucketConflicting, fmt.Sprintf("merge conflicts against %s", pr.BaseRef)
 	case approved && ciFailed:
-		return BucketApprovedCIFail, fmt.Sprintf("approved, but %d CI check(s) failing (do not force-push blindly)", max(1, len(failing)))
+		return BucketApprovedCIFail, fmt.Sprintf("approved, but %d CI check(s) failing%s (do not force-push blindly)", max(1, len(failing)), formatFailingChecks(failing))
 	case ciFailed:
-		return BucketCIFailed, fmt.Sprintf("%d CI check(s) failing", max(1, len(failing)))
+		return BucketCIFailed, fmt.Sprintf("%d CI check(s) failing%s", max(1, len(failing)), formatFailingChecks(failing))
 	case approved:
 		return BucketApproved, "approved and ready to merge"
 	case hasHumanHistory:
