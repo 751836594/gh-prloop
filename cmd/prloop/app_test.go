@@ -929,7 +929,9 @@ func TestAppCIFailedAutoScanAndGrouping(t *testing.T) {
 		t.Fatalf("ci --failed --summary code=%d err=%q", code, h.stderr.String())
 	}
 	out := h.stdout.String()
-	if strings.Index(out, "● REGRESSION") < 0 || strings.Index(out, "● FLAKE") <= strings.Index(out, "● REGRESSION") {
+	idxReg := strings.Index(out, "● REGRESSION")
+	idxFlake := strings.Index(out, "● FLAKE")
+	if idxReg < 0 || idxFlake <= idxReg {
 		t.Fatalf("expected REGRESSION before FLAKE:\n%s", out)
 	}
 	assertContainsAll(t, out,
