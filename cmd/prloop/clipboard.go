@@ -58,7 +58,7 @@ func findClipboardCommand() (name string, args []string, err error) {
 
 // estimateTokens provides a fast, zero-dependency rough LLM token estimate (~4 bytes/token).
 func estimateTokens(text string) int {
-	if len(text) == 0 {
+	if text == "" {
 		return 0
 	}
 	return (len(text) + 3) / 4

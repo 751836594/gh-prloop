@@ -109,29 +109,7 @@ func (a *app) emitPackOutput(
 		Markdown:            md,
 	}
 	if copyOut {
-		payload := md
-		kind := "Markdown"
-		if jsonOut {
-			encoded, err := encodeJSONString(bundle)
-			if err != nil {
-				a.errf("error encoding JSON: %v\n", err)
-				return 1
-			}
-			payload = encoded
-			kind = "JSON"
-		}
-		copyFn := a.copyClipboard
-		if copyFn == nil {
-			copyFn = writeSystemClipboard
-		}
-		if err := copyFn(ctx, payload); err != nil {
-			a.errf("error copying to clipboard: %v\n", err)
-			return 1
-		}
-		tr, _ := a.resolveLang("", cfg)
-		st := a.style(noColor)
-		a.outln(st.Green("✓ " + tr.PackCopied(ref.String(), kind, len(payload), estimateTokens(payload))))
-		return 0
+		return a.copyPackOutput(ctx, cfg, ref, bundle, md, jsonOut, noColor)
 	}
 	if jsonOut {
 		return a.writeJSON(bundle)
@@ -140,6 +118,39 @@ func (a *app) emitPackOutput(
 		md = render.Markdown(md, a.style(noColor))
 	}
 	a.outstr(md)
+	return 0
+}
+
+func (a *app) copyPackOutput(
+	ctx context.Context,
+	cfg config.Config,
+	ref github.PRRef,
+	bundle packJSONBundle,
+	md string,
+	jsonOut, noColor bool,
+) int {
+	payload := md
+	kind := "Markdown"
+	if jsonOut {
+		encoded, err := encodeJSONString(bundle)
+		if err != nil {
+			a.errf("error encoding JSON: %v\n", err)
+			return 1
+		}
+		payload = encoded
+		kind = "JSON"
+	}
+	copyFn := a.copyClipboard
+	if copyFn == nil {
+		copyFn = writeSystemClipboard
+	}
+	if err := copyFn(ctx, payload); err != nil {
+		a.errf("error copying to clipboard: %v\n", err)
+		return 1
+	}
+	tr, _ := a.resolveLang("", cfg)
+	st := a.style(noColor)
+	a.outln(st.Green("✓ " + tr.PackCopied(ref.String(), kind, len(payload), estimateTokens(payload))))
 	return 0
 }
 
