@@ -163,37 +163,127 @@ func (a *app) logBatchCIErrors(results []ciPRResult) {
 }
 
 func (a *app) renderCIRootCauseSummary(results []ciPRResult, groups []triage.CIFailureGroup, st render.Style) {
+	counts := map[triage.CIClassification]int{}
+	byClass := map[triage.CIClassification][]triage.CIFailureGroup{}
 	totalChecks := 0
 	for _, g := range groups {
+		counts[g.Classification] += g.Count
+		byClass[g.Classification] = append(byClass[g.Classification], g)
 		totalChecks += g.Count
 	}
-	a.outf("%s (%d failing check(s) across %d PR(s), %d distinct root cause(s))\n",
-		st.Bold("Root-Cause Summary"), totalChecks, len(results), len(groups))
+
+	a.outf("%s  (%d PRs, %d failing checks)\n", st.Bold("gh-prloop ci"), len(results), totalChecks)
+	a.outf("  %s %d  |  %s %d  |  %s %d\n\n",
+		st.Red("REGRESSION:"), counts[triage.CILikelyPRRegression],
+		st.Yellow("UNKNOWN:"), counts[triage.CIUnknown],
+		st.Cyan("FLAKE:"), counts[triage.CILikelyExternalFlake],
+	)
 	if len(groups) == 0 {
-		a.outln(st.Green("  No failing CI checks found."))
+		a.outln(st.Green("No failing CI checks found."))
 		return
 	}
-	for _, g := range groups {
-		badge := formatCIClassification(st, g.Classification)
-		a.outf("  [%s]  %s (%d check(s))\n", badge, st.Bold(g.Signature), g.Count)
-		if g.Reason != "" && !strings.EqualFold(g.Reason, g.Signature) {
-			a.outf("    %s\n", st.Dim("↳ reason: "+g.Reason))
-		}
-		a.outf("    %s\n", st.Dim("↳ "+formatGroupItems(g.Items)))
+
+	order := []triage.CIClassification{
+		triage.CILikelyPRRegression,
+		triage.CIUnknown,
+		triage.CILikelyExternalFlake,
 	}
-	a.outln()
+	for _, class := range order {
+		sectionGroups := byClass[class]
+		if len(sectionGroups) == 0 {
+			continue
+		}
+		a.outf("%s (%d)\n", formatCISectionHeader(st, class), counts[class])
+		for _, g := range sectionGroups {
+			a.renderCIGroup(g, st)
+		}
+		a.outln()
+	}
 }
 
-func formatGroupItems(items []triage.CIFailureItem) string {
-	const maxItems = 4
-	limit := min(len(items), maxItems)
-	parts := make([]string, 0, limit)
-	for _, it := range items[:limit] {
-		parts = append(parts, fmt.Sprintf("%s (%s)", it.PR, it.CheckName))
+func (a *app) renderCIGroup(g triage.CIFailureGroup, st render.Style) {
+	reasonNote := ""
+	if short := compactCIReason(g.Reason, g.Signature); short != "" {
+		reasonNote = "  " + st.Dim("— "+short)
 	}
-	out := strings.Join(parts, ", ")
-	if len(items) > maxItems {
-		out += fmt.Sprintf(" (+%d more)", len(items)-maxItems)
+	a.outf("  %s %s%s\n", st.Bold(g.Signature), st.Dim(fmt.Sprintf("(%d)", g.Count)), reasonNote)
+	for _, line := range formatGroupedRepoChecks(g.Items) {
+		a.outf("    %s\n", st.Dim(line))
 	}
-	return out
+}
+
+func formatCISectionHeader(st render.Style, class triage.CIClassification) string {
+	switch class {
+	case triage.CILikelyPRRegression:
+		return st.Red("● REGRESSION — likely caused by your PR diff")
+	case triage.CIUnknown:
+		return st.Yellow("● UNKNOWN — needs manual inspection")
+	default:
+		return st.Cyan("● FLAKE — external/transient (do not force-push approved PRs)")
+	}
+}
+
+func compactCIReason(reason, signature string) string {
+	r := strings.TrimSpace(reason)
+	if r == "" || strings.EqualFold(r, signature) || r == "inspect extracted failure lines" {
+		return ""
+	}
+	replacements := map[string]string{
+		"failing test/doc appears outside files modified by this PR":  "outside PR diff",
+		"timeout / context deadline exceeded":                         "timeout",
+		"upstream stale data dependency":                              "upstream stale data",
+		"external HTTP 429 rate-limit":                                "HTTP 429 rate-limit",
+		"external status check (no GitHub Actions job log available)": "external check (no Actions log)",
+	}
+	if short, ok := replacements[r]; ok {
+		return short
+	}
+	return r
+}
+
+type repoCheckCluster struct {
+	repo      string
+	checkName string
+	nums      []string
+}
+
+func formatGroupedRepoChecks(items []triage.CIFailureItem) []string {
+	var clusters []*repoCheckCluster
+	byKey := make(map[string]*repoCheckCluster)
+	for _, it := range items {
+		repo, num := splitPRKey(it.PR)
+		key := strings.ToLower(repo) + "|" + strings.ToLower(it.CheckName)
+		c, ok := byKey[key]
+		if !ok {
+			c = &repoCheckCluster{repo: repo, checkName: it.CheckName}
+			byKey[key] = c
+			clusters = append(clusters, c)
+		}
+		c.nums = append(c.nums, num)
+	}
+
+	const maxNumsPerLine = 8
+	lines := make([]string, 0, len(clusters))
+	for _, c := range clusters {
+		nums := c.nums
+		extra := ""
+		if len(nums) > maxNumsPerLine {
+			extra = fmt.Sprintf(" (+%d more)", len(nums)-maxNumsPerLine)
+			nums = nums[:maxNumsPerLine]
+		}
+		numList := strings.Join(nums, ", ") + extra
+		if c.checkName != "" {
+			lines = append(lines, fmt.Sprintf("%-26s  %s  (%s)", c.repo, numList, c.checkName))
+		} else {
+			lines = append(lines, fmt.Sprintf("%-26s  %s", c.repo, numList))
+		}
+	}
+	return lines
+}
+
+func splitPRKey(prKey string) (repo, num string) {
+	if r, n, ok := strings.Cut(prKey, "#"); ok {
+		return r, "#" + n
+	}
+	return prKey, ""
 }

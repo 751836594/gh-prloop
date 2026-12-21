@@ -49,7 +49,9 @@ func FailureSignature(d JobDiagnosis) string {
 	if sig := extractActionErrorSig(d.ErrorLines); sig != "" {
 		return clipSignature(sig)
 	}
-	if r := strings.TrimSpace(d.Reason); r != "" && r != "inspect extracted failure lines" {
+	if r := strings.TrimSpace(d.Reason); r != "" &&
+		r != "inspect extracted failure lines" &&
+		!strings.HasPrefix(r, "external status check") {
 		return clipSignature(r)
 	}
 	if name := strings.TrimSpace(d.CheckName); name != "" {

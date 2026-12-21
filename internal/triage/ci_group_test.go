@@ -66,6 +66,14 @@ func TestFailureSignatureExtraction(t *testing.T) {
 			want: "external HTTP 429 rate-limit",
 		},
 		{
+			name: "falls back to check name when reason is generic or external status check",
+			diag: JobDiagnosis{
+				CheckName: "codecov/project",
+				Reason:    "external status check (no GitHub Actions job log available)",
+			},
+			want: "codecov/project",
+		},
+		{
 			name: "falls back to check name when reason is generic",
 			diag: JobDiagnosis{
 				CheckName: "custom-check",
