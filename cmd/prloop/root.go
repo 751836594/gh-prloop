@@ -194,6 +194,25 @@ func mergeBotLists(base, extra []string) []string {
 	return out
 }
 
+func (a *app) parseUniquePRRefs(args []string) (refs []github.PRRef, exitCode int) {
+	seen := make(map[string]struct{}, len(args))
+	refs = make([]github.PRRef, 0, len(args))
+	for _, arg := range args {
+		ref, err := github.ParsePRRef(arg)
+		if err != nil {
+			a.errf("error: %v\n", err)
+			return nil, 2
+		}
+		key := config.AckKey(ref.Owner+"/"+ref.Repo, ref.Number)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		refs = append(refs, ref)
+	}
+	return refs, 0
+}
+
 func (a *app) resolvePRArg(ctx context.Context, args []string, usage string) (githubService, github.PRRef, int) {
 	if len(args) > 1 {
 		a.errln(usage)
@@ -283,7 +302,7 @@ Examples:
   gh prloop                                  # Show actionable open PRs
   gh prloop inbox --all --verbose            # Show every bucket with full feedback previews
   gh prloop ci                               # Diagnose current branch's PR
-  gh prloop ci owner/repo#123
+  gh prloop ci owner/repo#123 owner/repo#456 # Diagnose one or more PRs concurrently
   gh prloop pack | pbcopy                    # Pack current branch's PR
   gh prloop pack owner/repo#123 --diff | claude -p -
   gh prloop ack owner/repo#123               # Silence non-blocking note until new activity

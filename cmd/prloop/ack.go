@@ -157,21 +157,5 @@ func (a *app) resolveAckRefs(ctx context.Context, args []string) (refs []github.
 		}
 		return []github.PRRef{ref}, 0
 	}
-
-	seen := make(map[string]struct{}, len(args))
-	refs = make([]github.PRRef, 0, len(args))
-	for _, arg := range args {
-		ref, err := github.ParsePRRef(arg)
-		if err != nil {
-			a.errf("error: %v\n", err)
-			return nil, 2
-		}
-		key := config.AckKey(ref.Owner+"/"+ref.Repo, ref.Number)
-		if _, dup := seen[key]; dup {
-			continue
-		}
-		seen[key] = struct{}{}
-		refs = append(refs, ref)
-	}
-	return refs, 0
+	return a.parseUniquePRRefs(args)
 }

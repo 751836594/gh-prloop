@@ -106,4 +106,15 @@ func TestRenderMarkdown(t *testing.T) {
 			t.Fatalf("missing blank line before next steps:\n%s", emptyErrs)
 		}
 	})
+
+	t.Run("prefers EffectiveReview over raw empty ReviewDecision in header", func(t *testing.T) {
+		out := RenderMarkdown(triage.TriagedPR{
+			PR:              github.PullRequest{Repo: "o/r", Number: 3, Title: "unprotected", Mergeable: "MERGEABLE", ReviewDecision: "", CIState: "FAILURE"},
+			Bucket:          triage.BucketApprovedCIFail,
+			EffectiveReview: "APPROVED",
+		}, Options{})
+		if !strings.Contains(out, "review=`APPROVED`") {
+			t.Fatalf("expected effective APPROVED review in pack header:\n%s", out)
+		}
+	})
 }
