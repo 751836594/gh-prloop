@@ -99,14 +99,23 @@ func (a *app) runAckList(dir string, extraArgs int, jsonOut bool, style render.S
 	tsLabel := tr.AckListTimestampLabel()
 	for i, k := range keys {
 		branch := "├─"
+		cont := "│ "
 		if i == len(keys)-1 {
 			branch = "└─"
+			cont = "  "
 		}
+		meta := st.AckMeta[k]
 		a.outf("  %s %s  %s\n",
 			style.Dim(branch),
 			style.Bold(render.PadRight(k, keyW)),
-			formatAckListMeta(style, tr, tsLabel, st.Acks[k], st.AckMeta[k], now),
+			formatAckListMeta(style, tr, tsLabel, st.Acks[k], meta, now),
 		)
+		if meta.Note != "" {
+			a.outf("  %s   %s\n",
+				style.Dim(cont),
+				style.Dim("\""+render.TruncateWidth(meta.Note, render.DefaultRuleWidth-9)+"\""),
+			)
+		}
 	}
 	return 0
 }
@@ -135,9 +144,6 @@ func formatAckListMeta(style render.Style, tr i18n.Bundle, tsLabel string, acked
 		} else {
 			parts = append(parts, style.Cyan(status))
 		}
-	}
-	if meta.Note != "" {
-		parts = append(parts, style.Dim("\""+render.TruncateWidth(meta.Note, 48)+"\""))
 	}
 	return strings.Join(parts, style.Dim("  ·  "))
 }
@@ -214,7 +220,7 @@ func (a *app) applyAckSet(dir string, st config.State, refs []github.PRRef, note
 		a.errf("error saving state: %v\n", err)
 		return 1
 	}
-	ts := now.Format(time.RFC3339)
+	ts := now.Format("2006-01-02 15:04 UTC")
 	untilStr := ""
 	if !until.IsZero() {
 		untilStr = until.UTC().Format("2006-01-02 15:04 UTC")

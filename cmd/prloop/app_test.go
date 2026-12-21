@@ -1402,7 +1402,7 @@ func TestAppAckNoteAndUntilExpiry(t *testing.T) {
 	if code := h.app.run(context.Background(), []string{"ack", "--list", "--no-color"}); code != 0 {
 		t.Fatalf("ack --list code=%d", code)
 	}
-	assertContainsAll(t, h.stdout.String(), "expires in 2d", "Saturday merge")
+	assertContainsAll(t, h.stdout.String(), "expires in 2d", "     \"Saturday merge\"")
 
 	// Advance clock past expiry: PR automatically resurfaces into ACTION_REQUIRED and --list marks it expired.
 	now = t0.Add(49 * time.Hour)
@@ -1492,5 +1492,14 @@ func TestAppWatchIncrementalPollingAndNotify(t *testing.T) {
 	var delta triage.InboxDelta
 	if err := json.Unmarshal(h.stdout.Bytes(), &delta); err != nil || len(delta.Changes) != 1 || delta.Changes[0].Kind != triage.DeltaMerged {
 		t.Fatalf("unexpected NDJSON delta: err=%v out=%q", err, h.stdout.String())
+	}
+
+	// Fresh baseline NDJSON emits "changes":[] (never null).
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"watch", "--repo", "org/fresh", "--interval", "30s", "--count", "1", "--json"}); code != 0 {
+		t.Fatalf("watch baseline json code=%d", code)
+	}
+	if !strings.Contains(h.stdout.String(), `"changes":[]`) {
+		t.Fatalf("expected non-null empty changes array in NDJSON baseline, got %q", h.stdout.String())
 	}
 }

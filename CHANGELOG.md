@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Render optional `gh prloop ack --note` values on an indented tree subline in `ack --list` so long repo names and notes stay cleanly inside 84 terminal columns, and unify `ack` confirmation timestamps to `YYYY-MM-DD HH:MM UTC`.
+- Demote embedded Markdown headings inside `gh prloop pack --role reviewer` `## PR Description` sections (outside fenced code blocks) so they never collide with outer `##` sections, and tailor the review checklist when `--diff=false` is passed.
+- Display local wall-clock timestamps in `gh prloop watch` interactive output and polish Chinese interval spacing (`每 5分钟 轮询`).
+
+### Fixed
+- Round remaining durations in `ack --list` to the nearest minute (for durations >= 1m) so freshly created `--until 3d` / `--until 1h` deadlines display `3d` / `1h` instead of `2d23h` / `59m`.
+- Serialize empty `changes` as `[]` instead of `null` in `gh prloop watch --json` and `inbox --changes --json` output.
+
 ## [0.5.0] - 2026-12-21
 
 ### Added

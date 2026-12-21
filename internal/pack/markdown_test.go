@@ -175,4 +175,29 @@ func TestRenderMarkdown(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("demotes embedded PR description headings outside code fences and adapts no-diff checklist", func(t *testing.T) {
+		body := "## Overview\nDetails\n### Edge Cases\n```bash\n# shell comment\n## not a heading\n```\n"
+		out := RenderMarkdown(triage.TriagedPR{
+			PR: github.PullRequest{
+				Repo: "o/r", Number: 10, Author: "bob", Title: "refactor", Body: body,
+				ChangedFiles: []string{"a.go"},
+			},
+			Bucket: triage.BucketActionRequired,
+		}, Options{Role: triage.RoleReviewer, IncludeDiff: false})
+		for _, want := range []string{
+			"### Overview",
+			"#### Edge Cases",
+			"# shell comment",
+			"## not a heading",
+			"omit `--diff=false` to inspect the full diff",
+		} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("expected %q in reviewer bundle:\n%s", want, out)
+			}
+		}
+		if strings.Contains(out, "\n## Overview") {
+			t.Fatalf("embedded ## Overview should be demoted:\n%s", out)
+		}
+	})
 }

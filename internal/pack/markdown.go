@@ -40,7 +40,7 @@ func RenderMarkdown(item triage.TriagedPR, opts Options) string {
 	if hasDiff {
 		writeDiff(&b, opts.DiffText, opts.MaxDiffLines, opts.FileFilters)
 	}
-	writeNextSteps(&b, item, opts.Role, len(opts.Diagnoses) > 0)
+	writeNextSteps(&b, item, opts.Role, hasDiff, len(opts.Diagnoses) > 0)
 	return b.String()
 }
 
@@ -103,12 +103,89 @@ func writePRDescription(b *strings.Builder, body string) {
 		cleaned = strings.TrimSpace(string(runes[:maxPRBodyRunes]))
 		truncated = true
 	}
+	cleaned = demoteMarkdownHeadings(cleaned, 3)
 	b.WriteString("## PR Description\n\n")
 	b.WriteString(cleaned)
 	if truncated {
 		b.WriteString("\n\n*... description truncated*")
 	}
 	b.WriteString("\n\n")
+}
+
+// demoteMarkdownHeadings shifts ATX headings outside fenced code blocks so embedded
+// PR descriptions never collide with the outer `##` document outline.
+func demoteMarkdownHeadings(md string, minLevel int) string {
+	lines := strings.Split(md, "\n")
+	lowest := findMinHeadingLevel(lines)
+	if lowest == 0 || lowest >= minLevel {
+		return md
+	}
+	shift := minLevel - lowest
+	var fence byte
+	for i, line := range lines {
+		if ch, toggled := toggleFence(line, fence); toggled {
+			fence = ch
+			continue
+		}
+		if fence != 0 {
+			continue
+		}
+		if level := atxHeadingLevel(line); level > 0 {
+			target := min(level+shift, 6)
+			lines[i] = strings.Repeat("#", target) + line[level:]
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func findMinHeadingLevel(lines []string) int {
+	lowest := 0
+	var fence byte
+	for _, line := range lines {
+		if ch, toggled := toggleFence(line, fence); toggled {
+			fence = ch
+			continue
+		}
+		if fence != 0 {
+			continue
+		}
+		if level := atxHeadingLevel(line); level > 0 && (lowest == 0 || level < lowest) {
+			lowest = level
+		}
+	}
+	return lowest
+}
+
+func toggleFence(line string, current byte) (next byte, toggled bool) {
+	trimmed := strings.TrimSpace(line)
+	if strings.HasPrefix(trimmed, "```") {
+		if current == 0 {
+			return '`', true
+		}
+		if current == '`' {
+			return 0, true
+		}
+	}
+	if strings.HasPrefix(trimmed, "~~~") {
+		if current == 0 {
+			return '~', true
+		}
+		if current == '~' {
+			return 0, true
+		}
+	}
+	return current, false
+}
+
+func atxHeadingLevel(line string) int {
+	n := 0
+	for n < len(line) && n < 6 && line[n] == '#' {
+		n++
+	}
+	if n == 0 || n >= len(line) || line[n] != ' ' {
+		return 0
+	}
+	return n
 }
 
 func writeChangedFiles(b *strings.Builder, files []string, stats map[string]diffFileStats, role triage.Role) {
@@ -242,9 +319,9 @@ func quoteFileList(files []string) string {
 	return strings.Join(quoted, ", ")
 }
 
-func writeNextSteps(b *strings.Builder, item triage.TriagedPR, role triage.Role, hasDiagnoses bool) {
+func writeNextSteps(b *strings.Builder, item triage.TriagedPR, role triage.Role, hasDiff, hasDiagnoses bool) {
 	if role == triage.RoleReviewer {
-		writeReviewerChecklist(b)
+		writeReviewerChecklist(b, hasDiff)
 		return
 	}
 	pr := item.PR
@@ -277,9 +354,13 @@ func writeNextSteps(b *strings.Builder, item triage.TriagedPR, role triage.Role,
 	}
 }
 
-func writeReviewerChecklist(b *strings.Builder) {
+func writeReviewerChecklist(b *strings.Builder, hasDiff bool) {
 	b.WriteString("## Review Checklist (Reviewer Perspective)\n")
-	b.WriteString("1. Verify correctness, edge cases, error handling, and security/concurrency implications in the diff above.\n")
+	if hasDiff {
+		b.WriteString("1. Verify correctness, edge cases, error handling, and security/concurrency implications in the diff above.\n")
+	} else {
+		b.WriteString("1. Review the PR description and changed files above (omit `--diff=false` to inspect the full diff).\n")
+	}
 	b.WriteString("2. Check whether tests adequately cover both the primary path and failure/boundary cases.\n")
 	b.WriteString("3. Confirm scope hygiene (minimal focused diff, no unintended changes, and docs/changelog updated where needed).\n")
 	b.WriteString("4. Group findings by severity (`blocking`, `suggestion`, `nit`) with exact `file:line` references; confirm with the user before posting any GitHub review.\n")

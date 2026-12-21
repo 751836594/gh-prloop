@@ -71,6 +71,7 @@ func (a *app) computeAndSaveDelta(
 			Baseline:    true,
 			CurrentAt:   now,
 			CurrentOpen: len(triaged),
+			Changes:     []triage.PRDelta{},
 		}
 	} else {
 		var states map[string]string
@@ -80,6 +81,9 @@ func (a *app) computeAndSaveDelta(
 		delta = triage.ComputeDelta(prevSnap.PRs, triaged, states, prevSnap.SavedAt, now)
 		if len(bucketFilter) > 0 {
 			delta.Changes = filterDeltasByBuckets(delta.Changes, bucketFilter)
+		}
+		if delta.Changes == nil {
+			delta.Changes = []triage.PRDelta{}
 		}
 	}
 
