@@ -49,6 +49,8 @@ query($cursor: String, $pageSize: Int!) {
               oid
               committedDate
               messageHeadline
+              author { user { login } }
+              committer { user { login } }
               statusCheckRollup {
                 state
                 contexts(last: 30) {
@@ -59,6 +61,15 @@ query($cursor: String, $pageSize: Int!) {
                   }
                 }
               }
+            }
+          }
+        }
+        recentCommits: commits(last: 5) {
+          nodes {
+            commit {
+              committedDate
+              author { user { login } }
+              committer { user { login } }
             }
           }
         }
@@ -126,6 +137,8 @@ query($owner: String!, $repo: String!, $num: Int!) {
             oid
             committedDate
             messageHeadline
+            author { user { login } }
+            committer { user { login } }
             statusCheckRollup {
               state
               contexts(last: 50) {
@@ -136,6 +149,15 @@ query($owner: String!, $repo: String!, $num: Int!) {
                 }
               }
             }
+          }
+        }
+      }
+      recentCommits: commits(last: 5) {
+        nodes {
+          commit {
+            committedDate
+            author { user { login } }
+            committer { user { login } }
           }
         }
       }
@@ -203,10 +225,18 @@ type gqlCheckNode struct {
 	TargetURL  string `json:"targetUrl"`
 }
 
+type gqlCommitActor struct {
+	User *struct {
+		Login string `json:"login"`
+	} `json:"user"`
+}
+
 type gqlCommit struct {
-	OID               string    `json:"oid"`
-	CommittedDate     time.Time `json:"committedDate"`
-	MessageHeadline   string    `json:"messageHeadline"`
+	OID               string          `json:"oid"`
+	CommittedDate     time.Time       `json:"committedDate"`
+	MessageHeadline   string          `json:"messageHeadline"`
+	Author            *gqlCommitActor `json:"author"`
+	Committer         *gqlCommitActor `json:"committer"`
 	StatusCheckRollup *struct {
 		State    string `json:"state"`
 		Contexts struct {
@@ -247,6 +277,11 @@ type gqlPRNode struct {
 			Commit gqlCommit `json:"commit"`
 		} `json:"nodes"`
 	} `json:"commits"`
+	RecentCommits struct {
+		Nodes []struct {
+			Commit gqlCommit `json:"commit"`
+		} `json:"nodes"`
+	} `json:"recentCommits"`
 	Comments struct {
 		Nodes []Comment `json:"nodes"`
 	} `json:"comments"`
@@ -300,6 +335,12 @@ func convertPRNode(n gqlPRNode, defaultAuthor string) PullRequest {
 	if len(n.Commits.Nodes) > 0 {
 		applyHeadCommit(&pr, n.Commits.Nodes[0].Commit)
 	}
+	for _, rc := range n.RecentCommits.Nodes {
+		pr.RecentCommits = append(pr.RecentCommits, CommitInfo{
+			CommittedDate: rc.Commit.CommittedDate,
+			AuthorLogin:   extractCommitLogin(rc.Commit.Author, rc.Commit.Committer),
+		})
+	}
 	for _, th := range n.ReviewThreads.Nodes {
 		pr.ReviewThreads = append(pr.ReviewThreads, ReviewThread{
 			IsResolved: th.IsResolved,
@@ -316,6 +357,7 @@ func applyHeadCommit(pr *PullRequest, c gqlCommit) {
 	pr.HeadSHA = c.OID
 	pr.HeadCommitDate = c.CommittedDate
 	pr.HeadCommitTitle = c.MessageHeadline
+	pr.HeadCommitAuthor = extractCommitLogin(c.Author, c.Committer)
 	if c.StatusCheckRollup == nil {
 		return
 	}
@@ -325,6 +367,16 @@ func applyHeadCommit(pr *PullRequest, c gqlCommit) {
 	for _, node := range c.StatusCheckRollup.Contexts.Nodes {
 		pr.Checks = append(pr.Checks, convertCheckNode(node))
 	}
+}
+
+func extractCommitLogin(author, committer *gqlCommitActor) string {
+	if committer != nil && committer.User != nil && committer.User.Login != "" && !strings.EqualFold(committer.User.Login, "web-flow") {
+		return committer.User.Login
+	}
+	if author != nil && author.User != nil {
+		return author.User.Login
+	}
+	return ""
 }
 
 func convertCheckNode(ctx gqlCheckNode) CheckContext {

@@ -241,3 +241,228 @@ func TestClassifyAuthorRepliesAndEdgeHelpers(t *testing.T) {
 		}
 	})
 }
+
+func TestClassifyEffectiveApprovalWithoutBranchProtection(t *testing.T) {
+	t0 := time.Date(2026, 12, 17, 23, 40, 0, 0, time.UTC)
+	t1 := t0.Add(16 * time.Minute)
+	t2 := t0.Add(40 * time.Minute)
+	t3 := t2.Add(30 * time.Second)
+
+	cases := []struct {
+		name       string
+		pr         github.PullRequest
+		wantBucket Bucket
+	}{
+		{
+			name: "human APPROVED review with empty reviewDecision clears pre-approval comments",
+			pr: github.PullRequest{
+				Repo:           "org/unprotected",
+				Number:         6463,
+				Author:         "me",
+				Mergeable:      "MERGEABLE",
+				ReviewDecision: "",
+				CIState:        "SUCCESS",
+				HeadCommitDate: t0,
+				Comments: []github.Comment{
+					{Author: &github.Author{Login: "maint", TypeName: "User"}, CreatedAt: t1, Body: "approved workflow runs"},
+					{Author: &github.Author{Login: "maint", TypeName: "User"}, CreatedAt: t2, Body: "CI is green"},
+				},
+				Reviews: []github.Review{
+					{Author: &github.Author{Login: "maint", TypeName: "User"}, State: "APPROVED", SubmittedAt: t3},
+				},
+			},
+			wantBucket: BucketApproved,
+		},
+		{
+			name: "human APPROVED review with empty reviewDecision and failing CI triggers APPROVED_CI_FAIL",
+			pr: github.PullRequest{
+				Repo:           "org/unprotected",
+				Number:         6464,
+				Author:         "me",
+				Mergeable:      "MERGEABLE",
+				ReviewDecision: "",
+				CIState:        "FAILURE",
+				HeadCommitDate: t0,
+				Reviews: []github.Review{
+					{Author: &github.Author{Login: "maint", TypeName: "User"}, State: "APPROVED", SubmittedAt: t1},
+				},
+				Checks: []github.CheckContext{
+					{Name: "unit-tests", Conclusion: "FAILURE"},
+				},
+			},
+			wantBucket: BucketApprovedCIFail,
+		},
+		{
+			name: "bot APPROVED review with empty reviewDecision does not mark PR approved",
+			pr: github.PullRequest{
+				Repo:           "org/router",
+				Number:         3328,
+				Author:         "me",
+				Mergeable:      "MERGEABLE",
+				ReviewDecision: "",
+				CIState:        "SUCCESS",
+				HeadCommitDate: t0,
+				Reviews: []github.Review{
+					{Author: &github.Author{Login: "devin-ai-integration", TypeName: "Bot"}, State: "APPROVED", SubmittedAt: t1},
+				},
+			},
+			wantBucket: BucketWaitingReview,
+		},
+		{
+			name: "human APPROVED superseded by CHANGES_REQUESTED is not approved",
+			pr: github.PullRequest{
+				Repo:           "org/unprotected",
+				Number:         6465,
+				Author:         "me",
+				Mergeable:      "MERGEABLE",
+				ReviewDecision: "",
+				CIState:        "SUCCESS",
+				HeadCommitDate: t3,
+				Reviews: []github.Review{
+					{Author: &github.Author{Login: "maint", TypeName: "User"}, State: "APPROVED", SubmittedAt: t1},
+					{Author: &github.Author{Login: "maint", TypeName: "User"}, State: "CHANGES_REQUESTED", SubmittedAt: t2, Body: "please fix"},
+				},
+			},
+			wantBucket: BucketAwaitingReReview,
+		},
+		{
+			name: "human APPROVED followed by DISMISSED is not approved",
+			pr: github.PullRequest{
+				Repo:           "org/unprotected",
+				Number:         6466,
+				Author:         "me",
+				Mergeable:      "MERGEABLE",
+				ReviewDecision: "",
+				CIState:        "SUCCESS",
+				HeadCommitDate: t0,
+				Reviews: []github.Review{
+					{Author: &github.Author{Login: "maint", TypeName: "User"}, State: "APPROVED", SubmittedAt: t1, Body: "LGTM"},
+					{Author: &github.Author{Login: "maint", TypeName: "User"}, State: "DISMISSED", SubmittedAt: t2, Body: "LGTM"},
+				},
+			},
+			wantBucket: BucketAwaitingReReview,
+		},
+		{
+			name: "REVIEW_REQUIRED from branch protection overrides single human APPROVED",
+			pr: github.PullRequest{
+				Repo:           "org/protected",
+				Number:         6467,
+				Author:         "me",
+				Mergeable:      "MERGEABLE",
+				ReviewDecision: "REVIEW_REQUIRED",
+				CIState:        "SUCCESS",
+				HeadCommitDate: t0,
+				Reviews: []github.Review{
+					{Author: &github.Author{Login: "maint", TypeName: "User"}, State: "APPROVED", SubmittedAt: t1},
+				},
+			},
+			wantBucket: BucketAwaitingReReview,
+		},
+		{
+			name: "post-approval human comment beyond grace window still triggers ACTION_REQUIRED",
+			pr: github.PullRequest{
+				Repo:           "org/unprotected",
+				Number:         6468,
+				Author:         "me",
+				Mergeable:      "MERGEABLE",
+				ReviewDecision: "",
+				CIState:        "SUCCESS",
+				HeadCommitDate: t0,
+				Reviews: []github.Review{
+					{Author: &github.Author{Login: "maint", TypeName: "User"}, State: "APPROVED", SubmittedAt: t1},
+				},
+				Comments: []github.Comment{
+					{Author: &github.Author{Login: "maint", TypeName: "User"}, CreatedAt: t1.Add(10 * time.Minute), Body: "actually please add a regression test"},
+				},
+			},
+			wantBucket: BucketActionRequired,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Classify(tc.pr, "me", nil)
+			if got.Bucket != tc.wantBucket {
+				t.Fatalf("got bucket %s (%s), want %s", got.Bucket, got.Reason, tc.wantBucket)
+			}
+		})
+	}
+}
+
+func TestClassifyCommitOwnership(t *testing.T) {
+	t0 := time.Date(2026, 12, 18, 3, 0, 0, 0, time.UTC)
+	t1 := t0.Add(2 * time.Hour)
+	t2 := t0.Add(4 * time.Hour)
+	t3 := t0.Add(6 * time.Hour)
+
+	t.Run("maintainer-pushed head commit does not hide feedback posted after user last commit", func(t *testing.T) {
+		pr := github.PullRequest{
+			Repo:             "org/deck",
+			Number:           3662,
+			Author:           "me",
+			Mergeable:        "MERGEABLE",
+			CIState:          "SUCCESS",
+			HeadCommitDate:   t3,
+			HeadCommitAuthor: "maint",
+			RecentCommits: []github.CommitInfo{
+				{CommittedDate: t0, AuthorLogin: "me"},
+				{CommittedDate: t3, AuthorLogin: "maint"},
+			},
+			Comments: []github.Comment{
+				{Author: &github.Author{Login: "maint", TypeName: "User"}, CreatedAt: t2, Body: "please check edge case before I merge"},
+			},
+		}
+		got := Classify(pr, "me", nil)
+		if got.Bucket != BucketActionRequired {
+			t.Fatalf("got bucket %s (%s), want %s", got.Bucket, got.Reason, BucketActionRequired)
+		}
+		if !got.LastSelfActionAt.Equal(t0) {
+			t.Fatalf("LastSelfActionAt = %v, want %v", got.LastSelfActionAt, t0)
+		}
+	})
+
+	t.Run("maintainer branch update preserves earlier self commit so addressed review stays cleared", func(t *testing.T) {
+		pr := github.PullRequest{
+			Repo:             "org/deck",
+			Number:           3663,
+			Author:           "me",
+			Mergeable:        "MERGEABLE",
+			CIState:          "SUCCESS",
+			HeadCommitDate:   t3,
+			HeadCommitAuthor: "maint",
+			RecentCommits: []github.CommitInfo{
+				{CommittedDate: t2, AuthorLogin: "me"},
+				{CommittedDate: t3, AuthorLogin: "maint"},
+			},
+			Reviews: []github.Review{
+				{Author: &github.Author{Login: "maint", TypeName: "User"}, State: "CHANGES_REQUESTED", SubmittedAt: t1, Body: "fix lint"},
+			},
+		}
+		got := Classify(pr, "me", nil)
+		if got.Bucket != BucketAwaitingReReview {
+			t.Fatalf("got bucket %s (%s), want %s", got.Bucket, got.Reason, BucketAwaitingReReview)
+		}
+		if !got.LastSelfActionAt.Equal(t2) {
+			t.Fatalf("LastSelfActionAt = %v, want %v", got.LastSelfActionAt, t2)
+		}
+	})
+
+	t.Run("maintainer head commit without RecentCommits leaves LastSelfActionAt zero", func(t *testing.T) {
+		pr := github.PullRequest{
+			Repo:             "org/deck",
+			Number:           3664,
+			Author:           "me",
+			Mergeable:        "MERGEABLE",
+			CIState:          "SUCCESS",
+			HeadCommitDate:   t3,
+			HeadCommitAuthor: "maint",
+			Comments: []github.Comment{
+				{Author: &github.Author{Login: "maint", TypeName: "User"}, CreatedAt: t1, Body: "needs follow-up"},
+			},
+		}
+		got := Classify(pr, "me", nil)
+		if got.Bucket != BucketActionRequired || !got.LastSelfActionAt.IsZero() {
+			t.Fatalf("got bucket=%s lastSelf=%v, want ACTION_REQUIRED with zero lastSelf", got.Bucket, got.LastSelfActionAt)
+		}
+	})
+}
