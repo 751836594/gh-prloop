@@ -53,9 +53,9 @@ func TestParseGitHubRemote(t *testing.T) {
 	}
 }
 
-func TestResolveCurrentPR(t *testing.T) {
+func TestResolveCurrentPRSuccess(t *testing.T) {
 	t.Run("prefers gh pr view when available", func(t *testing.T) {
-		run := func(_ context.Context, name string, args ...string) (string, error) {
+		run := func(_ context.Context, name string, _ ...string) (string, error) {
 			if name == "gh" {
 				return `{"url":"https://github.com/samanhappy/mcphub/pull/1913"}`, nil
 			}
@@ -102,7 +102,9 @@ func TestResolveCurrentPR(t *testing.T) {
 			t.Fatalf("unexpected finder calls: %v", finder.calls)
 		}
 	})
+}
 
+func TestResolveCurrentPRErrors(t *testing.T) {
 	t.Run("returns clear error on detached HEAD or missing git repo", func(t *testing.T) {
 		runDetached := func(_ context.Context, name string, _ ...string) (string, error) {
 			if name == "gh" {
