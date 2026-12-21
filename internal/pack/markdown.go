@@ -9,9 +9,10 @@ import (
 )
 
 type Options struct {
-	IncludeDiff bool
-	DiffText    string
-	Diagnoses   []triage.JobDiagnosis
+	IncludeDiff  bool
+	DiffText     string
+	MaxDiffLines int
+	Diagnoses    []triage.JobDiagnosis
 }
 
 // RenderMarkdown produces a token-efficient, coding-agent-ready Markdown prompt bundle.
@@ -22,7 +23,7 @@ func RenderMarkdown(item triage.TriagedPR, opts Options) string {
 	writeFeedback(&b, item.UnaddressedFeedback)
 	writeCIDiagnosis(&b, opts.Diagnoses, item.FailingChecks)
 	if opts.IncludeDiff && strings.TrimSpace(opts.DiffText) != "" {
-		writeDiff(&b, opts.DiffText)
+		writeDiff(&b, opts.DiffText, opts.MaxDiffLines)
 	}
 	writeNextSteps(&b, item)
 	return b.String()
@@ -64,8 +65,14 @@ func writeFeedback(b *strings.Builder, events []triage.HumanEvent) {
 	}
 	b.WriteString("## Unaddressed Human Feedback (Bot Noise Filtered)\n\n")
 	for i, ev := range events {
-		fmt.Fprintf(b, "### %d. @%s (%s%s, %s)\n\n%s\n\n",
-			i+1, ev.Author, ev.Kind, formatEventLocation(ev), ev.Time.UTC().Format("2006-01-02 15:04 UTC"), ev.Body)
+		fmt.Fprintf(b, "### %d. @%s (%s%s, %s)\n\n",
+			i+1, ev.Author, ev.Kind, formatEventLocation(ev), ev.Time.UTC().Format("2006-01-02 15:04 UTC"))
+		if hunk := trimDiffHunk(ev.DiffHunk, defaultMaxDiffHunkLines); hunk != "" {
+			b.WriteString("```diff\n")
+			b.WriteString(hunk)
+			b.WriteString("\n```\n\n")
+		}
+		fmt.Fprintf(b, "%s\n\n", ev.Body)
 	}
 }
 
@@ -110,10 +117,26 @@ func writeCIDiagnosis(b *strings.Builder, diagnoses []triage.JobDiagnosis, faili
 	b.WriteString("\n")
 }
 
-func writeDiff(b *strings.Builder, diffText string) {
-	b.WriteString("## Current PR Diff\n\n```diff\n")
-	b.WriteString(strings.TrimRight(diffText, "\n"))
+func writeDiff(b *strings.Builder, diffText string, maxDiffLines int) {
+	filtered, skipped, truncated := filterAndCapDiff(diffText, maxDiffLines)
+	b.WriteString("## Current PR Diff\n\n")
+	if len(skipped) > 0 {
+		quoted := make([]string, len(skipped))
+		for i, f := range skipped {
+			quoted[i] = "`" + f + "`"
+		}
+		fmt.Fprintf(b, "- *Skipped lockfile/generated diff(s)*: %s\n\n", strings.Join(quoted, ", "))
+	}
+	if filtered == "" {
+		b.WriteString("_No non-generated diff lines remaining._\n\n")
+		return
+	}
+	b.WriteString("```diff\n")
+	b.WriteString(filtered)
 	b.WriteString("\n```\n\n")
+	if truncated > 0 {
+		fmt.Fprintf(b, "*... diff truncated (%d more lines omitted; pass `--max-diff-lines=0` for full diff)*\n\n", truncated)
+	}
 }
 
 func writeNextSteps(b *strings.Builder, item triage.TriagedPR) {

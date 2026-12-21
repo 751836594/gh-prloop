@@ -96,7 +96,18 @@ func newOpenPRsTestServer(t *testing.T, pageSizes *[]int) *httptest.Server {
 							"commits": {"nodes": [{"commit": {"oid": "def456", "committedDate": "2026-12-20T11:00:00Z", "messageHeadline": "feat: beta"}}]},
 							"comments": {"nodes": []},
 							"reviews": {"nodes": []},
-							"reviewThreads": {"nodes": []}
+							"reviewThreads": {"nodes": [{
+								"isResolved": false,
+								"isOutdated": false,
+								"path": "a.go",
+								"line": 10,
+								"comments": {"nodes": [{
+									"author": {"login": "rev", "__typename": "User"},
+									"createdAt": "2026-12-20T11:00:00Z",
+									"body": "fix this",
+									"diffHunk": "@@ -8,2 +8,3 @@\n+line"
+								}]}
+							}]}
 						}]
 					}
 				}
@@ -200,7 +211,18 @@ func TestListOpenPRsRepoSearch(t *testing.T) {
 							"commits": {"nodes": []},
 							"comments": {"nodes": []},
 							"reviews": {"nodes": []},
-							"reviewThreads": {"nodes": []}
+							"reviewThreads": {"nodes": [{
+								"isResolved": false,
+								"isOutdated": false,
+								"path": "a.go",
+								"line": 10,
+								"comments": {"nodes": [{
+									"author": {"login": "rev", "__typename": "User"},
+									"createdAt": "2026-12-20T11:00:00Z",
+									"body": "fix this",
+									"diffHunk": "@@ -8,2 +8,3 @@\n+line"
+								}]}
+							}]}
 						}
 					]
 				}
@@ -271,7 +293,18 @@ func TestGetPullRequest(t *testing.T) {
 							"commits": {"nodes": []},
 							"comments": {"nodes": []},
 							"reviews": {"nodes": []},
-							"reviewThreads": {"nodes": []}
+							"reviewThreads": {"nodes": [{
+								"isResolved": false,
+								"isOutdated": false,
+								"path": "a.go",
+								"line": 10,
+								"comments": {"nodes": [{
+									"author": {"login": "rev", "__typename": "User"},
+									"createdAt": "2026-12-20T11:00:00Z",
+									"body": "fix this",
+									"diffHunk": "@@ -8,2 +8,3 @@\n+line"
+								}]}
+							}]}
 						}
 					}
 				}
@@ -286,6 +319,9 @@ func TestGetPullRequest(t *testing.T) {
 		}
 		if viewer != "viewer-user" || pr.Author != "pr-author" || len(pr.ChangedFiles) != 2 {
 			t.Fatalf("viewer=%q pr=%+v", viewer, pr)
+		}
+		if len(pr.ReviewThreads) != 1 || !strings.Contains(pr.ReviewThreads[0].Comments[0].DiffHunk, "@@ -8,2 +8,3 @@") {
+			t.Fatalf("expected review thread diffHunk, got %+v", pr.ReviewThreads)
 		}
 	})
 

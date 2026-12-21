@@ -86,9 +86,10 @@ gh prloop ci https://github.com/owner/repo/pull/123 --json
 ### 3. 一键打包跟进上下文喂给 Coding Agent
 ```bash
 gh prloop pack                              # 自动推断当前 Git 分支对应的 PR
-gh prloop pack owner/repo#123               # 输出精简 Markdown 上下文
+gh prloop pack owner/repo#123               # 输出精简 Markdown 上下文（含行内评审 diffHunk 片段）
 gh prloop pack owner/repo#123 | pbcopy      # 复制到剪贴板贴给 Cursor / Antigravity
 gh prloop pack owner/repo#123 --diff | claude -p -
+gh prloop pack owner/repo#123 --diff --max-diff-lines=0  # 输出不截断的完整 diff
 ```
 
 ### 4. 查看贡献统计与 Pull Shark 进度
@@ -97,7 +98,7 @@ gh prloop stats
 gh prloop stats --json
 ```
 
-运行 `gh prloop <command> --help` 可查看完整参数（`--no-color`、`--include-bots`、`--ignore-bots`、`--ci=false` 等）。
+运行 `gh prloop <command> --help` 可查看完整参数（`--no-color`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--max-diff-lines` 等）。
 
 ---
 

@@ -201,6 +201,7 @@ query($owner: String!, $repo: String!, $num: Int!) {
               author { login __typename }
               createdAt
               body
+              diffHunk
             }
           }
         }

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Auto-detect the current git branch's open pull request when running `gh prloop ci` or `gh prloop pack` without a PR argument (uses `gh pr view` when available, with a local git remote + GraphQL fallback supporting fork workflows).
 - Display a transient, TTY-only progress status line on `stderr` while paging open PRs in `gh prloop inbox`.
+- Include compact inline `diffHunk` code context for unaddressed review threads in `gh prloop pack`, and automatically filter noisy lockfile/generated diffs with `--max-diff-lines` (default `400`, `0` = unlimited) when `--diff` is enabled.
 
 ### Changed
 - Filter `gh prloop inbox --repo owner/repo` server-side via GitHub GraphQL search instead of paging through all open PRs client-side.
