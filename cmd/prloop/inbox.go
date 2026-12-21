@@ -238,18 +238,20 @@ func (a *app) renderInbox(
 	if fromCache {
 		meta += " · " + tr.CacheMeta(cacheAge)
 	}
-	actionRow := render.FormatMetricStrip(st, []render.Metric{
-		{Label: tr.BucketShortLabel(triage.BucketActionRequired), Count: counts[triage.BucketActionRequired], Color: st.Red},
-		{Label: tr.BucketShortLabel(triage.BucketConflicting), Count: counts[triage.BucketConflicting], Color: st.Yellow},
-		{Label: tr.BucketShortLabel(triage.BucketCIFailed), Count: counts[triage.BucketCIFailed], Color: st.Red},
-		{Label: tr.BucketShortLabel(triage.BucketApprovedCIFail), Count: counts[triage.BucketApprovedCIFail], Color: st.Yellow},
+	gridRows := render.FormatMetricGrid(st, [][]render.Metric{
+		{
+			{Label: tr.BucketShortLabel(triage.BucketActionRequired), Count: counts[triage.BucketActionRequired], Color: st.Red},
+			{Label: tr.BucketShortLabel(triage.BucketConflicting), Count: counts[triage.BucketConflicting], Color: st.Yellow},
+			{Label: tr.BucketShortLabel(triage.BucketCIFailed), Count: counts[triage.BucketCIFailed], Color: st.Red},
+			{Label: tr.BucketShortLabel(triage.BucketApprovedCIFail), Count: counts[triage.BucketApprovedCIFail], Color: st.Yellow},
+		},
+		{
+			{Label: tr.BucketShortLabel(triage.BucketApproved), Count: counts[triage.BucketApproved], Color: st.Green},
+			{Label: tr.BucketShortLabel(triage.BucketAwaitingReReview), Count: counts[triage.BucketAwaitingReReview], Color: st.Cyan},
+			{Label: tr.BucketShortLabel(triage.BucketWaitingReview), Count: counts[triage.BucketWaitingReview], Color: st.Dim, Passive: true},
+		},
 	})
-	queueRow := render.FormatMetricStrip(st, []render.Metric{
-		{Label: tr.BucketShortLabel(triage.BucketApproved), Count: counts[triage.BucketApproved], Color: st.Green},
-		{Label: tr.BucketShortLabel(triage.BucketAwaitingReReview), Count: counts[triage.BucketAwaitingReReview], Color: st.Cyan},
-		{Label: tr.BucketShortLabel(triage.BucketWaitingReview), Count: counts[triage.BucketWaitingReview], Color: st.Dim},
-	})
-	a.outstr(render.HeaderCardLines(st, tr.InboxTitle(role), meta, []string{actionRow, queueRow}))
+	a.outstr(render.HeaderCardLines(st, tr.InboxTitle(role), meta, gridRows))
 	a.outln()
 
 	shown := 0
@@ -278,11 +280,14 @@ func (a *app) renderInbox(
 func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.TriagedPR, verbose bool, st render.Style, tr i18n.Bundle) {
 	pr := item.PR
 	ref := fmt.Sprintf("%s#%d", pr.Repo, pr.Number)
+	authorPlain := ""
 	authorTag := ""
 	if role == triage.RoleReviewer && pr.Author != "" {
+		authorPlain = "  (@" + pr.Author + ")"
 		authorTag = "  " + st.Dim("(@"+pr.Author+")")
 	}
-	a.outf("  %s  %s%s\n", st.Bold(ref), render.TruncateWidth(pr.Title, 72), authorTag)
+	titleBudget := max(24, render.DefaultRuleWidth-4-render.DisplayWidth(ref)-render.DisplayWidth(authorPlain))
+	a.outf("  %s  %s%s\n", st.Bold(ref), render.TruncateWidth(pr.Title, titleBudget), authorTag)
 
 	if b == triage.BucketWaitingReview && role != triage.RoleReviewer {
 		if pr.URL != "" {
@@ -304,7 +309,7 @@ func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.Tri
 			a.renderVerboseFeedback(item.UnaddressedFeedback, st)
 		} else {
 			latest := item.UnaddressedFeedback[len(item.UnaddressedFeedback)-1]
-			a.outf("  %s  %s\n", st.Dim("│"), st.Dim("\""+render.TruncateWidth(latest.Body, 92)+"\""))
+			a.outf("  %s  %s\n", st.Dim("│"), st.Dim("\""+render.TruncateWidth(latest.Body, render.DefaultRuleWidth-7)+"\""))
 		}
 	}
 	if pr.URL != "" {
@@ -313,6 +318,7 @@ func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.Tri
 }
 
 func (a *app) renderVerboseFeedback(events []triage.HumanEvent, st render.Style) {
+	wrapWidth := render.DefaultRuleWidth - 7 // "  │    "
 	for _, ev := range events {
 		loc := ""
 		if ev.Path != "" {
@@ -320,7 +326,9 @@ func (a *app) renderVerboseFeedback(events []triage.HumanEvent, st render.Style)
 		}
 		a.outf("  %s  %s\n", st.Dim("│"), st.Cyan(fmt.Sprintf("[@%s %s%s]", ev.Author, ev.Kind, loc)))
 		for _, line := range formatVerboseLines(ev.Body, verboseFeedbackMaxLines, verboseFeedbackMaxRunes) {
-			a.outf("  %s    %s\n", st.Dim("│"), line)
+			for _, wrapped := range render.WrapText(line, wrapWidth) {
+				a.outf("  %s    %s\n", st.Dim("│"), wrapped)
+			}
 		}
 	}
 }

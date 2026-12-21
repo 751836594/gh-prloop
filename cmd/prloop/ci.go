@@ -214,7 +214,7 @@ func (a *app) renderCIDiagnosis(res ciPRResult, st render.Style, tr i18n.Bundle)
 		lbl.CI, render.Fallback(res.CIState, "UNKNOWN"),
 		lbl.Files, res.Files,
 	)
-	cardLines := []string{render.TruncateWidth(res.Title, 80), st.Dim(metaLine)}
+	cardLines := []string{render.TruncateWidth(res.Title, render.DefaultRuleWidth-3), st.Dim(metaLine)}
 	a.outstr(render.HeaderCardLines(st, "gh-prloop ci", res.PR, cardLines))
 	a.outln()
 
@@ -244,8 +244,11 @@ func (a *app) renderCIDiagnosis(res ciPRResult, st render.Style, tr i18n.Bundle)
 		}
 		if hasErrLines {
 			a.outf("  %s %s:\n", st.Dim("└─"), st.Dim(lbl.ErrorLines))
+			wrapWidth := render.DefaultRuleWidth - 7 // "     │ "
 			for _, l := range d.ErrorLines {
-				a.outf("     %s %s\n", st.Dim("│"), l)
+				for _, wrapped := range render.WrapText(l, wrapWidth) {
+					a.outf("     %s %s\n", st.Dim("│"), wrapped)
+				}
 			}
 		}
 		if i < len(res.Diagnoses)-1 {

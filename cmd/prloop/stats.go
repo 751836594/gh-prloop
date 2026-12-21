@@ -100,19 +100,21 @@ func (a *app) renderStats(stats github.UserStats, st render.Style, tr i18n.Bundl
 	a.outln()
 	limit := min(statsTopReposLimit, len(stats.RecentRepos))
 	top := stats.RecentRepos[:limit]
-	repoW, maxCount := 0, 0
+	repoW, maxCount, starW := 0, 0, 0
 	for _, r := range top {
 		repoW = max(repoW, render.DisplayWidth(r.Repo))
 		maxCount = max(maxCount, r.Count)
+		starW = max(starW, len(render.FormatIntCommas(r.Stars)))
 	}
 	for _, r := range top {
 		bar := render.InlineBar(r.Count, maxCount, statsRepoBarWidth, st)
+		stars := render.PadLeft(render.FormatIntCommas(r.Stars), starW)
 		a.outf("  %s  %3d %s  %s  %s\n",
 			render.PadRight(r.Repo, repoW),
 			r.Count,
 			st.Dim(lbl.MergedUnit),
 			bar,
-			st.Dim(fmt.Sprintf("%d ★", r.Stars)),
+			st.Dim(stars+" ★"),
 		)
 	}
 }

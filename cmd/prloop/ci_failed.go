@@ -214,7 +214,13 @@ func (a *app) renderCIRootCauseSummary(results []ciPRResult, groups []triage.CIF
 
 	legend, nextStep := tr.CIFooterLegend(hasApproved, firstRegressionPR)
 	if legend != "" && nextStep != "" {
-		a.outln("  " + st.Dim(legend+"  ·  "+nextStep))
+		combined := legend + "  ·  " + nextStep
+		if render.DisplayWidth(combined) <= render.DefaultRuleWidth-2 {
+			a.outln("  " + st.Dim(combined))
+		} else {
+			a.outln("  " + st.Dim(legend))
+			a.outln("  " + st.Dim(nextStep))
+		}
 		return
 	}
 	if nextStep != "" {
@@ -313,7 +319,7 @@ func (a *app) renderSingleFlakeBlock(singles []triage.CIFailureGroup, st render.
 		if detail == "" {
 			detail = render.CleanCheckLabel(it.CheckName)
 		}
-		sig := render.TruncateWidth(g.Signature, 42)
+		sig := render.TruncateWidth(g.Signature, 32)
 		rows = append(rows, singleRow{repo: repo, num: numStr, sig: sig, detail: detail})
 		repoW = max(repoW, render.DisplayWidth(repo))
 		numW = max(numW, render.DisplayWidth(numStr))
