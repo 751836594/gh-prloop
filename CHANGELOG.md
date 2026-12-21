@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Add official Agent Skill ([skills/gh-prloop/SKILL.md](skills/gh-prloop/SKILL.md)) and installation docs so coding agents (`Claude Code`, `Codex`, `Antigravity`, `Cursor`, `OpenCode`) can run the post-PR workflow automatically.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added
