@@ -388,6 +388,30 @@ func TestClassifyEffectiveApprovalWithoutBranchProtection(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("EffectiveReviewDecision matches derived unprotected approvals and explicit decisions", func(t *testing.T) {
+		unprotectedApproved := github.PullRequest{
+			Repo: "org/unprotected", Number: 1, Author: "me", ReviewDecision: "",
+			Reviews: []github.Review{{Author: &github.Author{Login: "maint", TypeName: "User"}, State: "APPROVED", SubmittedAt: t1}},
+		}
+		if got := EffectiveReviewDecision(unprotectedApproved, "me", nil); got != "APPROVED" {
+			t.Fatalf("unprotected approved = %q, want APPROVED", got)
+		}
+		botOnly := github.PullRequest{
+			Repo: "org/unprotected", Number: 2, Author: "me", ReviewDecision: "",
+			Reviews: []github.Review{{Author: &github.Author{Login: "coderabbitai", TypeName: "Bot"}, State: "APPROVED", SubmittedAt: t1}},
+		}
+		if got := EffectiveReviewDecision(botOnly, "me", nil); got != "NONE" {
+			t.Fatalf("bot-only approved = %q, want NONE", got)
+		}
+		protected := github.PullRequest{
+			Repo: "org/protected", Number: 3, Author: "me", ReviewDecision: "REVIEW_REQUIRED",
+			Reviews: []github.Review{{Author: &github.Author{Login: "maint", TypeName: "User"}, State: "APPROVED", SubmittedAt: t1}},
+		}
+		if got := EffectiveReviewDecision(protected, "me", nil); got != "REVIEW_REQUIRED" {
+			t.Fatalf("protected = %q, want REVIEW_REQUIRED", got)
+		}
+	})
 }
 
 func TestClassifyCommitOwnership(t *testing.T) {

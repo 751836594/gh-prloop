@@ -35,8 +35,12 @@ func writeHeader(b *strings.Builder, item triage.TriagedPR) {
 	fmt.Fprintf(b, "- **Title**: %s\n", pr.Title)
 	fmt.Fprintf(b, "- **URL**: %s\n", pr.URL)
 	fmt.Fprintf(b, "- **Branches**: `%s:%s` -> `%s`\n", pr.HeadRepo, pr.HeadRef, pr.BaseRef)
+	review := item.EffectiveReview
+	if review == "" {
+		review = render.Fallback(pr.ReviewDecision, "NONE")
+	}
 	fmt.Fprintf(b, "- **Status**: `%s` (mergeable=`%s`, review=`%s`, ci=`%s`)\n",
-		item.Bucket, pr.Mergeable, render.Fallback(pr.ReviewDecision, "NONE"), pr.CIState)
+		item.Bucket, pr.Mergeable, review, pr.CIState)
 	if pr.HeadSHA != "" {
 		short := pr.HeadSHA
 		if len(short) > 8 {

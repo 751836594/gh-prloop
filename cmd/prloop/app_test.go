@@ -16,15 +16,17 @@ import (
 )
 
 type fakeService struct {
-	viewer    string
-	openPRs   []github.PullRequest
-	listCalls int
-	pr        github.PullRequest
-	jobLogs   map[int64]string
-	diff      string
-	diffErr   error
-	stats     github.UserStats
-	err       error
+	viewer     string
+	openPRs    []github.PullRequest
+	listCalls  int
+	pr         github.PullRequest
+	prsByRef   map[string]github.PullRequest
+	prErrByRef map[string]error
+	jobLogs    map[int64]string
+	diff       string
+	diffErr    error
+	stats      github.UserStats
+	err        error
 }
 
 func (f *fakeService) ListOpenPRs(_ context.Context, _ string, _ int, onProgress func(int)) (string, []github.PullRequest, error) {
@@ -35,7 +37,14 @@ func (f *fakeService) ListOpenPRs(_ context.Context, _ string, _ int, onProgress
 	return f.viewer, f.openPRs, f.err
 }
 
-func (f *fakeService) GetPullRequest(_ context.Context, _ github.PRRef) (string, github.PullRequest, error) {
+func (f *fakeService) GetPullRequest(_ context.Context, ref github.PRRef) (string, github.PullRequest, error) {
+	key := ref.String()
+	if err, ok := f.prErrByRef[key]; ok {
+		return "", github.PullRequest{}, err
+	}
+	if pr, ok := f.prsByRef[key]; ok {
+		return f.viewer, pr, nil
+	}
 	return f.viewer, f.pr, f.err
 }
 
@@ -122,12 +131,12 @@ func TestAppRoutingAndExitCodes(t *testing.T) {
 		}
 	}
 
-	// Unexpected positional arguments return exit code 2.
+	// Unexpected or invalid positional arguments return exit code 2.
 	for _, args := range [][]string{
 		{"bogus"},
 		{"inbox", "extra"},
 		{"stats", "extra"},
-		{"ci", "o/r#1", "o/r#2"},
+		{"ci", "bad-pr-ref"},
 		{"pack", "o/r#1", "o/r#2"},
 	} {
 		h.stdout.Reset()
@@ -699,5 +708,74 @@ func TestAppInboxBucketAckFooterAndCache(t *testing.T) {
 	// Negative --cache returns exit code 2.
 	if code := h.app.run(context.Background(), []string{"inbox", "--cache=-5s"}); code != 2 {
 		t.Fatalf("expected exit code 2 for negative --cache, got %d", code)
+	}
+}
+
+func TestAppCIBatchAndEffectiveReview(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	svc := &fakeService{
+		viewer: "me",
+		prsByRef: map[string]github.PullRequest{
+			"org/one#1": {
+				Repo: "org/one", Number: 1, Title: "unprotected approved PR", Author: "me",
+				ReviewDecision: "", CIState: "FAILURE", ChangedFiles: []string{"pkg/a.go"},
+				Reviews: []github.Review{{Author: &github.Author{Login: "maint", TypeName: "User"}, State: "APPROVED", SubmittedAt: t0}},
+				Checks:  []github.CheckContext{{Name: "test-win", Conclusion: "FAILURE", JobID: 101}},
+			},
+			"org/two#2": {
+				Repo: "org/two", Number: 2, Title: "clean PR", Author: "me",
+				ReviewDecision: "APPROVED", CIState: "SUCCESS", ChangedFiles: []string{"pkg/b.go"},
+			},
+		},
+		prErrByRef: map[string]error{
+			"org/missing#9": errors.New("PR not found"),
+		},
+		jobLogs: map[int64]string{
+			101: "--- FAIL: TestFlake (1.00s)\ncontext deadline exceeded\n",
+		},
+	}
+
+	h := newTestHarness(svc, nil)
+
+	// Upfront invalid PR ref fails with exit code 2 before fetching.
+	if code := h.app.run(context.Background(), []string{"ci", "org/one#1", "not-a-pr"}); code != 2 {
+		t.Fatalf("invalid batch ci code=%d, want 2", code)
+	}
+
+	// Batch text output deduplicates args, preserves order, and derives Review: APPROVED for unprotected PRs.
+	h.stdout.Reset()
+	h.stderr.Reset()
+	if code := h.app.run(context.Background(), []string{"ci", "org/one#1", "org/two#2", "org/one#1", "--no-color"}); code != 0 {
+		t.Fatalf("batch ci code=%d err=%q", code, h.stderr.String())
+	}
+	out := h.stdout.String()
+	idx1 := strings.Index(out, "org/one#1")
+	idx2 := strings.Index(out, "org/two#2")
+	if idx1 < 0 || idx2 <= idx1 || !strings.Contains(out, "Review: APPROVED | CI: FAILURE") || !strings.Contains(out, "---\n") {
+		t.Fatalf("unexpected batch ci output:\n%s", out)
+	}
+
+	// Batch JSON output returns structured array of PR results and exits 1 on partial fetch error.
+	h.stdout.Reset()
+	h.stderr.Reset()
+	if code := h.app.run(context.Background(), []string{"ci", "org/one#1", "org/missing#9", "--json"}); code != 1 {
+		t.Fatalf("partial-error batch ci json code=%d, want 1", code)
+	}
+	var batch []ciPRResult
+	if err := json.Unmarshal(h.stdout.Bytes(), &batch); err != nil || len(batch) != 2 {
+		t.Fatalf("decode batch json: err=%v len=%d out=%s", err, len(batch), h.stdout.String())
+	}
+	if batch[0].Review != "APPROVED" || len(batch[0].Diagnoses) != 1 || batch[1].Error == "" {
+		t.Fatalf("unexpected batch json items: %+v", batch)
+	}
+
+	// Partial error in batch text mode renders valid PR, logs error to stderr, and returns 1.
+	h.stdout.Reset()
+	h.stderr.Reset()
+	if code := h.app.run(context.Background(), []string{"ci", "org/one#1", "org/missing#9", "--no-color"}); code != 1 {
+		t.Fatalf("partial-error batch ci text code=%d, want 1", code)
+	}
+	if !strings.Contains(h.stdout.String(), "org/one#1") || !strings.Contains(h.stderr.String(), "org/missing#9") {
+		t.Fatalf("unexpected partial error text output: out=%q err=%q", h.stdout.String(), h.stderr.String())
 	}
 }

@@ -84,6 +84,7 @@ Buckets:
 ```bash
 gh prloop ci                                # Auto-detect current git branch's PR
 gh prloop ci owner/repo#123
+gh prloop ci owner/repo#123 owner/repo#456  # Diagnose multiple PRs concurrently
 gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
 Concurrently fetches failing GitHub Actions job logs, strips timestamps/ANSI noise, extracts key failure lines, and classifies whether the failure overlaps with your PR's modified files (`LIKELY_PR_REGRESSION`) or matches transient/external issues (`LIKELY_EXTERNAL_OR_FLAKE`).

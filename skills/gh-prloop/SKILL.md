@@ -72,6 +72,7 @@ Avoid running multiple uncached full-inbox fetches back-to-back on large queues:
    - Check the failing check name already shown in `inbox` (useful for spotting shared matrix flakes across multiple PRs), and diagnose the failing job before touching the branch:
      ```bash
      gh prloop ci owner/repo#123
+     gh prloop ci owner/repo#123 owner/repo#456  # Diagnose multiple failing PRs concurrently
      # Or inside the PR branch checkout:
      gh prloop ci
      ```

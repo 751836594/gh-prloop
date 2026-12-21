@@ -58,6 +58,7 @@ type TriagedPR struct {
 	PR                  github.PullRequest `json:"pr"`
 	Bucket              Bucket             `json:"bucket"`
 	Reason              string             `json:"reason"`
+	EffectiveReview     string             `json:"effectiveReview,omitempty"`
 	UnaddressedFeedback []HumanEvent       `json:"unaddressedFeedback,omitempty"`
 	FailingChecks       []string           `json:"failingChecks,omitempty"`
 	AckedLocally        bool               `json:"ackedLocally,omitempty"`
@@ -129,6 +130,22 @@ func (tl prTimeline) effectiveApproval(reviewDecision string) (bool, time.Time) 
 	return hasApproved && !hasChangesRequested, lastApproval
 }
 
+// EffectiveReviewDecision returns the effective review status for a PR, deriving
+// "APPROVED" from non-bot human APPROVED reviews when GitHub returns an empty reviewDecision.
+func EffectiveReviewDecision(pr github.PullRequest, selfLogin string, filter *BotFilter) string {
+	return Classify(pr, selfLogin, filter).EffectiveReview
+}
+
+func effectiveReviewStatus(reviewDecision string, approved bool) string {
+	if reviewDecision != "" {
+		return reviewDecision
+	}
+	if approved {
+		return "APPROVED"
+	}
+	return "NONE"
+}
+
 // Classify analyzes a PR's human interaction timeline, conflicts, review decision, and CI state.
 func Classify(pr github.PullRequest, selfLogin string, filter *BotFilter) TriagedPR {
 	return ClassifyWithAck(pr, selfLogin, filter, time.Time{})
@@ -155,6 +172,7 @@ func ClassifyWithAck(pr github.PullRequest, selfLogin string, filter *BotFilter,
 
 	res := TriagedPR{
 		PR:                  pr,
+		EffectiveReview:     effectiveReviewStatus(pr.ReviewDecision, approved),
 		UnaddressedFeedback: unaddressed,
 		FailingChecks:       failing,
 		LastSelfActionAt:    tl.lastSelf,
