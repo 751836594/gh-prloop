@@ -140,6 +140,46 @@ Or copy [skills/gh-prloop/SKILL.md](skills/gh-prloop/SKILL.md) manually into you
 
 ---
 
+## How `gh-prloop` Compares
+
+`gh-prloop` is designed to complement `gh pr` and `gh-dash` rather than replace an interactive GitHub TUI dashboard:
+
+| Capability | `gh-prloop` | `gh-dash` | `gh pr status` |
+| --- | --- | --- | --- |
+| Primary workflow | Post-PR follow-up triage, CI diagnosis & agent handoff | Interactive TUI dashboard for PRs & issues | Quick built-in status summary for current repo |
+| Automated bot noise filtering | Built-in (`__typename`, bot suffixes, known bots, `--ignore-bots`) | Manual query filters | None |
+| Timeline-aware `ACTION_REQUIRED` vs `AWAITING_RE_REVIEW` | Yes (compares latest commit/reply vs human feedback) | No | No |
+| `APPROVED_CI_FAIL` protection | Yes (separated from `CI_FAILED`) | Shows status columns | Shows review & checks separately |
+| CI log error extraction & flake vs regression diagnosis | Yes (`gh prloop ci`) | Opens/views check status | `gh pr checks` / `gh run view --log-failed` |
+| Coding-agent Markdown packer (`diffHunk` + filtered `--diff`) | Yes (`gh prloop pack`) + official Agent Skill | No | No |
+| Interactive TUI browsing & PR actions | No (read-only CLI / JSON output) | Yes | CLI subcommands (`gh pr ...`) |
+
+---
+
+## FAQ
+
+### How does `gh-prloop` filter automated bot comments (CodeRabbit, Codecov, Greptile, Copilot, etc.)?
+`gh-prloop` inspects each author's GraphQL `__typename` (`Bot` / `Mannequin`), checks common bot login suffixes (`[bot]`, `-bot`, `_bot`), and matches a built-in list of automated reviewers and CI bots (including CodeRabbit, Codecov, Greptile, Copilot, Dependabot, Renovate, SonarCloud, and Vercel). You can add custom bot accounts with `--ignore-bots` or persistently via `ignoreBots` in `~/.config/gh-prloop/config.json`, or disable filtering with `--include-bots`.
+
+### Why is `APPROVED_CI_FAIL` separated from `CI_FAILED`?
+Many repositories dismiss existing review approvals when you push a new commit. If an already-approved PR turns red because of a transient CI flake (rate limit, runner timeout, upstream failure), blindly rebasing or pushing a no-op commit can cost you your approval. `gh-prloop` flags these PRs in `APPROVED_CI_FAIL` so you can run `gh prloop ci [PR]` first and distinguish `LIKELY_EXTERNAL_OR_FLAKE` from `LIKELY_PR_REGRESSION`.
+
+### How do I feed PR review feedback and failing CI logs to Claude Code, Codex, Antigravity, or Cursor?
+Pipe `gh prloop pack` directly into your CLI agent or clipboard—omitting the PR argument auto-detects the current git branch's PR:
+```bash
+gh prloop pack | claude -p -
+gh prloop pack owner/repo#123 --diff | pbcopy
+```
+By default, `pack` excludes bot chatter, includes compact inline `diffHunk` snippets for unaddressed review threads, and extracts key failing CI lines. Passing `--diff` skips noisy lockfiles/generated files (`go.sum`, `package-lock.json`, `*.pb.go`, etc.) and caps output to `--max-diff-lines` (default `400`, `0` for unlimited). You can also install the official Agent Skill with `npx skills add 751836594/gh-prloop`.
+
+### Does `gh-prloop` make any write changes to GitHub?
+No. `gh-prloop` is strictly read-only against GitHub—it never pushes branches, merges or closes PRs, or posts comments/reviews. The only command that writes anything is `gh prloop ack`, which updates local state in `~/.config/gh-prloop/state.json`.
+
+### How do I silence non-blocking maintainer comments without replying on GitHub?
+Run `gh prloop ack owner/repo#123` (or batch multiple PRs: `gh prloop ack owner/repo#123 owner/repo#456`). Acknowledged PRs leave `ACTION_REQUIRED` locally and automatically resurface as soon as newer human activity arrives. Local acknowledgments never suppress `CONFLICTING`, `CI_FAILED`, or `APPROVED_CI_FAIL`, and can be reversed with `gh prloop ack --undo` or bypassed with `gh prloop inbox --no-acks`.
+
+---
+
 ## Contributing, Standards & Security
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) — workflow, PR rules, and AI-assisted contribution guidelines.
