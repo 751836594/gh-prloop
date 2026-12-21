@@ -200,3 +200,34 @@ func TestAppCIFailedRerunFlakesAndNoEligible(t *testing.T) {
 		t.Fatalf("unexpected regression-only rerun output (calls=%v):\n%s", *regCalls, hReg.stdout.String())
 	}
 }
+
+func TestCIMergedPRStateAndRerunSkip(t *testing.T) {
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	svc := &fakeService{
+		viewer: "me",
+		pr: github.PullRequest{
+			Repo: "wader/fq", Number: 1494, State: "MERGED", Title: "pcapng: fix",
+			CIState: "FAILURE", HeadCommitDate: t0,
+			Checks: []github.CheckContext{
+				{Name: "test", Conclusion: "FAILURE", JobID: 777, DetailsURL: "https://github.com/wader/fq/actions/runs/1/job/777"},
+			},
+		},
+		jobLogs: map[int64]string{
+			777: "2026-12-20T10:01:00Z Error: i/o timeout\n",
+		},
+	}
+	calls := attachRerunTracker(svc)
+	h := newTestHarness(svc, nil)
+	if code := h.app.run(context.Background(), []string{"ci", "wader/fq#1494", "--rerun-flakes", "--lang", "zh", "--no-color"}); code != 0 {
+		t.Fatalf("ci merged PR code=%d err=%q", code, h.stderr.String())
+	}
+	out := h.stdout.String()
+	if len(*calls) != 0 {
+		t.Fatalf("expected zero RerunJob calls for merged PR, got %v", *calls)
+	}
+	for _, want := range []string{"状态: 已合并 (MERGED)", "已跳过", "PR 已合并或已关闭，跳过重跑"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in merged PR ci output:\n%s", want, out)
+		}
+	}
+}

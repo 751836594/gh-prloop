@@ -14,7 +14,10 @@ import (
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
-const maxConcurrentJobReruns = 4
+const (
+	maxConcurrentJobReruns = 4
+	closedPRSkipMessage    = "PR is already merged or closed"
+)
 
 type rerunStatus string
 
@@ -65,12 +68,26 @@ func executeFlakeReruns(
 			continue
 		}
 		repo := r.Ref.Owner + "/" + r.Ref.Repo
+		closedPR := r.State == "MERGED" || r.State == "CLOSED"
 		for _, d := range r.Diagnoses {
 			if d.Classification != triage.CILikelyExternalFlake {
 				untouched++
 				continue
 			}
 			manualURL := rerunManualURL(r.Ref, d.DetailsURL)
+			if closedPR {
+				reruns = append(reruns, ciRerunResult{
+					PR:         r.PR,
+					Repo:       repo,
+					CheckName:  d.CheckName,
+					JobID:      d.JobID,
+					DetailsURL: d.DetailsURL,
+					Status:     rerunStatusSkipped,
+					Message:    closedPRSkipMessage,
+					ManualURL:  manualURL,
+				})
+				continue
+			}
 			if d.JobID <= 0 {
 				reruns = append(reruns, ciRerunResult{
 					PR:         r.PR,
@@ -218,7 +235,11 @@ func (a *app) renderFlakeRerunItem(item ciRerunResult, lbl i18n.CIRerunLabels, s
 		a.outf("    %s %s\n", st.Dim("├─"), st.Yellow(tr.CIRerunForbiddenHint(item.Repo)))
 		a.outf("    %s %s\n", st.Dim("└─"), st.Dim(item.ManualURL))
 	case rerunStatusSkipped:
-		a.outf("    %s %s\n", st.Dim("├─"), st.Dim(lbl.ExternalSkip))
+		skipReason := lbl.ExternalSkip
+		if item.Message == closedPRSkipMessage {
+			skipReason = lbl.ClosedPRSkip
+		}
+		a.outf("    %s %s\n", st.Dim("├─"), st.Dim(skipReason))
 		a.outf("    %s %s\n", st.Dim("└─"), st.Dim(item.ManualURL))
 	case rerunStatusError:
 		detail := item.Message

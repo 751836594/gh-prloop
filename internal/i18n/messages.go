@@ -572,6 +572,7 @@ func (b Bundle) ciRegressionNextStep(pr string, showInspectHint bool) string {
 
 // CIDetailLabels holds localized field labels for single-PR CI diagnosis output.
 type CIDetailLabels struct {
+	State      string
 	Review     string
 	CI         string
 	Files      string
@@ -584,6 +585,7 @@ type CIDetailLabels struct {
 func (b Bundle) CIDetail() CIDetailLabels {
 	if b.IsZH() {
 		return CIDetailLabels{
+			State:      "状态",
 			Review:     "评审",
 			CI:         "CI",
 			Files:      "改动文件",
@@ -593,12 +595,29 @@ func (b Bundle) CIDetail() CIDetailLabels {
 		}
 	}
 	return CIDetailLabels{
+		State:      "State",
 		Review:     "Review",
 		CI:         "CI",
 		Files:      "Changed files",
 		Reason:     "Reason",
 		URL:        "URL",
 		ErrorLines: "Key error lines",
+	}
+}
+
+// PRStateLabel localizes non-open PR states (MERGED / CLOSED) for detail cards.
+func (b Bundle) PRStateLabel(state string) string {
+	s := strings.ToUpper(strings.TrimSpace(state))
+	if !b.IsZH() {
+		return s
+	}
+	switch s {
+	case "MERGED":
+		return "已合并 (MERGED)"
+	case "CLOSED":
+		return "已关闭 (CLOSED)"
+	default:
+		return s
 	}
 }
 
@@ -940,6 +959,7 @@ type CIRerunLabels struct {
 	Skipped      string
 	Failed       string
 	ExternalSkip string
+	ClosedPRSkip string
 }
 
 // CIRerun returns localized labels for flaky job rerun reporting.
@@ -952,6 +972,7 @@ func (b Bundle) CIRerun() CIRerunLabels {
 			Skipped:      "已跳过",
 			Failed:       "重跑失败",
 			ExternalSkip: "外部检查（无 GitHub Actions Job ID）",
+			ClosedPRSkip: "PR 已合并或已关闭，跳过重跑",
 		}
 	}
 	return CIRerunLabels{
@@ -961,6 +982,7 @@ func (b Bundle) CIRerun() CIRerunLabels {
 		Skipped:      "skipped",
 		Failed:       "rerun failed",
 		ExternalSkip: "external check (no GitHub Actions job ID)",
+		ClosedPRSkip: "PR is already merged or closed; skipped",
 	}
 }
 

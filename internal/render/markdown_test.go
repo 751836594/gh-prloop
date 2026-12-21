@@ -97,3 +97,80 @@ func TestRenderMarkdownTTYAndPlain(t *testing.T) {
 		t.Fatalf("expected green/red diff stats:\n%s", styled)
 	}
 }
+
+func TestRenderMarkdownWrapAndNestedInline(t *testing.T) {
+	md := strings.Join([]string{
+		"- **Status**: `MERGED` (review=`NONE`, ci=`SUCCESS`)",
+		"- **Closed**: `CLOSED`",
+		"",
+		"1. **Explicit `section_length` measurement (PCAPNG 4.1)**: `decodeSection` recorded `sectionStart` before decoding the Section Header Block instead of after it.",
+		"",
+		"> Current queue: ACTION_REQUIRED 0 · CONFLICTING 0 · CI_FAILED 0 · APPROVED_CI_FAIL 0 · APPROVED 0 · WAITING_REVIEW 5",
+		"",
+		"Thanks! for future PRs if possible your very welcome to also include a comment in the fqtest files how to re-create the test files",
+		"",
+		"这是一个非常长的中文评论段落用于测试宽字符在终端中的自动按列换行与缩进对齐表现",
+		"",
+		"See https://github.com/wader/fq/pull/1494/files/very-long-anchor-segment-that-must-stay-clickable",
+	}, "\n")
+
+	styled := Markdown(md, Style{Color: true, Width: 64})
+	plain := StripANSI(styled)
+
+	// Nested backticks inside **bold** must be rendered without leaking raw backticks.
+	if strings.Contains(plain, "`") {
+		t.Fatalf("expected no leaked backticks in rendered output:\n%s", plain)
+	}
+	if !strings.Contains(styled, "\x1b[35;1mMERGED\x1b[0m") || !strings.Contains(styled, "\x1b[31;1mCLOSED\x1b[0m") {
+		t.Fatalf("expected magenta MERGED and red CLOSED badges:\n%s", styled)
+	}
+
+	// Prose paragraph must wrap cleanly on word boundaries with 2-space hanging indent.
+	for _, line := range strings.Split(plain, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if strings.Contains(line, "https://") {
+			if !strings.Contains(line, "https://github.com/wader/fq/pull/1494/files/very-long-anchor-segment-that-must-stay-clickable") {
+				t.Fatalf("URL should never be split across lines:\n%s", plain)
+			}
+			continue
+		}
+		if !strings.HasPrefix(line, "  ") {
+			t.Fatalf("wrapped line lost left margin: %q\nfull:\n%s", line, plain)
+		}
+		if DisplayWidth(line) > 64 {
+			t.Fatalf("line exceeded target width 64 (got %d): %q", DisplayWidth(line), line)
+		}
+	}
+
+	// Wrapped blockquote continuation lines must keep the cyan │ gutter.
+	quoteLines := 0
+	for _, line := range strings.Split(plain, "\n") {
+		if strings.HasPrefix(line, "  │ ") {
+			quoteLines++
+		}
+	}
+	if quoteLines < 2 {
+		t.Fatalf("expected blockquote to wrap with preserved │ gutter, got %d lines:\n%s", quoteLines, plain)
+	}
+
+	// Narrow terminal width must also shrink rules so dividers never overflow.
+	narrow := StripANSI(Markdown("# Title: repo#1\n\n## Section\n\n```diff\n+a\n```\n", Style{Color: true, Width: 50}))
+	for _, line := range strings.Split(narrow, "\n") {
+		if DisplayWidth(line) > 50 {
+			t.Fatalf("narrow layout exceeded width 50 (got %d): %q", DisplayWidth(line), line)
+		}
+	}
+}
+
+func TestDetectTerminalWidthColumnsEnv(t *testing.T) {
+	t.Setenv("COLUMNS", "96")
+	if got := detectTerminalWidth(&strings.Builder{}); got != 96 {
+		t.Fatalf("detectTerminalWidth with COLUMNS=96 = %d, want 96", got)
+	}
+	t.Setenv("COLUMNS", "invalid")
+	if got := detectTerminalWidth(&strings.Builder{}); got != 0 {
+		t.Fatalf("detectTerminalWidth with invalid COLUMNS = %d, want 0", got)
+	}
+}

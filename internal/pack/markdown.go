@@ -35,7 +35,7 @@ func RenderMarkdown(item triage.TriagedPR, opts Options) string {
 		writePRDescription(&b, item.PR.Body)
 	}
 	writeChangedFiles(&b, item.PR.ChangedFiles, diffStats, opts.Role)
-	writeFeedback(&b, item.UnaddressedFeedback, item.PR.ChangedFiles, anchorDiff, opts.Role)
+	writeFeedback(&b, item.UnaddressedFeedback, item.PR.ChangedFiles, anchorDiff, item.PR.State, opts.Role)
 	writeCIDiagnosis(&b, opts.Diagnoses, item.FailingChecks)
 	if hasDiff {
 		writeDiff(&b, opts.DiffText, opts.MaxDiffLines, opts.FileFilters)
@@ -79,8 +79,13 @@ func writeHeader(b *strings.Builder, item triage.TriagedPR, role triage.Role) {
 	if review == "" {
 		review = render.Fallback(pr.ReviewDecision, "NONE")
 	}
-	fmt.Fprintf(b, "- **Status**: `%s` (mergeable=`%s`, review=`%s`, ci=`%s`)\n",
-		item.Bucket, pr.Mergeable, review, pr.CIState)
+	closedState := closedPRState(pr.State)
+	if closedState != "" {
+		fmt.Fprintf(b, "- **Status**: `%s` (review=`%s`, ci=`%s`)\n", closedState, review, pr.CIState)
+	} else {
+		fmt.Fprintf(b, "- **Status**: `%s` (mergeable=`%s`, review=`%s`, ci=`%s`)\n",
+			item.Bucket, pr.Mergeable, review, pr.CIState)
+	}
 	if pr.HeadSHA != "" {
 		short := pr.HeadSHA
 		if len(short) > 8 {
@@ -89,7 +94,35 @@ func writeHeader(b *strings.Builder, item triage.TriagedPR, role triage.Role) {
 		fmt.Fprintf(b, "- **Head Commit**: `%s` (%s) — %s\n",
 			short, pr.HeadCommitDate.UTC().Format("2006-01-02 15:04 UTC"), pr.HeadCommitTitle)
 	}
-	fmt.Fprintf(b, "- **Triage Summary**: %s\n\n", item.Reason)
+	fmt.Fprintf(b, "- **Triage Summary**: %s\n\n", formatTriageSummary(item, closedState))
+}
+
+func closedPRState(state string) string {
+	switch strings.ToUpper(strings.TrimSpace(state)) {
+	case "MERGED":
+		return "MERGED"
+	case "CLOSED":
+		return "CLOSED"
+	default:
+		return ""
+	}
+}
+
+func formatTriageSummary(item triage.TriagedPR, closedState string) string {
+	switch closedState {
+	case "MERGED":
+		if n := len(item.UnaddressedFeedback); n > 0 {
+			return fmt.Sprintf("PR is already merged (%d post-commit human comment(s) below for reference)", n)
+		}
+		return "PR is already merged; no follow-up action required"
+	case "CLOSED":
+		if n := len(item.UnaddressedFeedback); n > 0 {
+			return fmt.Sprintf("PR is closed without merge (%d human comment(s) below for reference)", n)
+		}
+		return "PR is closed without merge; no follow-up action required"
+	default:
+		return item.Reason
+	}
 }
 
 func writePRDescription(b *strings.Builder, body string) {
@@ -210,13 +243,16 @@ func writeChangedFiles(b *strings.Builder, files []string, stats map[string]diff
 	b.WriteString("\n")
 }
 
-func writeFeedback(b *strings.Builder, events []triage.HumanEvent, changedFiles []string, anchorDiff string, role triage.Role) {
+func writeFeedback(b *strings.Builder, events []triage.HumanEvent, changedFiles []string, anchorDiff, prState string, role triage.Role) {
 	if len(events) == 0 {
 		return
 	}
-	if role == triage.RoleReviewer {
+	switch {
+	case role == triage.RoleReviewer:
 		b.WriteString("## Review Discussion & Human Comments (Bot Noise Filtered)\n\n")
-	} else {
+	case closedPRState(prState) != "":
+		b.WriteString("## Recent Human Comments (Bot Noise Filtered)\n\n")
+	default:
 		b.WriteString("## Unaddressed Human Feedback (Bot Noise Filtered)\n\n")
 	}
 	for i, ev := range events {
@@ -320,6 +356,10 @@ func quoteFileList(files []string) string {
 }
 
 func writeNextSteps(b *strings.Builder, item triage.TriagedPR, role triage.Role, hasDiff, hasDiagnoses bool) {
+	if closedState := closedPRState(item.PR.State); closedState != "" {
+		writeClosedNextSteps(b, closedState, len(item.UnaddressedFeedback))
+		return
+	}
 	if role == triage.RoleReviewer {
 		writeReviewerChecklist(b, hasDiff)
 		return
@@ -364,4 +404,16 @@ func writeReviewerChecklist(b *strings.Builder, hasDiff bool) {
 	b.WriteString("2. Check whether tests adequately cover both the primary path and failure/boundary cases.\n")
 	b.WriteString("3. Confirm scope hygiene (minimal focused diff, no unintended changes, and docs/changelog updated where needed).\n")
 	b.WriteString("4. Group findings by severity (`blocking`, `suggestion`, `nit`) with exact `file:line` references; confirm with the user before posting any GitHub review.\n")
+}
+
+func writeClosedNextSteps(b *strings.Builder, closedState string, commentCount int) {
+	b.WriteString("## Recommended Next Steps\n\n")
+	if closedState == "MERGED" {
+		b.WriteString("- This PR is already merged; no further commits, pushes, or reviews are needed.\n")
+		if commentCount > 0 {
+			b.WriteString("- Review any post-merge maintainer note(s) above for future PRs.\n")
+		}
+		return
+	}
+	b.WriteString("- This PR is closed; confirm whether a follow-up PR is needed before pushing commits or posting a review.\n")
 }
