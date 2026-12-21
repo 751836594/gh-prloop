@@ -321,7 +321,7 @@ func parseRelativeDuration(s string) (time.Duration, error) {
 	}
 	var total time.Duration
 	rest := lower
-	for len(rest) > 0 {
+	for rest != "" {
 		numEnd := 0
 		for numEnd < len(rest) && rest[numEnd] >= '0' && rest[numEnd] <= '9' {
 			numEnd++
