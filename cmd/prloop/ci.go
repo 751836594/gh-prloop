@@ -205,16 +205,7 @@ func (a *app) renderSingleCIResult(res ciPRResult, reruns []ciRerunResult, untou
 		return 1
 	}
 	if opts.jsonOut {
-		if opts.rerunFlakes {
-			if code := a.writeJSON(ciRerunReport{DryRun: opts.dryRun, Results: []ciPRResult{res}, Reruns: reruns}); code != 0 {
-				return code
-			}
-			if hasRerunErrors(reruns) {
-				return 1
-			}
-			return 0
-		}
-		return a.writeJSON(res.Diagnoses)
+		return a.writeSingleCIJSON(res, reruns, opts)
 	}
 	st := render.NewStyleFor(a.stdout, opts.noColor)
 	a.renderCIDiagnosis(res, st, tr)
@@ -227,40 +218,33 @@ func (a *app) renderSingleCIResult(res ciPRResult, reruns []ciRerunResult, untou
 	return 0
 }
 
+func (a *app) writeSingleCIJSON(res ciPRResult, reruns []ciRerunResult, opts ciOptions) int {
+	if !opts.rerunFlakes {
+		return a.writeJSON(res.Diagnoses)
+	}
+	if code := a.writeJSON(ciRerunReport{DryRun: opts.dryRun, Results: []ciPRResult{res}, Reruns: reruns}); code != 0 {
+		return code
+	}
+	if hasRerunErrors(reruns) {
+		return 1
+	}
+	return 0
+}
+
 func (a *app) renderBatchCIResults(results []ciPRResult, reruns []ciRerunResult, untouched int, opts ciOptions, tr i18n.Bundle) int {
 	hasErr := hasBatchCIErrors(results) || hasRerunErrors(reruns)
 	if opts.jsonOut {
-		var payload any = results
-		if opts.rerunFlakes {
-			payload = ciRerunReport{DryRun: opts.dryRun, Results: results, Reruns: reruns}
-		}
-		if code := a.writeJSON(payload); code != 0 {
-			return code
-		}
-		if hasErr {
-			return 1
-		}
-		return 0
+		return a.writeBatchCIJSON(results, reruns, opts, hasErr)
 	}
 
 	st := render.NewStyleFor(a.stdout, opts.noColor)
-	if groups := buildCIGroups(results); len(groups) > 0 || opts.summaryOnly {
-		printedFooter := a.renderCIRootCauseSummary(results, groups, opts.summaryOnly, st, tr)
-		if opts.summaryOnly {
-			a.logBatchCIErrors(results)
-			if opts.rerunFlakes {
-				a.renderFlakeReruns(reruns, untouched, opts.dryRun, st, tr)
-			}
-			if hasErr {
-				return 1
-			}
-			return 0
-		}
-		if printedFooter || len(groups) == 0 {
-			a.outln()
-		}
+	groups := buildCIGroups(results)
+	if opts.summaryOnly {
+		a.renderCIRootCauseSummary(results, groups, true, st, tr)
+		a.logBatchCIErrors(results)
+	} else {
+		a.renderBatchCIDetails(results, groups, st, tr)
 	}
-	a.renderCIResultList(results, st, tr)
 	if opts.rerunFlakes {
 		a.renderFlakeReruns(reruns, untouched, opts.dryRun, st, tr)
 	}
@@ -268,6 +252,29 @@ func (a *app) renderBatchCIResults(results []ciPRResult, reruns []ciRerunResult,
 		return 1
 	}
 	return 0
+}
+
+func (a *app) writeBatchCIJSON(results []ciPRResult, reruns []ciRerunResult, opts ciOptions, hasErr bool) int {
+	var payload any = results
+	if opts.rerunFlakes {
+		payload = ciRerunReport{DryRun: opts.dryRun, Results: results, Reruns: reruns}
+	}
+	if code := a.writeJSON(payload); code != 0 {
+		return code
+	}
+	if hasErr {
+		return 1
+	}
+	return 0
+}
+
+func (a *app) renderBatchCIDetails(results []ciPRResult, groups []triage.CIFailureGroup, st render.Style, tr i18n.Bundle) {
+	if len(groups) > 0 {
+		if a.renderCIRootCauseSummary(results, groups, false, st, tr) {
+			a.outln()
+		}
+	}
+	a.renderCIResultList(results, st, tr)
 }
 
 func (a *app) renderCIResultList(results []ciPRResult, st render.Style, tr i18n.Bundle) {

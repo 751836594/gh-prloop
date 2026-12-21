@@ -27,42 +27,42 @@ func attachRerunTracker(svc *fakeService) *[]int64 {
 	return &calls
 }
 
-func TestAppCIRerunFlakes(t *testing.T) {
+func newRerunTestService() *fakeService {
 	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
-	makeService := func() *fakeService {
-		return &fakeService{
-			viewer: "me",
-			pr: github.PullRequest{
-				Repo: "org/app", Number: 77, Title: "fix: parser edge case",
-				URL: "https://github.com/org/app/pull/77", HeadCommitDate: t0,
-				Mergeable: "MERGEABLE", ReviewDecision: "APPROVED", CIState: "FAILURE",
-				ChangedFiles: []string{"pkg/parser/parse.go"},
-				Checks: []github.CheckContext{
-					{Name: "unit-flake", Conclusion: "FAILURE", JobID: 1001, DetailsURL: "https://github.com/org/app/actions/runs/9/job/1001"},
-					{Name: "ext-forbidden", Conclusion: "FAILURE", JobID: 1002, DetailsURL: "https://github.com/org/app/actions/runs/9/job/1002"},
-					{Name: "codecov/patch", Conclusion: "FAILURE", JobID: 0, DetailsURL: "https://app.codecov.io/gh/org/app/pull/77", Description: "HTTP 503 service unavailable"},
-					{Name: "unit-regression", Conclusion: "FAILURE", JobID: 1003, DetailsURL: "https://github.com/org/app/actions/runs/9/job/1003"},
-				},
+	return &fakeService{
+		viewer: "me",
+		pr: github.PullRequest{
+			Repo: "org/app", Number: 77, Title: "fix: parser edge case",
+			URL: "https://github.com/org/app/pull/77", HeadCommitDate: t0,
+			Mergeable: "MERGEABLE", ReviewDecision: "APPROVED", CIState: "FAILURE",
+			ChangedFiles: []string{"pkg/parser/parse.go"},
+			Checks: []github.CheckContext{
+				{Name: "unit-flake", Conclusion: "FAILURE", JobID: 1001, DetailsURL: "https://github.com/org/app/actions/runs/9/job/1001"},
+				{Name: "ext-forbidden", Conclusion: "FAILURE", JobID: 1002, DetailsURL: "https://github.com/org/app/actions/runs/9/job/1002"},
+				{Name: "codecov/patch", Conclusion: "FAILURE", JobID: 0, DetailsURL: "https://app.codecov.io/gh/org/app/pull/77", Description: "HTTP 503 service unavailable"},
+				{Name: "unit-regression", Conclusion: "FAILURE", JobID: 1003, DetailsURL: "https://github.com/org/app/actions/runs/9/job/1003"},
 			},
-			jobLogs: map[int64]string{
-				1001: "2026-12-20T10:01:00Z Error: request failed with status code 429 Too Many Requests\n",
-				1002: "2026-12-20T10:01:00Z Error: context deadline exceeded\n",
-				1003: "2026-12-20T10:01:00Z pkg/parser/parse.go:18: error: undefined: foo\n",
-			},
-			rerunErrByJob: map[int64]error{
-				1002: &github.HTTPError{StatusCode: http.StatusForbidden, Action: "rerun job 1002", Message: "Resource not accessible by integration"},
-			},
-		}
+		},
+		jobLogs: map[int64]string{
+			1001: "2026-12-20T10:01:00Z Error: request failed with status code 429 Too Many Requests\n",
+			1002: "2026-12-20T10:01:00Z Error: context deadline exceeded\n",
+			1003: "2026-12-20T10:01:00Z pkg/parser/parse.go:18: error: undefined: foo\n",
+		},
+		rerunErrByJob: map[int64]error{
+			1002: &github.HTTPError{StatusCode: http.StatusForbidden, Action: "rerun job 1002", Message: "Resource not accessible by integration"},
+		},
 	}
+}
 
+func TestAppCIRerunFlakesDryRunAndLive(t *testing.T) {
 	// --dry-run without --rerun-flakes fails with exit code 2.
-	hBad := newTestHarness(makeService(), nil)
+	hBad := newTestHarness(newRerunTestService(), nil)
 	if code := hBad.app.run(context.Background(), []string{"ci", "org/app#77", "--dry-run"}); code != 2 {
 		t.Fatalf("--dry-run without --rerun-flakes code=%d, want 2", code)
 	}
 
 	// --rerun-flakes --dry-run makes ZERO RerunJob calls and leaves regressions untouched.
-	svcDry := makeService()
+	svcDry := newRerunTestService()
 	dryCalls := attachRerunTracker(svcDry)
 	hDry := newTestHarness(svcDry, nil)
 	if code := hDry.app.run(context.Background(), []string{"ci", "org/app#77", "--rerun-flakes", "--dry-run", "--no-color"}); code != 0 {
@@ -89,7 +89,7 @@ func TestAppCIRerunFlakes(t *testing.T) {
 	}
 
 	// Live --rerun-flakes triggers only flake Actions jobs, reports 403 clearly with URL in ZH.
-	svcLive := makeService()
+	svcLive := newRerunTestService()
 	liveCalls := attachRerunTracker(svcLive)
 	hLive := newTestHarness(svcLive, nil)
 	if code := hLive.app.run(context.Background(), []string{"ci", "org/app#77", "--rerun-flakes", "--lang", "zh", "--no-color"}); code != 0 {
@@ -112,9 +112,11 @@ func TestAppCIRerunFlakes(t *testing.T) {
 			t.Fatalf("live ZH rerun output missing %q:\n%s", want, outLive)
 		}
 	}
+}
 
+func TestAppCIRerunFlakesJSONAndErrors(t *testing.T) {
 	// JSON output with --rerun-flakes returns structured report with results + reruns.
-	svcJSON := makeService()
+	svcJSON := newRerunTestService()
 	hJSON := newTestHarness(svcJSON, nil)
 	if code := hJSON.app.run(context.Background(), []string{"ci", "org/app#77", "--rerun-flakes", "--json"}); code != 0 {
 		t.Fatalf("json rerun code=%d err=%q", code, hJSON.stderr.String())
@@ -128,7 +130,7 @@ func TestAppCIRerunFlakes(t *testing.T) {
 	}
 
 	// Unexpected rerun error (e.g., HTTP 422) returns exit code 1.
-	svcErr := makeService()
+	svcErr := newRerunTestService()
 	svcErr.rerunErrByJob[1001] = &github.HTTPError{StatusCode: http.StatusUnprocessableEntity, Action: "rerun job 1001", Message: "run expired"}
 	hErr := newTestHarness(svcErr, nil)
 	if code := hErr.app.run(context.Background(), []string{"ci", "org/app#77", "--rerun-flakes", "--no-color"}); code != 1 {
