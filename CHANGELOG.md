@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Add `--group-by repo` (`bucket|repo`) to `gh prloop inbox` (supporting both terminal and `--format md` output, `--sort stars|age|updated`, and per-repo bucket counts) so repositories with multiple open PRs can be reviewed together at a glance.
+- Add batch CI flake snoozing via `gh prloop ack --ci --all-flakes` (with `--dry-run`, `--repo`, `--limit`, `--note`, `--until`, and `--json`), concurrently diagnosing open failing PRs and locally snoozing only those where every failing check is `LIKELY_EXTERNAL_OR_FLAKE` while explicitly reporting skipped regression/unknown PRs.
+- Add `gh prloop init` (`--lang`, `--yes`, `--force`, `--no-color`) to interactively or non-interactively generate and validate `~/.config/gh-prloop/config.json` with atomic writes.
+
+### Fixed
+- Preserve interactive TTY terminal width detection in `render.NewStyleFor` even when `--no-color`, `NO_COLOR=1`, or `TERM=dumb` disables ANSI colors, and adapt `ci --failed --summary` header widths to narrow terminals.
+
 ## [0.7.1] - 2026-12-21
 
 ### Fixed

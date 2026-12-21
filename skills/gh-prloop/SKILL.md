@@ -47,6 +47,7 @@ gh prloop inbox --changes                         # Show changes since the previ
 gh prloop inbox --format md                       # Export paste-ready Markdown status summary (supports --changes and --lang zh)
 gh prloop inbox --repo owner/a,owner/b --verbose  # Fast server-side multi-repo GitHub search
 gh prloop inbox --sort stars --exclude-repo org/noisy,vendor/*  # Sort high-star repos first and exclude noisy repos
+gh prloop inbox --group-by repo --all             # Group PRs by repository with per-repo bucket counts (works with --format md)
 gh prloop inbox --stale 14d                       # List untouched PRs older than 14d across all buckets (oldest first)
 gh prloop inbox --cache 60s --verbose             # Reuse local PR snapshot across consecutive bucket checks
 gh prloop inbox --limit 50 --verbose              # Fast triage of the 50 most recently updated PRs
@@ -80,8 +81,9 @@ Avoid running multiple uncached full-inbox fetches back-to-back on large queues:
        gh prloop ack owner/repo#123 owner/repo#456
        gh prloop ack owner/repo#123 --note "Saturday merge train" --until 3d
        gh prloop ack owner/repo#123 --ci --note "upstream flake" --until 7d
+       gh prloop ack --ci --all-flakes --dry-run  # Preview pure-flake failing PRs eligible for batch snooze
        ```
-       Local acknowledgments live in `~/.config/gh-prloop/state.json` and automatically resurface the PR when newer feedback arrives or when an optional `--until` deadline (e.g. `3d`, `12h`, `1w`, `YYYY-MM-DD`) expires. Pass `--ci` to snooze confirmed external CI flakes (`CI_FAILED` / `APPROVED_CI_FAIL`) bound to the current `headSHA` and failing check names (auto-wakes on any new commit, new failing check, or new comment).
+       Local acknowledgments live in `~/.config/gh-prloop/state.json` and automatically resurface the PR when newer feedback arrives or when an optional `--until` deadline (e.g. `3d`, `12h`, `1w`, `YYYY-MM-DD`) expires. Pass `--ci` to snooze confirmed external CI flakes (`CI_FAILED` / `APPROVED_CI_FAIL`) bound to the current `headSHA` and failing check names (auto-wakes on any new commit, new failing check, or new comment), or use `ack --ci --all-flakes [--dry-run]` to batch-snooze PRs whose failing checks are all classified `LIKELY_EXTERNAL_OR_FLAKE` (automatically skipping regressions and unknown failures).
 
 2. **`APPROVED_CI_FAIL` (approval-safe CI alert)**
    - **Never push or force-push blindly** — this PR is already approved, and pushing commits may dismiss existing approvals.
@@ -121,6 +123,7 @@ gh prloop stats                     # Contributor merge rate & Pull Shark progre
 gh prloop stats --json
 gh prloop doctor                    # Self-check token source (never prints secrets), GraphQL/REST rate limits, and local config/state health
 gh prloop doctor --json
+gh prloop init                      # Interactive setup wizard to create ~/.config/gh-prloop/config.json (--yes --force for non-interactive overwrite)
 gh prloop completion zsh            # Generate shell completions for zsh, bash, or fish (supports both gh prloop and gh-prloop)
 gh prloop help inbox --lang zh      # Show bilingual subcommand flags and examples
 ```

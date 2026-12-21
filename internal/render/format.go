@@ -31,15 +31,16 @@ func IsTerminal(w io.Writer) bool {
 	return (fi.Mode() & os.ModeCharDevice) != 0
 }
 
-// NewStyleFor detects color support for the given writer unless disabled.
+// NewStyleFor detects color support and terminal width for the given writer unless disabled.
 func NewStyleFor(w io.Writer, noColor bool) Style {
-	if noColor || os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
-		return Style{Color: false}
-	}
 	if !IsTerminal(w) {
 		return Style{Color: false}
 	}
-	return Style{Color: true, Width: detectTerminalWidth(w)}
+	width := detectTerminalWidth(w)
+	if noColor || os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+		return Style{Color: false, Width: width}
+	}
+	return Style{Color: true, Width: width}
 }
 
 // StatusLine renders transient single-line progress updates to a TTY writer.

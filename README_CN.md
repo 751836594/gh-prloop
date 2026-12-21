@@ -56,6 +56,7 @@ gh prloop inbox --verbose    # 展开展示 ACTION_REQUIRED PR 的完整未处�
 gh prloop inbox --no-drafts --bucket ACTION_REQUIRED,CI_FAILED
 gh prloop inbox --repo owner/a,owner/b --limit 20
 gh prloop inbox --sort stars --exclude-repo org/noisy,vendor/*  # 按仓库星标优先排序并排除指定仓库
+gh prloop inbox --group-by repo --all                           # 按仓库聚合展示 PR 与各仓库状态分布
 gh prloop inbox --stale 14d                                     # 筛出超过 14 天未更新的 PR（默认按最久未动排序）
 gh prloop inbox --cache 60s --bucket ACTION_REQUIRED
 gh prloop inbox --ignore-bots custom-ci-bot --json
@@ -132,6 +133,8 @@ gh prloop pack owner/repo#123 --raw                          # 在交互式终�
 gh prloop ack owner/repo#123                 # 标记已读，直到该 PR 有新的真人活动再重新浮出
 gh prloop ack owner/repo#123 --note "周六合并" --until 3d  # 附带本地备忘，并在 3 天后自动重新浮出提醒
 gh prloop ack owner/repo#123 --ci --note "上游偶发波动" --until 7d  # 绑定当前 head SHA + 失败检查集合静默已知 CI 波动
+gh prloop ack --ci --all-flakes --dry-run    # 演练预览所有纯偶发红灯 PR（自动跳过疑似回归/未知项）
+gh prloop ack --ci --all-flakes --note "上游偶发波动" --until 7d  # 一键批量静默所有纯偶发红灯 PR
 gh prloop ack owner/repo#123 owner/repo#456  # 一次批量标记多个 PR
 gh prloop ack                                # 标记当前 Git 分支对应的 PR
 gh prloop ack --list                         # 查看所有本地已读 PR
@@ -148,10 +151,12 @@ gh prloop watch --role reviewer --notify      # 持续守望请求你评审的�
 gh prloop watch --interval 5m --count 1 --json  # 以单行 NDJSON 输出增量事件，便于脚本集成
 ```
 
-### 6. 贡献统计与环境一键自检（`stats` / `doctor`）
+### 6. 贡献统计、配置向导与环境一键自检（`stats` / `init` / `doctor`）
 ```bash
 gh prloop stats
 gh prloop stats --json
+gh prloop init --lang zh                    # 交互式向导创建 ~/.config/gh-prloop/config.json
+gh prloop init --yes --force --lang zh      # 非交互模式采用默认值写入（--force 覆盖已有配置）
 gh prloop doctor --lang zh                  # 一键自检 Token 来源、GraphQL/REST 剩余配额与本地配置/缓存状态
 gh prloop doctor --json
 ```
@@ -171,7 +176,7 @@ gh prloop ci --help --lang zh
 gh prloop help pack --lang zh
 ```
 
-运行 `gh prloop <command> --help` 可查看完整参数（`--lang`、`--role`、`--format`、`--raw`、`--no-color`、`--verbose`、`--changes`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--anchors=false`、`--file`、`--max-diff-lines`、`--rerun-flakes`、`--dry-run`、`--note`、`--until`、`--interval`、`--count`、`--notify` 等）。
+运行 `gh prloop <command> --help` 可查看完整参数（`--lang`、`--role`、`--group-by`、`--sort`、`--stale`、`--exclude-repo`、`--format`、`--raw`、`--copy`、`--no-color`、`--verbose`、`--changes`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--anchors=false`、`--file`、`--max-diff-lines`、`--rerun-flakes`、`--all-flakes`、`--dry-run`、`--note`、`--until`、`--yes`、`--force`、`--interval`、`--count`、`--notify` 等）。
 
 ### 界面语言切换（`en` / `zh` / `auto`）
 支持在英文（默认）与简体中文终端界面之间切换，优先级：`--lang` > 环境变量 `GH_PRLOOP_LANG` > `config.json` 中的 `"lang"` > 默认 `en`：

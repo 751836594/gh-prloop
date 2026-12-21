@@ -62,3 +62,42 @@ func TestLoadConfigValuesAndErrors(t *testing.T) {
 		}
 	})
 }
+
+func TestSaveConfig(t *testing.T) {
+	dir := t.TempDir()
+	maxDiff := 250
+	in := Config{
+		Lang:          "zh-CN",
+		CacheTTL:      "45s",
+		ExcludeDrafts: true,
+		MaxDiffLines:  &maxDiff,
+		IgnoreBots:    []string{" my-bot ", "MY-BOT", "ci-bot"},
+		IgnoreRepos:   []string{" org/noisy ", "other/*"},
+	}
+	if err := SaveConfig(dir, in); err != nil {
+		t.Fatalf("SaveConfig error: %v", err)
+	}
+	got, err := LoadConfig(dir)
+	if err != nil {
+		t.Fatalf("LoadConfig after SaveConfig: %v", err)
+	}
+	if got.Lang != "zh" || got.CacheTTL != "45s" || got.CacheTTLDuration != 45*time.Second || !got.ExcludeDrafts {
+		t.Fatalf("unexpected loaded config: %+v", got)
+	}
+	if got.MaxDiffLines == nil || *got.MaxDiffLines != 250 {
+		t.Fatalf("unexpected maxDiffLines: %+v", got.MaxDiffLines)
+	}
+	if len(got.IgnoreBots) != 2 || len(got.IgnoreRepos) != 2 {
+		t.Fatalf("unexpected lists: bots=%v repos=%v", got.IgnoreBots, got.IgnoreRepos)
+	}
+
+	if err := SaveConfig("", Config{}); err == nil {
+		t.Fatal("expected error for empty dir")
+	}
+	if err := SaveConfig(dir, Config{Lang: "xx"}); err == nil {
+		t.Fatal("expected error for invalid lang")
+	}
+	if err := SaveConfig(dir, Config{CacheTTL: "-5s"}); err == nil {
+		t.Fatal("expected error for negative cacheTTL")
+	}
+}

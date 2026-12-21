@@ -25,6 +25,7 @@ func (b Bundle) Usage() string {
   watch       持续只读轮询 PR 增量变更，仅在出现新动态时输出（支持桌面通知）
   stats       查看个人 PR 合并统计、高频仓库与 Pull Shark 成就进度
   doctor      一键自检 Token 认证、GitHub API 配额与本地配置/缓存健康状态
+  init        交互式创建或更新 ~/.config/gh-prloop/config.json 配置文件
   completion  生成 zsh / bash / fish 自动补全脚本
   version     查看当前版本信息
   help        查看顶层或指定子命令的帮助信息
@@ -59,6 +60,7 @@ Commands:
   watch       Poll open PRs read-only and print only incremental changes (optional desktop notifications)
   stats       Show PR merge statistics and Pull Shark achievement progress
   doctor      Check GitHub auth, API rate limits, and local config/state health
+  init        Interactively create or update ~/.config/gh-prloop/config.json
   completion  Generate zsh, bash, or fish shell completion scripts
   version     Print version information
   help        Show help for gh-prloop or a specific subcommand
@@ -1240,4 +1242,163 @@ func formatBytesCompact(n int64) string {
 	default:
 		return fmt.Sprintf("%d B", n)
 	}
+}
+
+// AckFlakesHeading returns the header title and subtitle for `ack --ci --all-flakes`.
+func (b Bundle) AckFlakesHeading(dryRun bool) (title, subtitle string) {
+	if dryRun {
+		if b.IsZH() {
+			return "批量 CI 波动静默预览", "演练模式 · 不会写入 state.json"
+		}
+		return "BATCH CI FLAKE SNOOZE PREVIEW", "dry-run — state.json will not be modified"
+	}
+	if b.IsZH() {
+		return "批量 CI 波动静默", "仅静默全部失败项均为偶发波动的 PR（绑定提交 SHA）"
+	}
+	return "BATCH CI FLAKE SNOOZE", "snoozing PRs where all failing checks are LIKELY_EXTERNAL_OR_FLAKE"
+}
+
+// AckFlakesMeta formats the header metadata string for `ack --ci --all-flakes`.
+func (b Bundle) AckFlakesMeta(scanned, eligible, skipped int) string {
+	if b.IsZH() {
+		return fmt.Sprintf("扫描 %d 个红灯 PR · 可静默 %d · 跳过 %d", scanned, eligible, skipped)
+	}
+	return fmt.Sprintf("scanned %d failing PR(s) · eligible %d · skipped %d", scanned, eligible, skipped)
+}
+
+// AckFlakesNoFailing reports when no unacknowledged failing PRs were found to scan.
+func (b Bundle) AckFlakesNoFailing() string {
+	if b.IsZH() {
+		return "当前没有未静默的红灯 PR，无需批量处理。"
+	}
+	return "No unacknowledged failing PRs found."
+}
+
+// AckFlakesNoneEligible reports when failing PRs exist, but none are pure external/flake failures.
+func (b Bundle) AckFlakesNoneEligible(skipped int) string {
+	if b.IsZH() {
+		return fmt.Sprintf("未发现纯偶发波动 PR（已跳过 %d 个疑似回归、未知或抓取失败的 PR）。", skipped)
+	}
+	return fmt.Sprintf("No pure-flake PRs found (%d regression/unknown/error PR(s) skipped).", skipped)
+}
+
+// AckFlakesDryRunTip guides the user to apply the previewed batch CI snooze.
+func (b Bundle) AckFlakesDryRunTip(count int) string {
+	if b.IsZH() {
+		return fmt.Sprintf("提示：去掉 --dry-run 即可将上述 %d 个偶发波动 PR 写入本地静默。", count)
+	}
+	return fmt.Sprintf("Tip: remove --dry-run to locally snooze %d flaky PR(s).", count)
+}
+
+// AckFlakesSkippedHeader labels the skipped section of `ack --ci --all-flakes`.
+func (b Bundle) AckFlakesSkippedHeader(count int) string {
+	if b.IsZH() {
+		return fmt.Sprintf("已跳过 %d 个非纯偶发 PR（需人工排查）", count)
+	}
+	return fmt.Sprintf("Skipped %d non-flake PR(s) (manual review needed)", count)
+}
+
+// AckFlakesSkipReason explains why a failing PR was skipped by `--all-flakes`.
+func (b Bundle) AckFlakesSkipReason(kind string) string {
+	if b.IsZH() {
+		switch kind {
+		case "regression":
+			return "包含疑似 PR 回归失败"
+		case "unknown":
+			return "包含未归类 / 需排查的失败项"
+		case "no_sha":
+			return "缺少 head 提交 SHA"
+		case "no_checks":
+			return "未解析出具体失败检查项"
+		default:
+			return "诊断拉取失败"
+		}
+	}
+	switch kind {
+	case "regression":
+		return "contains LIKELY_PR_REGRESSION failure"
+	case "unknown":
+		return "contains UNKNOWN failure requiring inspection"
+	case "no_sha":
+		return "missing head commit SHA"
+	case "no_checks":
+		return "no concrete failing checks identified"
+	default:
+		return "diagnosis fetch failed"
+	}
+}
+
+// InitPromptLabels holds localized interactive prompt strings for `gh prloop init`.
+type InitPromptLabels struct {
+	Overwrite     string
+	Lang          string
+	CacheTTL      string
+	ExcludeDrafts string
+	MaxDiffLines  string
+	IgnoreBots    string
+	IgnoreRepos   string
+}
+
+// InitPrompts returns localized prompts for `gh prloop init`.
+func (b Bundle) InitPrompts() InitPromptLabels {
+	if b.IsZH() {
+		return InitPromptLabels{
+			Overwrite:     "配置文件已存在，是否覆盖？",
+			Lang:          "默认输出语言 (auto / en / zh)",
+			CacheTTL:      "Inbox 本地缓存时长 (如 60s，0 表示禁用)",
+			ExcludeDrafts: "默认排除 Draft 草稿 PR？",
+			MaxDiffLines:  "pack --diff 最大行数上限 (默认 400，0 表示不截断)",
+			IgnoreBots:    "额外忽略的机器人账号 (逗号分隔，留空跳过)",
+			IgnoreRepos:   "默认忽略的仓库 (逗号分隔 owner/repo 或 owner/*，留空跳过)",
+		}
+	}
+	return InitPromptLabels{
+		Overwrite:     "Config file already exists. Overwrite?",
+		Lang:          "Default output language (auto / en / zh)",
+		CacheTTL:      "Inbox local cache TTL (e.g. 60s, or 0 to disable)",
+		ExcludeDrafts: "Exclude draft PRs by default?",
+		MaxDiffLines:  "Max diff lines for pack --diff (default 400, 0 = unlimited)",
+		IgnoreBots:    "Extra bot logins to ignore (comma-separated, blank to skip)",
+		IgnoreRepos:   "Repositories to ignore by default (comma-separated owner/repo or owner/*, blank to skip)",
+	}
+}
+
+// InitSubtitle returns the header subtitle for `gh prloop init`.
+func (b Bundle) InitSubtitle() string {
+	if b.IsZH() {
+		return "配置向导 · 生成本地 config.json 默认配置"
+	}
+	return "Setup wizard · create or update local config.json"
+}
+
+// InitExistingNotice explains how to overwrite an existing config.json in non-interactive mode.
+func (b Bundle) InitExistingNotice(path string) string {
+	if b.IsZH() {
+		return fmt.Sprintf("配置文件已存在：%s（加 --force 可覆盖）。", path)
+	}
+	return fmt.Sprintf("Config already exists: %s (pass --force to overwrite).", path)
+}
+
+// InitCancelled reports that the user declined overwriting an existing config.json.
+func (b Bundle) InitCancelled() string {
+	if b.IsZH() {
+		return "已取消，未修改现有配置。"
+	}
+	return "Cancelled; existing config left unchanged."
+}
+
+// InitSaved confirms writing config.json.
+func (b Bundle) InitSaved(path string) string {
+	if b.IsZH() {
+		return fmt.Sprintf("已写入配置文件：%s", path)
+	}
+	return fmt.Sprintf("Saved configuration: %s", path)
+}
+
+// InitNextStep suggests running doctor and inbox after init.
+func (b Bundle) InitNextStep() string {
+	if b.IsZH() {
+		return "下一步：运行 gh prloop doctor --lang zh 检查认证与配额，或运行 gh prloop --lang zh 查看 PR 收件箱。"
+	}
+	return "Next: run `gh prloop doctor` to verify auth & rate limits, or `gh prloop` to open your PR inbox."
 }
