@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-21
+
 ### Fixed
 - Recognize `MERGED` and `CLOSED` PR states in `gh prloop pack` (both `author` and `reviewer` roles) and `gh prloop ci` — showing `MERGED`/`CLOSED` badges, omitting misleading `mergeable=UNKNOWN` / `ACTION_REQUIRED` push recommendations, surfacing post-commit maintainer notes under `## Recent Human Comments`, and skipping `--rerun-flakes` on already-merged or closed PRs.
 - Add adaptive terminal width detection (`TIOCGWINSZ` / `COLUMNS`) and ANSI-aware word wrapping with hanging indentation for prose paragraphs, blockquotes (`│ `), bullets, and ordered lists in TTY Markdown output (`pack` and `inbox --format md`), preventing mid-word line breaks, lost indentation, and rule overflow on narrow terminals.
@@ -138,7 +140,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/751836594/gh-prloop/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/751836594/gh-prloop/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/751836594/gh-prloop/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/751836594/gh-prloop/compare/v0.5.1...v0.5.2
