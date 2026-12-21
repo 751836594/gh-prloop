@@ -68,17 +68,62 @@ func (t TriagedPR) IsActionable() bool {
 	return t.Bucket == BucketActionRequired || t.Bucket == BucketConflicting || t.Bucket == BucketCIFailed
 }
 
+type reviewerDecision struct {
+	state string
+	at    time.Time
+}
+
 type prTimeline struct {
-	lastSelf     time.Time
-	lastApproval time.Time
-	allHumans    []HumanEvent
-	actionable   []HumanEvent
+	lastSelf          time.Time
+	reviewerDecisions map[string]reviewerDecision
+	allHumans         []HumanEvent
+	actionable        []HumanEvent
 }
 
 func (tl *prTimeline) bumpSelf(t time.Time) {
 	if t.After(tl.lastSelf) {
 		tl.lastSelf = t
 	}
+}
+
+func (tl *prTimeline) recordDecision(login, state string, at time.Time) {
+	key := strings.ToLower(strings.TrimSpace(login))
+	if key == "" {
+		return
+	}
+	if tl.reviewerDecisions == nil {
+		tl.reviewerDecisions = make(map[string]reviewerDecision)
+	}
+	if prev, ok := tl.reviewerDecisions[key]; ok && prev.at.After(at) {
+		return
+	}
+	tl.reviewerDecisions[key] = reviewerDecision{state: state, at: at}
+}
+
+func (tl prTimeline) effectiveApproval(reviewDecision string) (bool, time.Time) {
+	var (
+		lastApproval        time.Time
+		hasApproved         bool
+		hasChangesRequested bool
+	)
+	for _, dec := range tl.reviewerDecisions {
+		switch dec.state {
+		case "APPROVED":
+			hasApproved = true
+			if dec.at.After(lastApproval) {
+				lastApproval = dec.at
+			}
+		case "CHANGES_REQUESTED":
+			hasChangesRequested = true
+		}
+	}
+	if reviewDecision == "APPROVED" {
+		return true, lastApproval
+	}
+	if reviewDecision != "" {
+		return false, time.Time{}
+	}
+	return hasApproved && !hasChangesRequested, lastApproval
 }
 
 // Classify analyzes a PR's human interaction timeline, conflicts, review decision, and CI state.
@@ -91,7 +136,8 @@ func Classify(pr github.PullRequest, selfLogin string, filter *BotFilter) Triage
 	}
 
 	tl := collectTimeline(pr, selfLogin, filter)
-	unaddressed := filterUnaddressed(tl, pr.ReviewDecision)
+	approved, lastApproval := tl.effectiveApproval(pr.ReviewDecision)
+	unaddressed := filterUnaddressed(tl, approved, lastApproval)
 	failing := failingCheckNames(pr.Checks)
 
 	res := TriagedPR{
@@ -107,12 +153,12 @@ func Classify(pr github.PullRequest, selfLogin string, filter *BotFilter) Triage
 		res.LastHumanBy = last.Author
 	}
 
-	res.Bucket, res.Reason = decideBucket(pr, res.LastHumanBy, len(tl.allHumans) > 0, unaddressed, failing)
+	res.Bucket, res.Reason = decideBucket(pr, approved, res.LastHumanBy, len(tl.allHumans) > 0, unaddressed, failing)
 	return res
 }
 
 func collectTimeline(pr github.PullRequest, selfLogin string, filter *BotFilter) prTimeline {
-	tl := prTimeline{lastSelf: pr.HeadCommitDate}
+	tl := prTimeline{lastSelf: lastSelfCommitDate(pr, selfLogin)}
 	collectCommentEvents(&tl, pr.Comments, selfLogin, filter)
 	collectReviewEvents(&tl, pr.Reviews, selfLogin, filter)
 	collectThreadEvents(&tl, pr.ReviewThreads, selfLogin, filter)
@@ -120,6 +166,29 @@ func collectTimeline(pr github.PullRequest, selfLogin string, filter *BotFilter)
 	sort.Slice(tl.allHumans, func(i, j int) bool { return tl.allHumans[i].Time.Before(tl.allHumans[j].Time) })
 	sort.Slice(tl.actionable, func(i, j int) bool { return tl.actionable[i].Time.Before(tl.actionable[j].Time) })
 	return tl
+}
+
+func lastSelfCommitDate(pr github.PullRequest, selfLogin string) time.Time {
+	var latest time.Time
+	for _, c := range pr.RecentCommits {
+		if isSelfCommit(c.AuthorLogin, selfLogin) && c.CommittedDate.After(latest) {
+			latest = c.CommittedDate
+		}
+	}
+	if !latest.IsZero() {
+		return latest
+	}
+	if len(pr.RecentCommits) == 0 && isSelfCommit(pr.HeadCommitAuthor, selfLogin) {
+		return pr.HeadCommitDate
+	}
+	return time.Time{}
+}
+
+func isSelfCommit(commitAuthor, selfLogin string) bool {
+	if commitAuthor == "" {
+		return true
+	}
+	return strings.EqualFold(commitAuthor, selfLogin)
 }
 
 func collectCommentEvents(tl *prTimeline, comments []github.Comment, selfLogin string, filter *BotFilter) {
@@ -158,11 +227,12 @@ func collectReviewEvents(tl *prTimeline, reviews []github.Review, selfLogin stri
 			Body:   strings.TrimSpace(r.Body),
 		}
 		tl.allHumans = append(tl.allHumans, ev)
-		if r.State == "APPROVED" {
-			if r.SubmittedAt.After(tl.lastApproval) {
-				tl.lastApproval = r.SubmittedAt
-			}
+		switch r.State {
+		case "APPROVED", "DISMISSED":
+			tl.recordDecision(r.Author.Login, r.State, r.SubmittedAt)
 			continue
+		case "CHANGES_REQUESTED":
+			tl.recordDecision(r.Author.Login, r.State, r.SubmittedAt)
 		}
 		// Empty COMMENTED reviews are wrapper envelopes for inline threads.
 		if r.State == "CHANGES_REQUESTED" || ev.Body != "" {
@@ -218,14 +288,14 @@ func makeThreadEvent(th github.ReviewThread, c github.Comment) HumanEvent {
 	}
 }
 
-func filterUnaddressed(tl prTimeline, reviewDecision string) []HumanEvent {
-	approvalCutoff := tl.lastApproval.Add(approvalGraceWindow)
+func filterUnaddressed(tl prTimeline, approved bool, lastApproval time.Time) []HumanEvent {
+	approvalCutoff := lastApproval.Add(approvalGraceWindow)
 	var out []HumanEvent
 	for _, ev := range tl.actionable {
 		if !ev.Time.After(tl.lastSelf) {
 			continue
 		}
-		if reviewDecision == "APPROVED" && !ev.Time.After(approvalCutoff) {
+		if approved && !lastApproval.IsZero() && !ev.Time.After(approvalCutoff) {
 			continue
 		}
 		out = append(out, ev)
@@ -245,6 +315,7 @@ func failingCheckNames(checks []github.CheckContext) []string {
 
 func decideBucket(
 	pr github.PullRequest,
+	approved bool,
 	lastHumanBy string,
 	hasHumanHistory bool,
 	unaddressed []HumanEvent,
@@ -261,11 +332,11 @@ func decideBucket(
 		return BucketActionRequired, fmt.Sprintf("new %s from @%s", latest.Kind, latest.Author)
 	case pr.Mergeable == "CONFLICTING":
 		return BucketConflicting, fmt.Sprintf("merge conflicts against %s", pr.BaseRef)
-	case pr.ReviewDecision == "APPROVED" && ciFailed:
+	case approved && ciFailed:
 		return BucketApprovedCIFail, fmt.Sprintf("approved, but %d CI check(s) failing (do not force-push blindly)", max(1, len(failing)))
 	case ciFailed:
 		return BucketCIFailed, fmt.Sprintf("%d CI check(s) failing", max(1, len(failing)))
-	case pr.ReviewDecision == "APPROVED":
+	case approved:
 		return BucketApproved, "approved and ready to merge"
 	case hasHumanHistory:
 		if pr.ReviewDecision == "CHANGES_REQUESTED" {

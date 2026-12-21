@@ -45,6 +45,8 @@ func newOpenPRsTestServer(t *testing.T, pageSizes *[]int) *httptest.Server {
 									"oid": "abc123",
 									"committedDate": "2026-12-20T09:00:00Z",
 									"messageHeadline": "fix: first",
+									"author": {"user": {"login": "steven"}},
+									"committer": {"user": {"login": "web-flow"}},
 									"statusCheckRollup": {
 										"state": "FAILURE",
 										"contexts": {"nodes": [
@@ -53,6 +55,10 @@ func newOpenPRsTestServer(t *testing.T, pageSizes *[]int) *httptest.Server {
 										]}
 									}
 								}}]},
+								"recentCommits": {"nodes": [
+									{"commit": {"committedDate": "2026-12-20T08:00:00Z", "author": {"user": {"login": "steven"}}, "committer": {"user": {"login": "steven"}}}},
+									{"commit": {"committedDate": "2026-12-20T09:00:00Z", "author": {"user": {"login": "steven"}}, "committer": {"user": {"login": "web-flow"}}}}
+								]},
 								"comments": {"nodes": []},
 								"reviews": {"nodes": []},
 								"reviewThreads": {"nodes": [{
@@ -119,6 +125,35 @@ func TestListOpenPRsPagination(t *testing.T) {
 	}
 	if prs[1].CIState != "NO_CI" {
 		t.Fatalf("expected NO_CI default, got %q", prs[1].CIState)
+	}
+	if prs[0].HeadCommitAuthor != "steven" || len(prs[0].RecentCommits) != 2 || prs[0].RecentCommits[1].AuthorLogin != "steven" {
+		t.Fatalf("unexpected commit actors: headAuthor=%q recent=%+v", prs[0].HeadCommitAuthor, prs[0].RecentCommits)
+	}
+}
+
+func TestExtractCommitLogin(t *testing.T) {
+	actor := func(login string) *gqlCommitActor {
+		return &gqlCommitActor{User: &struct {
+			Login string `json:"login"`
+		}{Login: login}}
+	}
+	cases := []struct {
+		name      string
+		author    *gqlCommitActor
+		committer *gqlCommitActor
+		want      string
+	}{
+		{name: "prefers non-web-flow committer over author", author: actor("contrib"), committer: actor("maintainer"), want: "maintainer"},
+		{name: "falls back to author when committer is web-flow", author: actor("contrib"), committer: actor("web-flow"), want: "contrib"},
+		{name: "falls back to author when committer is nil", author: actor("contrib"), committer: nil, want: "contrib"},
+		{name: "returns empty when both nil", author: nil, committer: nil, want: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := extractCommitLogin(tc.author, tc.committer); got != tc.want {
+				t.Fatalf("extractCommitLogin() = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

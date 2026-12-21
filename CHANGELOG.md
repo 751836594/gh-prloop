@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Derive effective human approval from non-bot `APPROVED` reviews when GitHub returns an empty `reviewDecision` (repositories without branch-protection review rules), preventing approved PRs from falsely landing in `ACTION_REQUIRED` or missing `APPROVED_CI_FAIL` protection.
+- Ignore maintainer-pushed commits when computing `LastSelfActionAt` by inspecting commit author/committer logins across recent PR commits.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added

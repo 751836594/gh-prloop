@@ -36,31 +36,38 @@ type CheckContext struct {
 	JobID      int64  `json:"jobId,omitempty"`
 }
 
+type CommitInfo struct {
+	CommittedDate time.Time `json:"committedDate"`
+	AuthorLogin   string    `json:"authorLogin,omitempty"`
+}
+
 type PullRequest struct {
-	Repo            string         `json:"repo"`
-	RepoStars       int            `json:"repoStars"`
-	Number          int            `json:"number"`
-	State           string         `json:"state"`
-	Title           string         `json:"title"`
-	Body            string         `json:"body,omitempty"`
-	URL             string         `json:"url"`
-	Author          string         `json:"author"`
-	BaseRef         string         `json:"baseRef"`
-	HeadRef         string         `json:"headRef"`
-	HeadRepo        string         `json:"headRepo"`
-	HeadSHA         string         `json:"headSha"`
-	HeadCommitDate  time.Time      `json:"headCommitDate"`
-	HeadCommitTitle string         `json:"headCommitTitle,omitempty"`
-	IsDraft         bool           `json:"isDraft"`
-	Mergeable       string         `json:"mergeable"`
-	ReviewDecision  string         `json:"reviewDecision"`
-	CIState         string         `json:"ciState"`
-	UpdatedAt       time.Time      `json:"updatedAt"`
-	ChangedFiles    []string       `json:"changedFiles,omitempty"`
-	Checks          []CheckContext `json:"checks,omitempty"`
-	Comments        []Comment      `json:"comments,omitempty"`
-	Reviews         []Review       `json:"reviews,omitempty"`
-	ReviewThreads   []ReviewThread `json:"reviewThreads,omitempty"`
+	Repo             string         `json:"repo"`
+	RepoStars        int            `json:"repoStars"`
+	Number           int            `json:"number"`
+	State            string         `json:"state"`
+	Title            string         `json:"title"`
+	Body             string         `json:"body,omitempty"`
+	URL              string         `json:"url"`
+	Author           string         `json:"author"`
+	BaseRef          string         `json:"baseRef"`
+	HeadRef          string         `json:"headRef"`
+	HeadRepo         string         `json:"headRepo"`
+	HeadSHA          string         `json:"headSha"`
+	HeadCommitDate   time.Time      `json:"headCommitDate"`
+	HeadCommitTitle  string         `json:"headCommitTitle,omitempty"`
+	HeadCommitAuthor string         `json:"headCommitAuthor,omitempty"`
+	RecentCommits    []CommitInfo   `json:"recentCommits,omitempty"`
+	IsDraft          bool           `json:"isDraft"`
+	Mergeable        string         `json:"mergeable"`
+	ReviewDecision   string         `json:"reviewDecision"`
+	CIState          string         `json:"ciState"`
+	UpdatedAt        time.Time      `json:"updatedAt"`
+	ChangedFiles     []string       `json:"changedFiles,omitempty"`
+	Checks           []CheckContext `json:"checks,omitempty"`
+	Comments         []Comment      `json:"comments,omitempty"`
+	Reviews          []Review       `json:"reviews,omitempty"`
+	ReviewThreads    []ReviewThread `json:"reviewThreads,omitempty"`
 }
 
 type UserStats struct {
