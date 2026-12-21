@@ -17,20 +17,58 @@ func NewStyle(noColor bool) Style {
 	return NewStyleFor(os.Stdout, noColor)
 }
 
+// IsTerminal reports whether w is backed by an interactive terminal device.
+func IsTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return (fi.Mode() & os.ModeCharDevice) != 0
+}
+
 // NewStyleFor detects color support for the given writer unless disabled.
 func NewStyleFor(w io.Writer, noColor bool) Style {
 	if noColor || os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
 		return Style{Color: false}
 	}
-	f, ok := w.(*os.File)
-	if !ok {
-		return Style{Color: false}
+	return Style{Color: IsTerminal(w)}
+}
+
+// StatusLine renders transient single-line progress updates to a TTY writer.
+type StatusLine struct {
+	w       io.Writer
+	enabled bool
+	active  bool
+}
+
+// NewStatusLine creates a StatusLine enabled only when w is an interactive terminal.
+func NewStatusLine(w io.Writer) *StatusLine {
+	return &StatusLine{
+		w:       w,
+		enabled: os.Getenv("TERM") != "dumb" && IsTerminal(w),
 	}
-	fi, err := f.Stat()
-	if err != nil {
-		return Style{Color: false}
+}
+
+// Update overwrites the current terminal line with msg when enabled.
+func (s *StatusLine) Update(msg string) {
+	if s == nil || !s.enabled {
+		return
 	}
-	return Style{Color: (fi.Mode() & os.ModeCharDevice) != 0}
+	_, _ = fmt.Fprintf(s.w, "\r\x1b[2K%s", msg)
+	s.active = true
+}
+
+// Clear erases the transient status line if anything was written.
+func (s *StatusLine) Clear() {
+	if s == nil || !s.enabled || !s.active {
+		return
+	}
+	_, _ = fmt.Fprint(s.w, "\r\x1b[2K")
+	s.active = false
 }
 
 func (s Style) wrap(code, text string) string {

@@ -24,7 +24,10 @@ type fakeService struct {
 	err     error
 }
 
-func (f *fakeService) ListOpenPRs(_ context.Context, _ string, _ int) (string, []github.PullRequest, error) {
+func (f *fakeService) ListOpenPRs(_ context.Context, _ string, _ int, onProgress func(int)) (string, []github.PullRequest, error) {
+	if f.err == nil && onProgress != nil {
+		onProgress(len(f.openPRs))
+	}
 	return f.viewer, f.openPRs, f.err
 }
 
