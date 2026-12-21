@@ -43,20 +43,6 @@ func TestStyleAndFallback(t *testing.T) {
 		if NewStyleFor(f, false).Color {
 			t.Fatal("regular file should not enable ANSI color")
 		}
-		if got := NewStyleFor(f, true); got.Color || got.Width != 0 {
-			t.Fatalf("regular file with noColor = %+v, want Color=false Width=0", got)
-		}
-	})
-
-	t.Run("detectTerminalWidth falls back to COLUMNS when ioctl unavailable", func(t *testing.T) {
-		t.Setenv("COLUMNS", "80")
-		if got := detectTerminalWidth(&bytes.Buffer{}); got != 80 {
-			t.Fatalf("detectTerminalWidth(COLUMNS=80) = %d, want 80", got)
-		}
-		t.Setenv("COLUMNS", "invalid")
-		if got := detectTerminalWidth(&bytes.Buffer{}); got != 0 {
-			t.Fatalf("detectTerminalWidth(COLUMNS=invalid) = %d, want 0", got)
-		}
 	})
 
 	colored := Style{Color: true}
@@ -74,6 +60,26 @@ func TestStyleAndFallback(t *testing.T) {
 	}
 	if got := Fallback("APPROVED", "NONE"); got != "APPROVED" {
 		t.Fatalf("Fallback non-blank = %q, want APPROVED", got)
+	}
+}
+
+func TestTerminalWidthDetection(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "render-width-*")
+	if err != nil {
+		t.Fatalf("CreateTemp: %v", err)
+	}
+	defer f.Close()
+	if got := NewStyleFor(f, true); got.Color || got.Width != 0 {
+		t.Fatalf("regular file with noColor = %+v, want Color=false Width=0", got)
+	}
+
+	t.Setenv("COLUMNS", "80")
+	if got := detectTerminalWidth(&bytes.Buffer{}); got != 80 {
+		t.Fatalf("detectTerminalWidth(COLUMNS=80) = %d, want 80", got)
+	}
+	t.Setenv("COLUMNS", "invalid")
+	if got := detectTerminalWidth(&bytes.Buffer{}); got != 0 {
+		t.Fatalf("detectTerminalWidth(COLUMNS=invalid) = %d, want 0", got)
 	}
 }
 

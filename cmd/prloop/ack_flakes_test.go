@@ -11,7 +11,8 @@ import (
 	"github.com/751836594/gh-prloop/internal/github"
 )
 
-func TestAckCIAllFlakesDryRunAndApply(t *testing.T) {
+func newAckFlakesFixture(t *testing.T) (h testHarness, cfgDir string, flakyHeadSHA string) {
+	t.Helper()
 	t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
 	flakyPR := github.PullRequest{
 		Repo:           "org/flaky",
@@ -39,7 +40,6 @@ func TestAckCIAllFlakesDryRunAndApply(t *testing.T) {
 			{Name: "Unit Tests", Conclusion: "FAILURE", JobID: 2002, DetailsURL: "https://github.com/org/real/actions/runs/2/job/2002"},
 		},
 	}
-
 	svc := &fakeService{
 		viewer:  "me",
 		openPRs: []github.PullRequest{flakyPR, regressionPR},
@@ -52,13 +52,17 @@ func TestAckCIAllFlakesDryRunAndApply(t *testing.T) {
 			2002: "pkg/parser.go:42:10: undefined: badSymbol\nFAIL\tgithub.com/org/real/pkg\n",
 		},
 	}
-
-	cfgDir := t.TempDir()
-	h := newTestHarness(svc, nil)
+	cfgDir = t.TempDir()
+	h = newTestHarness(svc, nil)
 	h.app.configDir = func() (string, error) { return cfgDir, nil }
 	h.app.now = func() time.Time { return t0.Add(time.Hour) }
+	return h, cfgDir, flakyPR.HeadSHA
+}
 
-	// 1. Dry-run previews org/flaky#101, skips org/real#202, and does not write state.json.
+func TestAckCIAllFlakesDryRun(t *testing.T) {
+	h, cfgDir, _ := newAckFlakesFixture(t)
+
+	// Text dry-run previews org/flaky#101, skips org/real#202, and does not write state.json.
 	if code := h.app.run(context.Background(), []string{"ack", "--ci", "--all-flakes", "--dry-run", "--no-color"}); code != 0 {
 		t.Fatalf("dry-run code=%d err=%q", code, h.stderr.String())
 	}
@@ -73,7 +77,7 @@ func TestAckCIAllFlakesDryRunAndApply(t *testing.T) {
 		t.Fatalf("dry-run must not write acks, got st=%+v err=%v", st, err)
 	}
 
-	// 2. JSON dry-run returns structured snoozed/skipped arrays.
+	// JSON dry-run returns structured snoozed/skipped arrays.
 	h.stdout.Reset()
 	if code := h.app.run(context.Background(), []string{"ack", "--ci", "--all-flakes", "--dry-run", "--json"}); code != 0 {
 		t.Fatalf("json dry-run code=%d err=%q", code, h.stderr.String())
@@ -85,9 +89,11 @@ func TestAckCIAllFlakesDryRunAndApply(t *testing.T) {
 	if !rep.DryRun || rep.Scanned != 2 || len(rep.Snoozed) != 1 || len(rep.Skipped) != 1 {
 		t.Fatalf("unexpected JSON report: %+v", rep)
 	}
+}
 
-	// 3. Apply persists only org/flaky#101 with SHA + failing checks + note + until.
-	h.stdout.Reset()
+func TestAckCIAllFlakesApply(t *testing.T) {
+	h, cfgDir, flakyHeadSHA := newAckFlakesFixture(t)
+
 	if code := h.app.run(context.Background(), []string{
 		"ack", "--ci", "--all-flakes", "--note", "runner flake", "--until", "7d", "--lang", "zh", "--no-color",
 	}); code != 0 {
@@ -96,7 +102,7 @@ func TestAckCIAllFlakesDryRunAndApply(t *testing.T) {
 	if !strings.Contains(h.stdout.String(), "已本地静默 org/flaky#101") || !strings.Contains(h.stdout.String(), "org/real#202") {
 		t.Fatalf("unexpected apply ZH output:\n%s", h.stdout.String())
 	}
-	st, err = config.LoadState(cfgDir)
+	st, err := config.LoadState(cfgDir)
 	if err != nil {
 		t.Fatalf("LoadState: %v", err)
 	}
@@ -107,7 +113,7 @@ func TestAckCIAllFlakesDryRunAndApply(t *testing.T) {
 		t.Fatalf("regression PR must not be snoozed: %+v", st)
 	}
 	meta := st.AckMeta["org/flaky#101"]
-	if meta.CIHeadSHA != flakyPR.HeadSHA || meta.Note != "runner flake" || meta.Until == nil {
+	if meta.CIHeadSHA != flakyHeadSHA || meta.Note != "runner flake" || meta.Until == nil {
 		t.Fatalf("unexpected ack meta: %+v", meta)
 	}
 }
