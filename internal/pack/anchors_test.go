@@ -16,10 +16,8 @@ func TestExtractEventAnchors(t *testing.T) {
 		ev := triage.HumanEvent{
 			Author: "maint",
 			Kind:   "comment",
-			Body: strings.Join([]string{
-				"Please guard state in `http_server.go:540-546` and check https://github.com/org/repo/blob/deadbeef/pkg/auth/token.go#L12-L18.",
+			Body: "Please guard state in `http_server.go:540-546` and check https://github.com/org/repo/blob/deadbeef/pkg/auth/token.go#L12-L18.\n" +
 				"Ignore http://localhost:8080 and example.com:443 in prose.",
-			}, "\n"),
 		}
 		anchors := ExtractEventAnchors(ev, changed)
 		if len(anchors) != 2 {
