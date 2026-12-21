@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Auto-detect the current git branch's open pull request when running `gh prloop ci` or `gh prloop pack` without a PR argument (uses `gh pr view` when available, with a local git remote + GraphQL fallback supporting fork workflows).
+
 ### Fixed
 - Derive effective human approval from non-bot `APPROVED` reviews when GitHub returns an empty `reviewDecision` (repositories without branch-protection review rules), preventing approved PRs from falsely landing in `ACTION_REQUIRED` or missing `APPROVED_CI_FAIL` protection.
 - Ignore maintainer-pushed commits when computing `LastSelfActionAt` by inspecting commit author/committer logins across recent PR commits.

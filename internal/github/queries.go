@@ -196,6 +196,19 @@ query($owner: String!, $repo: String!, $num: Int!) {
 }
 `
 
+const findPRByBranchQuery = `
+query($owner: String!, $repo: String!, $branch: String!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequests(headRefName: $branch, states: [OPEN], first: 5, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+        number
+        headRepository { nameWithOwner }
+      }
+    }
+  }
+}
+`
+
 const userStatsQuery = `
 query {
   viewer {
@@ -472,6 +485,42 @@ func (c *Client) GetPullRequest(ctx context.Context, ref PRRef) (string, PullReq
 		return "", PullRequest{}, fmt.Errorf("pull request %s not found", ref)
 	}
 	return resp.Viewer.Login, convertPRNode(*resp.Repository.PullRequest, resp.Viewer.Login), nil
+}
+
+// FindOpenPRByBranch looks up an open pull request for the given repository and head branch.
+func (c *Client) FindOpenPRByBranch(ctx context.Context, owner, repo, branch, headRepo string) (PRRef, error) {
+	vars := map[string]any{
+		"owner":  owner,
+		"repo":   repo,
+		"branch": branch,
+	}
+	var resp struct {
+		Repository *struct {
+			PullRequests struct {
+				Nodes []struct {
+					Number         int `json:"number"`
+					HeadRepository *struct {
+						NameWithOwner string `json:"nameWithOwner"`
+					} `json:"headRepository"`
+				} `json:"nodes"`
+			} `json:"pullRequests"`
+		} `json:"repository"`
+	}
+	if err := c.DoGraphQL(ctx, findPRByBranchQuery, vars, &resp); err != nil {
+		return PRRef{}, err
+	}
+	if resp.Repository == nil || len(resp.Repository.PullRequests.Nodes) == 0 {
+		return PRRef{}, ErrNoPRForBranch
+	}
+	nodes := resp.Repository.PullRequests.Nodes
+	if headRepo != "" {
+		for _, n := range nodes {
+			if n.HeadRepository != nil && strings.EqualFold(n.HeadRepository.NameWithOwner, headRepo) {
+				return PRRef{Owner: owner, Repo: repo, Number: n.Number}, nil
+			}
+		}
+	}
+	return PRRef{Owner: owner, Repo: repo, Number: nodes[0].Number}, nil
 }
 
 // GetUserStats fetches overall PR counts and recent merged repository breakdown.

@@ -32,6 +32,16 @@ func (f *fakeService) GetPullRequest(_ context.Context, _ github.PRRef) (string,
 	return f.viewer, f.pr, f.err
 }
 
+func (f *fakeService) FindOpenPRByBranch(_ context.Context, owner, repo, _, _ string) (github.PRRef, error) {
+	if f.err != nil {
+		return github.PRRef{}, f.err
+	}
+	if f.pr.Number == 0 {
+		return github.PRRef{}, github.ErrNoPRForBranch
+	}
+	return github.PRRef{Owner: owner, Repo: repo, Number: f.pr.Number}, nil
+}
+
 func (f *fakeService) FetchJobLog(_ context.Context, _, _ string, jobID int64) (string, error) {
 	if f.err != nil {
 		return "", f.err
@@ -69,6 +79,9 @@ func newTestHarness(svc githubService, svcErr error) testHarness {
 				return nil, svcErr
 			}
 			return svc, nil
+		},
+		currentPR: func(_ context.Context, _ githubService) (github.PRRef, error) {
+			return github.PRRef{}, errors.New("no current branch PR configured in test")
 		},
 	}
 	return testHarness{app: a, stdout: &out, stderr: &errBuf}
@@ -285,13 +298,42 @@ func TestAppCIAndPack(t *testing.T) {
 		t.Fatalf("expected diff warning on stderr, got %q", hDiffErr.stderr.String())
 	}
 
-	// Missing or bad argument returns exit code 2.
+	// Bad explicit ref returns exit code 2.
 	hBad := newTestHarness(svc, nil)
-	if code := hBad.app.run(context.Background(), []string{"ci"}); code != 2 {
-		t.Fatalf("expected exit code 2 on missing ci arg, got %d", code)
-	}
 	if code := hBad.app.run(context.Background(), []string{"pack", "bad-ref"}); code != 2 {
 		t.Fatalf("expected exit code 2 on bad pack ref, got %d", code)
+	}
+}
+
+func TestAppAutoDetectCurrentPR(t *testing.T) {
+	svc := &fakeService{
+		viewer: "751836594",
+		pr: github.PullRequest{
+			Repo: "org/app", Number: 42, Title: "feat: auto-detect",
+			URL: "https://github.com/org/app/pull/42", Mergeable: "MERGEABLE", CIState: "SUCCESS",
+		},
+	}
+
+	h := newTestHarness(svc, nil)
+	h.app.currentPR = func(_ context.Context, _ githubService) (github.PRRef, error) {
+		return github.PRRef{Owner: "org", Repo: "app", Number: 42}, nil
+	}
+	if code := h.app.run(context.Background(), []string{"ci", "--no-color"}); code != 0 || !strings.Contains(h.stdout.String(), "org/app#42") {
+		t.Fatalf("auto ci failed: code=%d out=%q err=%q", code, h.stdout.String(), h.stderr.String())
+	}
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"pack", "--ci=false"}); code != 0 || !strings.Contains(h.stdout.String(), "# PR Follow-up Context: org/app#42") {
+		t.Fatalf("auto pack failed: code=%d out=%q err=%q", code, h.stdout.String(), h.stderr.String())
+	}
+
+	// Failed current-branch auto-detection returns exit code 1.
+	hFail := newTestHarness(svc, nil)
+	if code := hFail.app.run(context.Background(), []string{"ci"}); code != 1 || !strings.Contains(hFail.stderr.String(), "no current branch PR") {
+		t.Fatalf("expected exit code 1 on failed auto-detect, got %d err=%q", code, hFail.stderr.String())
+	}
+	hFail.stderr.Reset()
+	if code := hFail.app.run(context.Background(), []string{"pack"}); code != 1 || !strings.Contains(hFail.stderr.String(), "no current branch PR") {
+		t.Fatalf("expected exit code 1 on failed auto-detect pack, got %d err=%q", code, hFail.stderr.String())
 	}
 }
 

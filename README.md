@@ -77,6 +77,7 @@ Buckets:
 
 ### 2. Diagnose failing CI jobs (flake vs. PR regression)
 ```bash
+gh prloop ci                                # Auto-detect current git branch's PR
 gh prloop ci owner/repo#123
 gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
@@ -84,6 +85,7 @@ Concurrently fetches failing GitHub Actions job logs, strips timestamps/ANSI noi
 
 ### 3. Pack clean follow-up context for your coding agent
 ```bash
+gh prloop pack                              # Auto-detect current git branch's PR
 gh prloop pack owner/repo#123               # Print Markdown bundle
 gh prloop pack owner/repo#123 | pbcopy      # Copy for Cursor / Antigravity / Chat
 gh prloop pack owner/repo#123 --diff | claude -p -

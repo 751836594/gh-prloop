@@ -33,15 +33,17 @@ func buildVersion() string {
 type githubService interface {
 	ListOpenPRs(ctx context.Context, repoFilter string, limit int) (string, []github.PullRequest, error)
 	GetPullRequest(ctx context.Context, ref github.PRRef) (string, github.PullRequest, error)
+	FindOpenPRByBranch(ctx context.Context, owner, repo, branch, headRepo string) (github.PRRef, error)
 	FetchJobLog(ctx context.Context, owner, repo string, jobID int64) (string, error)
 	FetchPRDiff(ctx context.Context, owner, repo string, number int) (string, error)
 	GetUserStats(ctx context.Context) (github.UserStats, error)
 }
 
 type app struct {
-	stdout  io.Writer
-	stderr  io.Writer
-	service func(context.Context) (githubService, error)
+	stdout    io.Writer
+	stderr    io.Writer
+	service   func(context.Context) (githubService, error)
+	currentPR func(context.Context, githubService) (github.PRRef, error)
 }
 
 func defaultApp() *app {
@@ -55,6 +57,9 @@ func defaultApp() *app {
 			}
 			github.UserAgent = "gh-prloop/" + buildVersion()
 			return github.NewClient(tok), nil
+		},
+		currentPR: func(ctx context.Context, svc githubService) (github.PRRef, error) {
+			return github.ResolveCurrentPR(ctx, svc)
 		},
 	}
 }
@@ -142,6 +147,37 @@ func (a *app) writeJSON(v any) int {
 	return 0
 }
 
+func (a *app) resolvePRArg(ctx context.Context, args []string, usage string) (githubService, github.PRRef, int) {
+	if len(args) > 1 {
+		a.errln(usage)
+		return nil, github.PRRef{}, 2
+	}
+	if len(args) == 1 {
+		ref, err := github.ParsePRRef(args[0])
+		if err != nil {
+			a.errf("error: %v\n", err)
+			return nil, github.PRRef{}, 2
+		}
+		svc, err := a.service(ctx)
+		if err != nil {
+			a.errf("error: %v\n", err)
+			return nil, github.PRRef{}, 1
+		}
+		return svc, ref, 0
+	}
+	svc, err := a.service(ctx)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return nil, github.PRRef{}, 1
+	}
+	ref, err := a.currentPR(ctx, svc)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return nil, github.PRRef{}, 1
+	}
+	return svc, ref, 0
+}
+
 type boolFlag interface {
 	IsBoolFlag() bool
 }
@@ -198,8 +234,9 @@ Commands:
 Examples:
   gh prloop                                  # Show actionable open PRs
   gh prloop inbox --all                      # Show every bucket including waiting PRs
+  gh prloop ci                               # Diagnose current branch's PR
   gh prloop ci owner/repo#123
-  gh prloop pack owner/repo#123 | pbcopy
+  gh prloop pack | pbcopy                    # Pack current branch's PR
   gh prloop pack owner/repo#123 --diff | claude -p -
   gh prloop stats
 `)

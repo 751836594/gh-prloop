@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -238,6 +239,48 @@ func TestGetPullRequest(t *testing.T) {
 		_, _, err := c.GetPullRequest(context.Background(), PRRef{Owner: "o", Repo: "r", Number: 999})
 		if err == nil || !strings.Contains(err.Error(), "not found") {
 			t.Fatalf("expected not found error, got %v", err)
+		}
+	})
+}
+
+func TestFindOpenPRByBranch(t *testing.T) {
+	t.Run("prefers matching fork headRepository when multiple PRs share branch name", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{
+				"data": {
+					"repository": {
+						"pullRequests": {
+							"nodes": [
+								{"number": 10, "headRepository": {"nameWithOwner": "other/app"}},
+								{"number": 11, "headRepository": {"nameWithOwner": "myfork/app"}}
+							]
+						}
+					}
+				}
+			}`))
+		}))
+		defer srv.Close()
+
+		c := NewClientWithEndpoints("tok", srv.URL, srv.URL, srv.Client())
+		ref, err := c.FindOpenPRByBranch(context.Background(), "org", "app", "fix/typo", "myfork/app")
+		if err != nil {
+			t.Fatalf("FindOpenPRByBranch error: %v", err)
+		}
+		if ref != (PRRef{Owner: "org", Repo: "app", Number: 11}) {
+			t.Fatalf("got %+v, want #11", ref)
+		}
+	})
+
+	t.Run("returns ErrNoPRForBranch when no open PR matches", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"data":{"repository":{"pullRequests":{"nodes":[]}}}}`))
+		}))
+		defer srv.Close()
+
+		c := NewClientWithEndpoints("tok", srv.URL, srv.URL, srv.Client())
+		_, err := c.FindOpenPRByBranch(context.Background(), "org", "app", "no-pr", "")
+		if !errors.Is(err, ErrNoPRForBranch) {
+			t.Fatalf("got err %v, want ErrNoPRForBranch", err)
 		}
 	})
 }
