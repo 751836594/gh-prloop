@@ -60,7 +60,9 @@ func TestDiagnoseJob(t *testing.T) {
 			t.Fatalf("got %s, want %s", diag.Classification, CIUnknown)
 		}
 	})
+}
 
+func TestDiagnoseJobExtractionAndPatterns(t *testing.T) {
 	t.Run("captures Go failure lines before --- FAIL and skips trailing --- PASS subtests", func(t *testing.T) {
 		log := strings.Join([]string{
 			"2026-12-20T04:39:20Z go: downloading github.com/example/mod v1.0.0",
@@ -102,8 +104,9 @@ func TestDiagnoseJob(t *testing.T) {
 		}
 	})
 
-	t.Run("extracts TypeScript, Rust, and OOM errors while ignoring passing tests named error", func(t *testing.T) {
+	t.Run("extracts TypeScript and Rust errors while ignoring passing tests and linter setup chatter", func(t *testing.T) {
 		log := strings.Join([]string{
+			"2026-12-20T04:00:00Z Installing golangci-lint binary v2.16.0...",
 			"2026-12-20T04:00:00Z === RUN   TestErrorHandling",
 			"2026-12-20T04:00:00Z     helper_test.go:12: starting test fixture",
 			"2026-12-20T04:00:00Z --- PASS: TestErrorHandling (0.01s)",
@@ -115,7 +118,7 @@ func TestDiagnoseJob(t *testing.T) {
 			t.Fatalf("got %s (%s), want %s", diag.Classification, diag.Reason, CILikelyPRRegression)
 		}
 		joined := strings.Join(diag.ErrorLines, "\n")
-		if strings.Contains(joined, "TestErrorHandling") || strings.Contains(joined, "starting test fixture") {
+		if strings.Contains(joined, "TestErrorHandling") || strings.Contains(joined, "starting test fixture") || strings.Contains(joined, "Installing golangci-lint") {
 			t.Fatalf("unexpected non-error lines captured: %v", diag.ErrorLines)
 		}
 		if !strings.Contains(joined, "error TS2322") || !strings.Contains(joined, "error[E0308]") {

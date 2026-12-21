@@ -85,7 +85,7 @@ var errorLineSubstrings = []string{
 	"crashed while running",
 	"not accessible",
 	"staticcheck",
-	"golangci-lint",
+	"(golangci-lint)",
 	"syntaxerror",
 	"undefined:",
 	"out of memory",
