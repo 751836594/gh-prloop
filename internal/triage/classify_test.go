@@ -99,8 +99,8 @@ func TestClassifyTimelineAndBuckets(t *testing.T) {
 			},
 		}
 		got := Classify(pr, "751836594", nil)
-		if got.Bucket != BucketApprovedCIFail {
-			t.Fatalf("got bucket %s, want %s", got.Bucket, BucketApprovedCIFail)
+		if got.Bucket != BucketApprovedCIFail || !strings.Contains(got.Reason, "Test Builds (windows-latest)") {
+			t.Fatalf("got bucket %s (%s), want %s with check name", got.Bucket, got.Reason, BucketApprovedCIFail)
 		}
 	})
 
@@ -489,11 +489,26 @@ func TestClassifyWithAck(t *testing.T) {
 	t.Run("ack moves old maintainer status comment out of ACTION_REQUIRED", func(t *testing.T) {
 		acks := map[string]time.Time{"asheshgoplani/agent-deck#3662": t2}
 		got := TriageAllWithAcks([]github.PullRequest{pr}, "me", nil, acks)
-		if len(got) != 1 || got[0].Bucket != BucketAwaitingReReview {
-			t.Fatalf("got %+v, want AWAITING_RE_REVIEW", got)
+		if len(got) != 1 || got[0].Bucket != BucketAwaitingReReview || !got[0].AckedLocally {
+			t.Fatalf("got %+v, want AWAITING_RE_REVIEW with AckedLocally=true", got)
 		}
 		if !strings.Contains(got[0].Reason, "acknowledged locally") {
 			t.Fatalf("expected acknowledged locally reason, got %q", got[0].Reason)
+		}
+	})
+
+	t.Run("CI_FAILED reason previews up to two failing check names with overflow count", func(t *testing.T) {
+		failing := github.PullRequest{
+			Repo: "org/app", Number: 50, Author: "me", Mergeable: "MERGEABLE", CIState: "FAILURE", HeadCommitDate: t0,
+			Checks: []github.CheckContext{
+				{Name: "lint", Conclusion: "FAILURE"},
+				{Name: "unit-tests", Conclusion: "FAILURE"},
+				{Name: "e2e", Conclusion: "TIMED_OUT"},
+			},
+		}
+		got := Classify(failing, "me", nil)
+		if got.Bucket != BucketCIFailed || !strings.Contains(got.Reason, "lint, unit-tests (+1 more)") {
+			t.Fatalf("got bucket=%s reason=%q", got.Bucket, got.Reason)
 		}
 	})
 

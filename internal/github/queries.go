@@ -426,7 +426,7 @@ func convertCheckNode(ctx gqlCheckNode) CheckContext {
 	}
 }
 
-const defaultOpenPRsPageSize = 40
+const defaultOpenPRsPageSize = 75
 
 // ListOpenPRs fetches open PRs authored by the authenticated viewer, up to limit (0 = all).
 // When repoFilter is non-empty ("owner/repo"), a server-side search query is used instead of
