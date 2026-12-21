@@ -54,6 +54,12 @@ type CommitInfo struct {
 	AuthorLogin   string    `json:"authorLogin,omitempty"`
 }
 
+type ChangedFile struct {
+	Path      string `json:"path"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+}
+
 type PullRequest struct {
 	Repo             string         `json:"repo"`
 	RepoStars        int            `json:"repoStars"`
@@ -77,6 +83,7 @@ type PullRequest struct {
 	CIState          string         `json:"ciState"`
 	UpdatedAt        time.Time      `json:"updatedAt"`
 	ChangedFiles     []string       `json:"changedFiles,omitempty"`
+	FileStats        []ChangedFile  `json:"fileStats,omitempty"`
 	Checks           []CheckContext `json:"checks,omitempty"`
 	Comments         []Comment      `json:"comments,omitempty"`
 	Reviews          []Review       `json:"reviews,omitempty"`

@@ -185,7 +185,7 @@ func (b Bundle) BucketHeadingForRole(role triage.Role, bucket triage.Bucket) (ti
 	if b.IsZH() {
 		switch bucket {
 		case triage.BucketActionRequired:
-			return "待处理反馈", "有未回复的人类评审意见"
+			return "待处理反馈", "有未回复的真人评审意见"
 		case triage.BucketConflicting:
 			return "合并冲突", "需要 rebase 解决冲突"
 		case triage.BucketCIFailed:
@@ -279,14 +279,31 @@ func (b Bundle) InboxAckedFooter(acked int) string {
 
 // InboxEmptyMessage returns the empty-state message when no PRs are rendered.
 func (b Bundle) InboxEmptyMessage(filtered bool) string {
-	if b.IsZH() {
-		if filtered {
+	return b.InboxEmptyMessageForRole(triage.RoleAuthor, 1, filtered)
+}
+
+// InboxEmptyMessageForRole returns a role- and queue-aware empty-state message when no PRs are rendered.
+func (b Bundle) InboxEmptyMessageForRole(role triage.Role, total int, filtered bool) string {
+	if filtered {
+		if b.IsZH() {
 			return "没有符合当前 --bucket 过滤条件的 PR。"
 		}
-		return "Inbox 清零！当前没有需要立即处理的 PR。"
-	}
-	if filtered {
 		return "No PRs matched the selected --bucket filter."
+	}
+	if total == 0 {
+		if role == triage.RoleReviewer {
+			if b.IsZH() {
+				return "当前没有请求你评审的 Open PR。"
+			}
+			return "No open pull requests are currently requesting your review."
+		}
+		if b.IsZH() {
+			return "当前没有进行中的 Open PR。"
+		}
+		return "No open pull requests found."
+	}
+	if b.IsZH() {
+		return "Inbox 清零！当前没有需要立即处理的 PR。"
 	}
 	return "Inbox zero! No PRs require immediate action."
 }
@@ -379,7 +396,7 @@ func (b Bundle) DeltaHeading(kind triage.DeltaKind) (title, subtitle string) {
 	if b.IsZH() {
 		switch kind {
 		case triage.DeltaNewFeedback:
-			return "新增评审反馈", "有未回复的人类评论"
+			return "新增评审反馈", "有未回复的真人评论"
 		case triage.DeltaMerged:
 			return "已合并", ""
 		case triage.DeltaBucketChanged:
@@ -508,7 +525,9 @@ func (b Bundle) CIGroupCount(count int) string {
 }
 
 // CIFooterLegend returns optional approved marker legend and next-step hint for CI summaries.
-func (b Bundle) CIFooterLegend(hasApproved bool, firstRegressionPR string) (legend, nextStep string) {
+// When showInspectHint is false (detail cards are already printed inline), the generic
+// "Inspect logs" hint is omitted while preserving the approved legend and regression next steps.
+func (b Bundle) CIFooterLegend(hasApproved bool, firstRegressionPR string, showInspectHint bool) (legend, nextStep string) {
 	if hasApproved {
 		if b.IsZH() {
 			legend = "* = 已审批 PR（切勿直接 force-push）"
@@ -518,11 +537,20 @@ func (b Bundle) CIFooterLegend(hasApproved bool, firstRegressionPR string) (lege
 	}
 	if firstRegressionPR != "" {
 		if b.IsZH() {
-			nextStep = fmt.Sprintf("下一步: gh prloop ci %s  ·  gh prloop pack %s --diff", firstRegressionPR, firstRegressionPR)
-		} else {
+			if showInspectHint {
+				nextStep = fmt.Sprintf("下一步: gh prloop ci %s  ·  gh prloop pack %s --diff", firstRegressionPR, firstRegressionPR)
+			} else {
+				nextStep = fmt.Sprintf("下一步: gh prloop pack %s --diff", firstRegressionPR)
+			}
+		} else if showInspectHint {
 			nextStep = fmt.Sprintf("Next: gh prloop ci %s  |  gh prloop pack %s --diff", firstRegressionPR, firstRegressionPR)
+		} else {
+			nextStep = fmt.Sprintf("Next: gh prloop pack %s --diff", firstRegressionPR)
 		}
 		return legend, nextStep
+	}
+	if !showInspectHint {
+		return legend, ""
 	}
 	if b.IsZH() {
 		nextStep = "查看单条完整日志: gh prloop ci <owner/repo#编号>"
@@ -711,7 +739,7 @@ func (b Bundle) AckListHeader(count int) string {
 // AckListSubtitle returns the concise description line inside the `ack --list` header card.
 func (b Bundle) AckListSubtitle() string {
 	if b.IsZH() {
-		return "本地静默记录 · 有新人类动态时自动恢复提醒"
+		return "本地静默记录 · 有新的真人动态时自动恢复提醒"
 	}
 	return "Locally silenced PRs · automatically resurface on new human activity"
 }

@@ -175,7 +175,7 @@ func (a *app) renderBatchCIResults(results []ciPRResult, jsonOut, noColor, summa
 
 	st := render.NewStyleFor(a.stdout, noColor)
 	if groups := buildCIGroups(results); len(groups) > 0 || summaryOnly {
-		a.renderCIRootCauseSummary(results, groups, st, tr)
+		printedFooter := a.renderCIRootCauseSummary(results, groups, summaryOnly, st, tr)
 		if summaryOnly {
 			a.logBatchCIErrors(results)
 			if hasErr {
@@ -183,7 +183,9 @@ func (a *app) renderBatchCIResults(results []ciPRResult, jsonOut, noColor, summa
 			}
 			return 0
 		}
-		a.outln()
+		if printedFooter || len(groups) == 0 {
+			a.outln()
+		}
 	}
 	a.renderCIResultList(results, st, tr)
 	if hasErr {

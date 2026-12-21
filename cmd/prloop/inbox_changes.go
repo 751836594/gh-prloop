@@ -174,7 +174,9 @@ func (a *app) renderInboxDelta(role triage.Role, viewer string, delta triage.Inb
 		{Label: tr.DeltaShortLabel(triage.DeltaNewPR), Count: len(grouped[triage.DeltaNewPR]), Color: st.Cyan},
 		{Label: tr.DeltaShortLabel(triage.DeltaClosed), Count: closedTotal, Color: st.Dim},
 	}
-	a.outstr(render.HeaderCard(st, title, meta, metrics))
+	strip := render.FormatMetricStrip(st, metrics)
+	ruleWidth := render.CardWidth(title, meta, []string{strip})
+	a.outstr(render.HeaderCardLines(st, title, meta, []string{strip}))
 	a.outln()
 
 	if len(delta.Changes) == 0 {
@@ -196,9 +198,9 @@ func (a *app) renderInboxDelta(role triage.Role, viewer string, delta triage.Inb
 		if len(items) == 0 {
 			continue
 		}
-		title, sub := tr.DeltaHeading(kind)
-		badge := colorDeltaBadge(st, kind, fmt.Sprintf("● %s (%d)", title, len(items)))
-		a.outln(render.SectionDivider(st, badge, sub))
+		secTitle, sub := tr.DeltaHeading(kind)
+		badge := colorDeltaBadge(st, kind, fmt.Sprintf("● %s (%d)", secTitle, len(items)))
+		a.outln(render.SectionDividerWidth(st, badge, sub, ruleWidth))
 		a.outln()
 		for i, ch := range items {
 			a.renderDeltaItem(ch, st, tr)

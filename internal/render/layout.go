@@ -208,17 +208,12 @@ func FormatIntCommas(n int) string {
 	return b.String()
 }
 
-// FormatMetricStrip renders a compact horizontal strip of labeled counters.
+// FormatMetricStrip renders a compact horizontal strip of labeled counters with ●/○ status dots.
 // Active (non-zero, non-passive) counts use their accent color; zero/passive counts render dimmed.
 func FormatMetricStrip(st Style, metrics []Metric) string {
 	parts := make([]string, 0, len(metrics))
 	for _, m := range metrics {
-		txt := fmt.Sprintf("%s %d", m.Label, m.Count)
-		if m.Count > 0 && !m.Passive && m.Color != nil {
-			parts = append(parts, m.Color(txt))
-			continue
-		}
-		parts = append(parts, st.Dim(txt))
+		parts = append(parts, formatMetricCell(st, m))
 	}
 	return strings.Join(parts, st.Dim("  ·  "))
 }
@@ -237,7 +232,7 @@ func FormatMetricGrid(st Style, rows [][]Metric) []string {
 	for r, row := range rows {
 		rendered[r] = make([]string, len(row))
 		for c, m := range row {
-			cell := formatGridMetricCell(st, m)
+			cell := formatMetricCell(st, m)
 			rendered[r][c] = cell
 			colW[c] = max(colW[c], DisplayWidth(cell))
 		}
@@ -267,12 +262,28 @@ func FormatMetricGrid(st Style, rows [][]Metric) []string {
 	return out
 }
 
-func formatGridMetricCell(st Style, m Metric) string {
+func formatMetricCell(st Style, m Metric) string {
 	txt := fmt.Sprintf("%s %d", m.Label, m.Count)
 	if m.Count > 0 && !m.Passive && m.Color != nil {
 		return m.Color("● " + txt)
 	}
 	return st.Dim("○ " + txt)
+}
+
+// CardWidth computes the visual column width of a HeaderCardLines card so downstream
+// section dividers can align seamlessly with widened headers.
+func CardWidth(title, meta string, lines []string) int {
+	width := DefaultRuleWidth
+	topBase := 3 + DisplayWidth(title) + 1 // "╭─ " + title + " "
+	minTop := topBase + 3
+	if meta != "" {
+		minTop += 1 + DisplayWidth(meta)
+	}
+	width = max(width, minTop)
+	for _, l := range lines {
+		width = max(width, 3+DisplayWidth(l))
+	}
+	return width
 }
 
 // HeaderCard renders an open-right rounded header card with a single metric strip line.
@@ -287,17 +298,9 @@ func HeaderCard(st Style, title, meta string, metrics []Metric) string {
 // HeaderCardLines renders an open-right rounded header card with arbitrary content rows.
 // Open-right framing avoids ragged right borders across CJK fonts and narrow terminals.
 func HeaderCardLines(st Style, title, meta string, lines []string) string {
-	width := DefaultRuleWidth
+	width := CardWidth(title, meta, lines)
 	topBase := 3 + DisplayWidth(title) + 1 // "╭─ " + title + " "
 	metaWidth := DisplayWidth(meta)
-	minTop := topBase + 3
-	if meta != "" {
-		minTop += 1 + metaWidth
-	}
-	width = max(width, minTop)
-	for _, l := range lines {
-		width = max(width, 3+DisplayWidth(l))
-	}
 
 	var b strings.Builder
 	b.WriteString(st.Dim("╭─ "))
@@ -327,6 +330,14 @@ func HeaderCardLines(st Style, title, meta string, lines []string) string {
 
 // SectionDivider renders a hairline-extended section heading matching DefaultRuleWidth.
 func SectionDivider(st Style, badge, subtitle string) string {
+	return SectionDividerWidth(st, badge, subtitle, DefaultRuleWidth)
+}
+
+// SectionDividerWidth renders a hairline-extended section heading padded to ruleWidth columns.
+func SectionDividerWidth(st Style, badge, subtitle string, ruleWidth int) string {
+	if ruleWidth < DefaultRuleWidth {
+		ruleWidth = DefaultRuleWidth
+	}
 	var b strings.Builder
 	b.WriteString(st.Dim("── "))
 	b.WriteString(badge)
@@ -336,7 +347,7 @@ func SectionDivider(st Style, badge, subtitle string) string {
 		b.WriteString(st.Dim(subtitle))
 		used += 2 + DisplayWidth(subtitle)
 	}
-	fill := max(3, DefaultRuleWidth-used-1)
+	fill := max(3, ruleWidth-used-1)
 	b.WriteByte(' ')
 	b.WriteString(st.Dim(strings.Repeat("─", fill)))
 	return b.String()

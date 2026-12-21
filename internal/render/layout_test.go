@@ -132,13 +132,21 @@ func TestHeaderCardMetricGridAndSectionDivider(t *testing.T) {
 	if DisplayWidth(div) != DefaultRuleWidth {
 		t.Fatalf("SectionDivider width = %d, want %d (%q)", DisplayWidth(div), DefaultRuleWidth, div)
 	}
+	wide := CardWidth("gh-prloop inbox", "@me · 20 open PRs", []string{strings.Repeat("x", 90)})
+	if wide != 93 {
+		t.Fatalf("CardWidth = %d, want 93", wide)
+	}
+	wideDiv := SectionDividerWidth(plain, "● CI_FAILED (1)", "failing checks", wide)
+	if DisplayWidth(wideDiv) != wide {
+		t.Fatalf("SectionDividerWidth = %d, want %d (%q)", DisplayWidth(wideDiv), wide, wideDiv)
+	}
 
 	colored := Style{Color: true}
 	strip := FormatMetricStrip(colored, []Metric{
 		{Label: "REGRESSION", Count: 1, Color: colored.Red},
 		{Label: "FLAKE", Count: 0, Color: colored.Cyan},
 	})
-	if !strings.Contains(strip, "\x1b[31;1mREGRESSION 1\x1b[0m") || !strings.Contains(strip, "\x1b[2mFLAKE 0\x1b[0m") {
+	if !strings.Contains(strip, "\x1b[31;1m● REGRESSION 1\x1b[0m") || !strings.Contains(strip, "\x1b[2m○ FLAKE 0\x1b[0m") {
 		t.Fatalf("unexpected colored metric strip: %q", strip)
 	}
 	if got := colored.Magenta("m"); !strings.Contains(got, "\x1b[35;1m") {
