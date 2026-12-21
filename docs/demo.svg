@@ -1,190 +1,319 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="820" height="708" viewBox="0 0 820 708" role="img" aria-label="gh-prloop v0.4.0 terminal workflow: inbox triage, CI root-cause clustering, and coding-agent Markdown packer">
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="440" viewBox="0 0 880 440" role="img" aria-label="gh-prloop v0.4.0 interactive workflow showcase: inbox triage, CI root-cause clustering, and coding-agent Markdown packer">
   <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1120"/>
+      <stop offset="55%" stop-color="#0e1629"/>
+      <stop offset="100%" stop-color="#0d1321"/>
+    </linearGradient>
+    <radialGradient id="glowLeft" cx="16%" cy="18%" r="48%">
+      <stop offset="0%" stop-color="#2563eb" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#2563eb" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowRight" cx="86%" cy="84%" r="46%">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="progGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#388bfd"/>
+      <stop offset="100%" stop-color="#56d4dd"/>
+    </linearGradient>
+    <pattern id="dotGrid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="0.9" fill="#94a3b8" fill-opacity="0.11"/>
+    </pattern>
+    <filter id="termShadow" x="-10%" y="-10%" width="120%" height="128%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000000" flood-opacity="0.58"/>
+    </filter>
+    <clipPath id="termClip">
+      <rect x="28" y="22" width="824" height="396" rx="14"/>
+    </clipPath>
     <style>
       .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
       .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
-      .prompt { fill: #3fb950; font-size: 12px; font-weight: 700; }
-      .cmd { fill: #f0f6fc; font-size: 12px; font-weight: 700; }
-      .comment { fill: #7d8590; font-size: 11px; }
-      .hdr { fill: #f0f6fc; font-size: 12px; font-weight: 700; }
-      .meta { fill: #8b949e; font-size: 11px; }
-      .text { fill: #c9d1d9; font-size: 11.5px; }
-      .dim { fill: #8b949e; font-size: 11.5px; }
-      .muted { fill: #6e7681; font-size: 11px; }
-      .tree { fill: #484f58; font-size: 11.5px; }
-      .repo { fill: #f0f6fc; font-size: 11.5px; font-weight: 700; }
-      .red { fill: #ff7b72; font-size: 11.5px; font-weight: 700; }
-      .redtxt { fill: #ff7b72; font-size: 11.5px; }
-      .yellow { fill: #d29922; font-size: 11.5px; font-weight: 700; }
-      .yeltxt { fill: #e3b341; font-size: 11.5px; }
-      .green { fill: #3fb950; font-size: 11.5px; font-weight: 700; }
-      .cyan { fill: #56d4dd; font-size: 11.5px; font-weight: 700; }
-      .blue { fill: #79c0ff; font-size: 11.5px; }
-      .diffhdr { fill: #a5d6ff; font-size: 11px; }
-      .diffadd { fill: #3fb950; font-size: 11px; }
+      .prompt { fill: #3fb950; font-size: 13.5px; font-weight: 700; }
+      .cmd { fill: #f0f6fc; font-size: 13.5px; font-weight: 700; }
+      .comment { fill: #7d8590; font-size: 12px; }
+      .hdr { fill: #f0f6fc; font-size: 13px; font-weight: 700; }
+      .meta { fill: #8b949e; font-size: 12px; }
+      .text { fill: #d0d7de; font-size: 12.5px; }
+      .dim { fill: #8b949e; font-size: 12px; }
+      .muted { fill: #6e7681; font-size: 12px; }
+      .tree { fill: #484f58; font-size: 12.5px; }
+      .repo { fill: #f0f6fc; font-size: 12.5px; font-weight: 700; }
+      .red { fill: #ff7b72; font-size: 12.5px; font-weight: 700; }
+      .redtxt { fill: #ff7b72; font-size: 12.5px; }
+      .yellow { fill: #e3b341; font-size: 12.5px; font-weight: 700; }
+      .yeltxt { fill: #e3b341; font-size: 12.5px; }
+      .green { fill: #3fb950; font-size: 12.5px; font-weight: 700; }
+      .cyan { fill: #56d4dd; font-size: 12.5px; font-weight: 700; }
+      .cyantxt { fill: #56d4dd; font-size: 12px; }
+      .blue { fill: #79c0ff; font-size: 13px; font-weight: 700; }
+      .diffhdr { fill: #79c0ff; font-size: 12px; }
+      .diffadd { fill: #3fb950; font-size: 12px; }
+
+      .scene { opacity: 0; }
+      .s1 { animation: sceneOne 15s ease-in-out infinite; }
+      .s2 { animation: sceneTwo 15s ease-in-out infinite; }
+      .s3 { animation: sceneThree 15s ease-in-out infinite; }
+
+      .tab-bg { fill: #161b22; stroke: #262c36; stroke-width: 1; }
+      .tab-label { fill: #7d8590; font-size: 11px; font-weight: 600; }
+      .t1-bg { animation: tabOneBg 15s ease-in-out infinite; }
+      .t2-bg { animation: tabTwoBg 15s ease-in-out infinite; }
+      .t3-bg { animation: tabThreeBg 15s ease-in-out infinite; }
+      .t1-tx { animation: tabOneTx 15s ease-in-out infinite; }
+      .t2-tx { animation: tabTwoTx 15s ease-in-out infinite; }
+      .t3-tx { animation: tabThreeTx 15s ease-in-out infinite; }
+
+      .progress { transform-box: fill-box; transform-origin: left center; animation: progGlide 5s linear infinite; }
+
+      @keyframes sceneOne {
+        0%, 29.5% { opacity: 1; transform: translateY(0px); }
+        33%, 96.5% { opacity: 0; transform: translateY(-4px); }
+        100% { opacity: 1; transform: translateY(0px); }
+      }
+      @keyframes sceneTwo {
+        0%, 32.5% { opacity: 0; transform: translateY(6px); }
+        36%, 63% { opacity: 1; transform: translateY(0px); }
+        66.5%, 100% { opacity: 0; transform: translateY(-4px); }
+      }
+      @keyframes sceneThree {
+        0%, 66% { opacity: 0; transform: translateY(6px); }
+        69.5%, 96.5% { opacity: 1; transform: translateY(0px); }
+        100% { opacity: 0; transform: translateY(-4px); }
+      }
+
+      @keyframes tabOneBg {
+        0%, 31% { fill: #1a2d47; stroke: #388bfd; }
+        33.5%, 97.5% { fill: #161b22; stroke: #262c36; }
+        100% { fill: #1a2d47; stroke: #388bfd; }
+      }
+      @keyframes tabTwoBg {
+        0%, 32% { fill: #161b22; stroke: #262c36; }
+        34.5%, 64.5% { fill: #1a2d47; stroke: #388bfd; }
+        67%, 100% { fill: #161b22; stroke: #262c36; }
+      }
+      @keyframes tabThreeBg {
+        0%, 65.5% { fill: #161b22; stroke: #262c36; }
+        68%, 97.5% { fill: #1a2d47; stroke: #388bfd; }
+        100% { fill: #161b22; stroke: #262c36; }
+      }
+
+      @keyframes tabOneTx {
+        0%, 31% { fill: #f0f6fc; }
+        33.5%, 97.5% { fill: #7d8590; }
+        100% { fill: #f0f6fc; }
+      }
+      @keyframes tabTwoTx {
+        0%, 32% { fill: #7d8590; }
+        34.5%, 64.5% { fill: #f0f6fc; }
+        67%, 100% { fill: #7d8590; }
+      }
+      @keyframes tabThreeTx {
+        0%, 65.5% { fill: #7d8590; }
+        68%, 97.5% { fill: #f0f6fc; }
+        100% { fill: #7d8590; }
+      }
+
+      @keyframes progGlide {
+        0% { transform: scaleX(0); }
+        100% { transform: scaleX(1); }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .s1 { animation: none; opacity: 1; }
+        .s2, .s3, .progress { animation: none; opacity: 0; }
+        .t1-bg { animation: none; fill: #1a2d47; stroke: #388bfd; }
+        .t1-tx { animation: none; fill: #f0f6fc; }
+        .t2-bg, .t3-bg, .t2-tx, .t3-tx { animation: none; }
+      }
     </style>
   </defs>
 
-  <!-- Terminal window shell -->
-  <rect x="2" y="2" width="816" height="704" rx="12" fill="#0d1117" stroke="#30363d" stroke-width="1.5"/>
+  <!-- Ambient showcase backdrop -->
+  <rect x="0" y="0" width="880" height="440" rx="18" fill="url(#bgGrad)"/>
+  <rect x="0" y="0" width="880" height="440" rx="18" fill="url(#glowLeft)"/>
+  <rect x="0" y="0" width="880" height="440" rx="18" fill="url(#glowRight)"/>
+  <rect x="0" y="0" width="880" height="440" rx="18" fill="url(#dotGrid)"/>
+  <rect x="1" y="1" width="878" height="438" rx="17" fill="none" stroke="#1e293b" stroke-width="1.2"/>
 
-  <!-- Title bar -->
-  <path d="M2 14 Q2 2 14 2 L806 2 Q818 2 818 14 L818 38 L2 38 Z" fill="#161b22"/>
-  <line x1="2" y1="38" x2="818" y2="38" stroke="#30363d" stroke-width="1"/>
-  <circle cx="20" cy="20" r="5.5" fill="#ff5f56"/>
-  <circle cx="38" cy="20" r="5.5" fill="#ffbd2e"/>
-  <circle cx="56" cy="20" r="5.5" fill="#27c93f"/>
-  <text x="410" y="24" text-anchor="middle" class="sans" fill="#8b949e" font-size="12" font-weight="600">gh-prloop — post-PR follow-up loop</text>
-  <rect x="614" y="9" width="186" height="22" rx="11" fill="#162234" stroke="#2d4c77" stroke-width="1"/>
-  <text x="707" y="23.5" text-anchor="middle" class="mono" fill="#79c0ff" font-size="10.5">v0.4.0 · zero deps · en/zh</text>
+  <!-- Floating terminal window -->
+  <g filter="url(#termShadow)">
+    <rect x="28" y="22" width="824" height="396" rx="14" fill="#0d1117" stroke="#30363d" stroke-width="1.2"/>
+  </g>
 
-  <!-- PANEL 1: INBOX TRIAGE -->
-  <text x="22" y="63" class="mono">
-    <tspan class="prompt">$</tspan>
-    <tspan class="cmd" dx="6">gh prloop</tspan>
-    <tspan class="comment" dx="14"># 1. Triage open PRs (author / --role reviewer · --changes · bot-free)</tspan>
-  </text>
+  <g clip-path="url(#termClip)">
+    <!-- Title bar -->
+    <rect x="28" y="22" width="824" height="42" fill="#161b22"/>
+    <line x1="28" y1="64" x2="852" y2="64" stroke="#262c36" stroke-width="1"/>
+    <circle cx="50" cy="43" r="5.5" fill="#ff5f56"/>
+    <circle cx="68" cy="43" r="5.5" fill="#ffbd2e"/>
+    <circle cx="86" cy="43" r="5.5" fill="#27c93f"/>
 
-  <!-- Open-right rounded header card -->
-  <path d="M36 82 H26 Q22 82 22 86 V132 Q22 136 26 136 H798" fill="none" stroke="#30363d" stroke-width="1.2"/>
-  <text x="42" y="86" class="mono hdr">gh-prloop inbox</text>
-  <line x1="160" y1="82" x2="554" y2="82" stroke="#30363d" stroke-width="1.2"/>
-  <text x="798" y="86" text-anchor="end" class="mono meta">@you · 18 open PRs · cached 12s ago</text>
+    <!-- Synchronized 3-step indicator pills -->
+    <rect x="242" y="31" width="108" height="24" rx="12" class="tab-bg t1-bg"/>
+    <text x="296" y="46.5" text-anchor="middle" class="mono tab-label t1-tx">1 · inbox</text>
 
-  <!-- 4-column aligned metric grid -->
-  <text x="38" y="106" class="mono red">● ACTION_REQUIRED 1</text>
-  <text x="224" y="106" class="mono yellow">● CONFLICTING 1</text>
-  <text x="414" y="106" class="mono muted">○ CI_FAILED 0</text>
-  <text x="582" y="106" class="mono yellow">● APPROVED_CI_FAIL 1</text>
+    <rect x="360" y="31" width="144" height="24" rx="12" class="tab-bg t2-bg"/>
+    <text x="432" y="46.5" text-anchor="middle" class="mono tab-label t2-tx">2 · ci --failed</text>
 
-  <text x="38" y="125" class="mono green">● APPROVED 5</text>
-  <text x="224" y="125" class="mono cyan">● AWAITING_RE_REVIEW 3</text>
-  <text x="414" y="125" class="mono muted">○ WAITING_REVIEW 7</text>
+    <rect x="514" y="31" width="108" height="24" rx="12" class="tab-bg t3-bg"/>
+    <text x="568" y="46.5" text-anchor="middle" class="mono tab-label t3-tx">3 · pack</text>
 
-  <!-- Section 1 divider -->
-  <line x1="22" y1="154" x2="34" y2="154" stroke="#30363d" stroke-width="1.2"/>
-  <text x="40" y="158" class="mono red">● ACTION_REQUIRED (1)</text>
-  <text x="200" y="158" class="mono dim">unaddressed human feedback</text>
-  <line x1="392" y1="154" x2="798" y2="154" stroke="#30363d" stroke-width="1.2"/>
+    <!-- Version pill -->
+    <rect x="684" y="31" width="150" height="24" rx="12" fill="#132033" stroke="#264066" stroke-width="1"/>
+    <text x="759" y="46.5" text-anchor="middle" class="mono" fill="#79c0ff" font-size="10.5">v0.4.0 · zero deps</text>
 
-  <text x="32" y="178" class="mono">
-    <tspan class="repo">owner/project#142</tspan>
-    <tspan class="text" dx="12">fix(oauth): handle slash in token68 header</tspan>
-  </text>
-  <text x="32" y="195" class="mono">
-    <tspan class="tree">├─</tspan>
-    <tspan class="redtxt" dx="6">new feedback from @maintainer on src/oauth.ts</tspan>
-  </text>
-  <text x="32" y="211" class="mono">
-    <tspan class="tree">│</tspan>
-    <tspan class="dim" dx="12">"Please consume a complete token68 including / and trailing padding."</tspan>
-  </text>
-  <text x="32" y="227" class="mono">
-    <tspan class="tree">└─</tspan>
-    <tspan class="muted" dx="6">https://github.com/owner/project/pull/142</tspan>
-  </text>
+    <!-- SCENE 1: INBOX TRIAGE -->
+    <g class="scene s1">
+      <text x="52" y="98" class="mono">
+        <tspan class="prompt">$</tspan>
+        <tspan class="cmd" dx="8">gh prloop</tspan>
+        <tspan class="comment" dx="16"># Filter bot spam · protect approved PRs · --role reviewer</tspan>
+      </text>
 
-  <!-- Section 2 divider -->
-  <line x1="22" y1="248" x2="34" y2="248" stroke="#30363d" stroke-width="1.2"/>
-  <text x="40" y="252" class="mono yellow">● APPROVED_CI_FAIL (1)</text>
-  <text x="206" y="252" class="mono dim">approved with failing CI — check before pushing</text>
-  <line x1="540" y1="248" x2="798" y2="248" stroke="#30363d" stroke-width="1.2"/>
+      <path d="M68 122 H56 Q52 122 52 126 V168 Q52 172 56 172 H828" fill="none" stroke="#30363d" stroke-width="1.2"/>
+      <text x="74" y="126" class="mono hdr">gh-prloop inbox</text>
+      <line x1="202" y1="122" x2="670" y2="122" stroke="#30363d" stroke-width="1.2"/>
+      <text x="828" y="126" text-anchor="end" class="mono meta">@you · 18 open PRs</text>
 
-  <text x="32" y="272" class="mono">
-    <tspan class="repo">owner/service#305</tspan>
-    <tspan class="text" dx="12">fix: avoid nil dereference in worker pool</tspan>
-  </text>
-  <text x="32" y="288" class="mono">
-    <tspan class="tree">└─</tspan>
-    <tspan class="yeltxt" dx="6">failing check: Test Builds / windows-latest</tspan>
-    <tspan class="muted" dx="10">· https://github.com/owner/service/pull/305</tspan>
-  </text>
+      <text x="70" y="154" class="mono red">● ACTION_REQUIRED 1</text>
+      <text x="276" y="154" class="mono yellow">● APPROVED_CI_FAIL 1</text>
+      <text x="490" y="154" class="mono green">● APPROVED 5</text>
+      <text x="646" y="154" class="mono muted">○ WAITING 11</text>
 
-  <line x1="22" y1="305" x2="798" y2="305" stroke="#21262d" stroke-width="1"/>
+      <line x1="52" y1="196" x2="64" y2="196" stroke="#30363d" stroke-width="1.2"/>
+      <text x="70" y="200" class="mono red">● ACTION_REQUIRED (1)</text>
+      <text x="242" y="200" class="mono dim">unaddressed human feedback</text>
+      <line x1="444" y1="196" x2="828" y2="196" stroke="#30363d" stroke-width="1.2"/>
 
-  <!-- PANEL 2: CI FAILED SUMMARY -->
-  <text x="22" y="328" class="mono">
-    <tspan class="prompt">$</tspan>
-    <tspan class="cmd" dx="6">gh prloop ci --failed --summary</tspan>
-    <tspan class="comment" dx="14"># 2. Cluster flakes &amp; external checks across all PRs</tspan>
-  </text>
+      <text x="64" y="226" class="mono">
+        <tspan class="repo">owner/project#142</tspan>
+        <tspan class="text" dx="14">fix(oauth): handle slash in token68 header</tspan>
+      </text>
+      <text x="64" y="248" class="mono">
+        <tspan class="tree">├─</tspan>
+        <tspan class="redtxt" dx="8">new feedback from @maintainer on src/oauth.ts</tspan>
+      </text>
+      <text x="64" y="269" class="mono">
+        <tspan class="tree">└─</tspan>
+        <tspan class="dim" dx="8">"Please consume a complete token68 including / and trailing padding."</tspan>
+      </text>
 
-  <path d="M36 346 H26 Q22 346 22 350 V378 Q22 382 26 382 H798" fill="none" stroke="#30363d" stroke-width="1.2"/>
-  <text x="42" y="350" class="mono hdr">gh-prloop ci</text>
-  <line x1="138" y1="346" x2="630" y2="346" stroke="#30363d" stroke-width="1.2"/>
-  <text x="798" y="350" text-anchor="end" class="mono meta">7 PRs · 7 failing checks</text>
+      <line x1="52" y1="298" x2="64" y2="298" stroke="#30363d" stroke-width="1.2"/>
+      <text x="70" y="302" class="mono yellow">● APPROVED_CI_FAIL (1)</text>
+      <text x="250" y="302" class="mono dim">approved with failing CI — check before pushing</text>
+      <line x1="600" y1="298" x2="828" y2="298" stroke="#30363d" stroke-width="1.2"/>
 
-  <text x="38" y="370" class="mono">
-    <tspan class="muted">REGRESSION 0</tspan>
-    <tspan class="tree" dx="10">·</tspan>
-    <tspan class="muted" dx="10">UNKNOWN 0</tspan>
-    <tspan class="tree" dx="10">·</tspan>
-    <tspan class="cyan" dx="10">FLAKE 7</tspan>
-  </text>
+      <text x="64" y="328" class="mono">
+        <tspan class="repo">owner/service#305</tspan>
+        <tspan class="text" dx="14">fix: avoid nil dereference in worker pool</tspan>
+      </text>
+      <text x="64" y="350" class="mono">
+        <tspan class="tree">└─</tspan>
+        <tspan class="yeltxt" dx="8">failing check: Test Builds / windows-latest</tspan>
+        <tspan class="muted" dx="12">· inspect before pushing</tspan>
+      </text>
 
-  <line x1="22" y1="400" x2="34" y2="400" stroke="#30363d" stroke-width="1.2"/>
-  <text x="40" y="404" class="mono cyan">● FLAKE (7)</text>
-  <text x="128" y="404" class="mono dim">external/transient — do not force-push approved PRs</text>
-  <line x1="494" y1="400" x2="798" y2="400" stroke="#30363d" stroke-width="1.2"/>
+      <text x="64" y="388" class="mono muted">16 approved / waiting PRs hidden · pass --all, --changes, or --lang zh</text>
+    </g>
 
-  <text x="32" y="424" class="mono">
-    <tspan class="cyan">▸</tspan>
-    <tspan class="repo" dx="6">TestFormFillSatisfiesFieldConstraints</tspan>
-    <tspan class="dim" dx="10">[5 PRs · outside PR diff]</tspan>
-  </text>
-  <text x="46" y="441" class="mono">
-    <tspan class="tree">├─</tspan>
-    <tspan class="text" dx="6">owner/katana</tspan>
-    <tspan class="text" x="180">#2338</tspan><tspan class="green">*</tspan><tspan class="text">, #2345</tspan><tspan class="green">*</tspan><tspan class="text">, #2348</tspan><tspan class="green">*</tspan><tspan class="text">, #2352</tspan><tspan class="green">*</tspan>
-    <tspan class="dim" x="414">· Test Builds / windows-latest</tspan>
-  </text>
-  <text x="46" y="457" class="mono">
-    <tspan class="tree">└─</tspan>
-    <tspan class="text" x="180">#2350</tspan><tspan class="green">*</tspan>
-    <tspan class="dim" x="414">· Test Builds / macOS-latest</tspan>
-  </text>
+    <!-- SCENE 2: CI ROOT-CAUSE CLUSTERING -->
+    <g class="scene s2">
+      <text x="52" y="98" class="mono">
+        <tspan class="prompt">$</tspan>
+        <tspan class="cmd" dx="8">gh prloop ci --failed --summary</tspan>
+        <tspan class="comment" dx="16"># Cluster flakes &amp; external checks</tspan>
+      </text>
 
-  <text x="32" y="478" class="mono">
-    <tspan class="cyan">▸</tspan>
-    <tspan class="repo" dx="6">Single-PR flakes (2)</tspan>
-  </text>
-  <text x="46" y="495" class="mono">
-    <tspan class="tree">├─</tspan>
-    <tspan class="text" dx="6">owner/service</tspan>
-    <tspan class="text" x="180">#305</tspan><tspan class="green">*</tspan>
-    <tspan class="text" x="236">TestWorkerTimeout</tspan>
-    <tspan class="dim" x="472">· timeout</tspan>
-  </text>
-  <text x="46" y="511" class="mono">
-    <tspan class="tree">└─</tspan>
-    <tspan class="text" dx="6">owner/feed</tspan>
-    <tspan class="text" x="180">#7102</tspan>
-    <tspan class="text" x="236">TestEmbeddedFeedFreshness</tspan>
-    <tspan class="dim" x="472">· upstream stale data</tspan>
-  </text>
+      <path d="M68 122 H56 Q52 122 52 126 V168 Q52 172 56 172 H828" fill="none" stroke="#30363d" stroke-width="1.2"/>
+      <text x="74" y="126" class="mono hdr">gh-prloop ci</text>
+      <line x1="178" y1="122" x2="634" y2="122" stroke="#30363d" stroke-width="1.2"/>
+      <text x="828" y="126" text-anchor="end" class="mono meta">7 PRs · 7 failing checks</text>
 
-  <text x="32" y="531" class="mono">
-    <tspan class="green">*</tspan>
-    <tspan class="muted" dx="4">= approved PR (do not force-push)  ·  Inspect logs: gh prloop ci &lt;owner/repo#number&gt;</tspan>
-  </text>
+      <text x="70" y="154" class="mono muted">○ REGRESSION 0</text>
+      <text x="244" y="154" class="mono muted">○ UNKNOWN 0</text>
+      <text x="398" y="154" class="mono cyan">● FLAKE 7</text>
 
-  <line x1="22" y1="546" x2="798" y2="546" stroke="#21262d" stroke-width="1"/>
+      <line x1="52" y1="196" x2="64" y2="196" stroke="#30363d" stroke-width="1.2"/>
+      <text x="70" y="200" class="mono cyan">● FLAKE (7)</text>
+      <text x="166" y="200" class="mono dim">external/transient — do not force-push approved PRs</text>
+      <line x1="552" y1="196" x2="828" y2="196" stroke="#30363d" stroke-width="1.2"/>
 
-  <!-- PANEL 3: PACK FOR CODING AGENT -->
-  <text x="22" y="569" class="mono">
-    <tspan class="prompt">$</tspan>
-    <tspan class="cmd" dx="6">gh prloop pack owner/project#142 | claude -p -</tspan>
-    <tspan class="comment" dx="12"># 3. Feed bot-free context + smart anchors</tspan>
-  </text>
+      <text x="64" y="228" class="mono">
+        <tspan class="cyan">▸</tspan>
+        <tspan class="repo" dx="8">TestFormFillSatisfiesFieldConstraints</tspan>
+        <tspan class="dim" dx="12">[5 PRs · outside PR diff]</tspan>
+      </text>
+      <text x="80" y="251" class="mono">
+        <tspan class="tree">├─</tspan>
+        <tspan class="text" dx="8">owner/katana</tspan>
+        <tspan class="text" x="224">#2338</tspan><tspan class="green">*</tspan><tspan class="text">, #2345</tspan><tspan class="green">*</tspan><tspan class="text">, #2348</tspan><tspan class="green">*</tspan><tspan class="text">, #2352</tspan><tspan class="green">*</tspan>
+        <tspan class="dim" x="490">· Test Builds / windows-latest</tspan>
+      </text>
+      <text x="80" y="273" class="mono">
+        <tspan class="tree">└─</tspan>
+        <tspan class="text" x="224">#2350</tspan><tspan class="green">*</tspan>
+        <tspan class="dim" x="490">· Test Builds / macOS-latest</tspan>
+      </text>
 
-  <rect x="22" y="582" width="776" height="110" rx="8" fill="#161b22" stroke="#30363d" stroke-width="1"/>
-  <text x="36" y="602" class="mono blue" font-weight="700"># PR Follow-up Context: owner/project#142</text>
-  <text x="36" y="619" class="mono dim">- Status: ACTION_REQUIRED  |  Changed Files: src/oauth.ts (+14/-3), tests/oauth.test.ts (+28/-0)</text>
-  <text x="36" y="638" class="mono">
-    <tspan class="repo">### 1. @maintainer (comment)</tspan>
-    <tspan class="dim" dx="10">· bot noise stripped · auto-extracted anchor src/oauth.ts:206-210</tspan>
-  </text>
-  <text x="36" y="655" class="mono diffhdr">@@ -201,6 +201,9 @@ parseResourceMetadata()</text>
-  <text x="36" y="670" class="mono diffadd">+  const [word, afterWord] = readToken68(raw, i);</text>
-  <text x="36" y="685" class="mono text">&gt; Please consume a complete token68 including / and trailing padding (see src/oauth.ts:206-210).</text>
+      <text x="64" y="304" class="mono">
+        <tspan class="cyan">▸</tspan>
+        <tspan class="repo" dx="8">Single-PR flakes (2)</tspan>
+      </text>
+      <text x="80" y="327" class="mono">
+        <tspan class="tree">├─</tspan>
+        <tspan class="text" dx="8">owner/service</tspan>
+        <tspan class="text" x="224">#305</tspan><tspan class="green">*</tspan>
+        <tspan class="text" x="290">TestWorkerTimeout</tspan>
+        <tspan class="dim" x="546">· timeout</tspan>
+      </text>
+      <text x="80" y="349" class="mono">
+        <tspan class="tree">└─</tspan>
+        <tspan class="text" dx="8">owner/feed</tspan>
+        <tspan class="text" x="224">#7102</tspan>
+        <tspan class="text" x="290">TestEmbeddedFeedFresh</tspan>
+        <tspan class="dim" x="546">· upstream stale data</tspan>
+      </text>
+
+      <text x="64" y="388" class="mono">
+        <tspan class="green">*</tspan>
+        <tspan class="muted" dx="5">= approved PR (re-run CI safely) · also diagnoses CodeQL, Codecov &amp; Vercel</tspan>
+      </text>
+    </g>
+
+    <!-- SCENE 3: AGENT CONTEXT PACKER -->
+    <g class="scene s3">
+      <text x="52" y="98" class="mono">
+        <tspan class="prompt">$</tspan>
+        <tspan class="cmd" dx="8">gh prloop pack owner/project#142 | claude -p -</tspan>
+        <tspan class="comment" dx="14"># Agent-ready context</tspan>
+      </text>
+
+      <rect x="52" y="118" width="776" height="238" rx="10" fill="#121821" stroke="#263241" stroke-width="1"/>
+      <text x="72" y="145" class="mono blue"># PR Follow-up Context: owner/project#142</text>
+      <text x="72" y="168" class="mono dim">Status: ACTION_REQUIRED  ·  Changed: src/oauth.ts (+14/-3), oauth.test.ts (+28/-0)</text>
+
+      <text x="72" y="196" class="mono">
+        <tspan class="repo">### 1. @maintainer (comment)</tspan>
+        <tspan class="cyantxt" dx="12">· auto-extracted anchor src/oauth.ts:206-210</tspan>
+      </text>
+
+      <rect x="72" y="210" width="736" height="96" rx="7" fill="#0a0e14" stroke="#1e293b" stroke-width="1"/>
+      <text x="88" y="232" class="mono diffhdr">@@ -201,6 +201,9 @@ parseResourceMetadata()</text>
+      <text x="88" y="253" class="mono dim" xml:space="preserve">  const header = raw.trim();</text>
+      <text x="88" y="274" class="mono diffadd">+ const [word, next] = readToken68(header, i);</text>
+      <text x="88" y="295" class="mono diffadd">+ if (!word) break;</text>
+
+      <text x="72" y="335" class="mono text">&gt; "Please consume a complete token68 including / and trailing padding."</text>
+
+      <text x="64" y="388" class="mono">
+        <tspan class="green">✓</tspan>
+        <tspan class="muted" dx="6">18 bot comments stripped · ~340 tokens ready for Claude Code / Codex / Cursor</tspan>
+      </text>
+    </g>
+
+    <!-- Sleek bottom scene progress bar -->
+    <rect x="28" y="415" width="824" height="3" fill="#161b22"/>
+    <rect x="28" y="415" width="824" height="3" fill="url(#progGrad)" class="progress"/>
+  </g>
 </svg>
