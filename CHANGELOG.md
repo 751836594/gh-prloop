@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-21
+
 ### Added
 - Add `gh prloop doctor` (`--lang`, `--json`, `--no-color`) to inspect authentication source (without ever exposing secrets), GitHub GraphQL/REST rate limits, `config.json` validity, active/CI/expired local ack counts, and local state/cache footprint.
 - Include GitHub review/comment database IDs and permalinks in `gh prloop pack` feedback entries, and add `--copy` (zero-dependency cross-platform clipboard copy with byte/token summary) and `--json` (structured bundle including canonical Markdown) to `pack`.
@@ -146,7 +148,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/751836594/gh-prloop/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/751836594/gh-prloop/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/751836594/gh-prloop/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/751836594/gh-prloop/compare/v0.5.2...v0.6.0
