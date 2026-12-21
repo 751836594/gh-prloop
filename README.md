@@ -116,6 +116,7 @@ gh prloop pack owner/repo#123 --anchors=false                # Skip automatic fi
 ### 4. Acknowledge non-blocking maintainer notes locally
 ```bash
 gh prloop ack owner/repo#123                 # Hide from ACTION_REQUIRED until new human activity arrives
+gh prloop ack owner/repo#123 --note "Saturday merge" --until 3d  # Attach local note & auto-resurface after 3d
 gh prloop ack owner/repo#123 owner/repo#456  # Acknowledge multiple PRs in one command
 gh prloop ack                                # Acknowledge current git branch's PR
 gh prloop ack --list                         # List locally acknowledged PRs

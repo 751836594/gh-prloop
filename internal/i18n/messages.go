@@ -2,6 +2,7 @@ package i18n
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/751836594/gh-prloop/internal/triage"
 )
@@ -724,10 +725,48 @@ func (b Bundle) AckMissing(ref string) string {
 
 // AckSaved returns the confirmation message for `ack <ref>`.
 func (b Bundle) AckSaved(ref, ts string) string {
+	return b.AckSavedWithMeta(ref, ts, "", "")
+}
+
+// AckSavedWithMeta returns the confirmation message for `ack <ref>` including optional expiry and note.
+func (b Bundle) AckSavedWithMeta(ref, ts, untilStr, note string) string {
+	var details string
 	if b.IsZH() {
-		return fmt.Sprintf("已在本地确认 %s（时间 %s，有新动态时将自动恢复提醒）。", ref, ts)
+		details = fmt.Sprintf("时间 %s", ts)
+		if untilStr != "" {
+			details += fmt.Sprintf("，到期 %s 自动恢复", untilStr)
+		} else {
+			details += "，有新动态时将自动恢复提醒"
+		}
+		if note != "" {
+			details += fmt.Sprintf("，备注: %q", note)
+		}
+		return fmt.Sprintf("已在本地确认 %s（%s）。", ref, details)
 	}
-	return fmt.Sprintf("Acknowledged %s locally at %s (will resurface on new activity).", ref, ts)
+	details = fmt.Sprintf("at %s", ts)
+	if untilStr != "" {
+		details += fmt.Sprintf(", resurfaces at %s", untilStr)
+	} else {
+		details += ", will resurface on new activity"
+	}
+	if note != "" {
+		details += fmt.Sprintf(", note: %q", note)
+	}
+	return fmt.Sprintf("Acknowledged %s locally (%s).", ref, details)
+}
+
+// AckUntilStatus formats the remaining duration or expired badge for `ack --list`.
+func (b Bundle) AckUntilStatus(remaining time.Duration, expired bool) string {
+	if expired {
+		if b.IsZH() {
+			return "已到期"
+		}
+		return "expired"
+	}
+	if b.IsZH() {
+		return "剩余 " + b.FormatDuration(remaining)
+	}
+	return "expires in " + b.FormatDuration(remaining)
 }
 
 // AckListHeader returns the header metadata for `ack --list`.

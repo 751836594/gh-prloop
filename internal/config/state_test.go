@@ -115,3 +115,57 @@ func TestLoadStateErrors(t *testing.T) {
 		t.Fatal("expected error for empty config dir")
 	}
 }
+
+func TestParseUntil(t *testing.T) {
+	now := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	cases := []struct {
+		raw  string
+		want time.Time
+	}{
+		{"3d", now.Add(72 * time.Hour)},
+		{"1w2d", now.Add(9 * 24 * time.Hour)},
+		{"12h", now.Add(12 * time.Hour)},
+		{"2026-12-27", time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)},
+		{"2026-12-27T12:00:00Z", time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)},
+	}
+	for _, tc := range cases {
+		got, err := ParseUntil(tc.raw, now)
+		if err != nil || !got.Equal(tc.want) {
+			t.Errorf("ParseUntil(%q) = (%v, %v), want %v", tc.raw, got, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"0d", "-2h", "2026-12-20", "2026-12-21T08:00:00Z", "abc", "3x"} {
+		if _, err := ParseUntil(bad, now); err == nil {
+			t.Errorf("expected error for ParseUntil(%q)", bad)
+		}
+	}
+}
+
+func TestAckMetaStatePersistence(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	st := State{}
+	st.SetAckWithMeta("Owner/Repo#1", now, "Saturday merge", now.Add(72*time.Hour))
+	st.SetAckWithMeta("Owner/Repo#2", now, "short", now.Add(time.Hour))
+	if err := SaveState(dir, st); err != nil {
+		t.Fatalf("SaveState: %v", err)
+	}
+	loaded, err := LoadState(dir)
+	if err != nil {
+		t.Fatalf("LoadState: %v", err)
+	}
+	if loaded.AckNote("owner/repo#1") != "Saturday merge" {
+		t.Fatalf("AckNote = %q", loaded.AckNote("owner/repo#1"))
+	}
+	later := now.Add(2 * time.Hour)
+	if active := loaded.ActiveAcks(later); len(active) != 1 || active["owner/repo#1"].IsZero() {
+		t.Fatalf("expected #2 expired and #1 active: %+v", active)
+	}
+	if !loaded.IsAckExpired("owner/repo#2", later) {
+		t.Fatal("expected #2 expired")
+	}
+	loaded.DeleteAck("owner/repo#1")
+	if loaded.AckNote("owner/repo#1") != "" {
+		t.Fatal("expected DeleteAck to remove AckMeta")
+	}
+}

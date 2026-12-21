@@ -116,6 +116,7 @@ gh prloop pack owner/repo#123 --anchors=false                # 关闭评论 file
 ### 4. 本地标记已读（忽略无需修改的维护者播报）
 ```bash
 gh prloop ack owner/repo#123                 # 标记已读，直到该 PR 有新的真人活动再重新浮出
+gh prloop ack owner/repo#123 --note "周六合并" --until 3d  # 附带本地备忘，并在 3 天后自动重新浮出提醒
 gh prloop ack owner/repo#123 owner/repo#456  # 一次批量标记多个 PR
 gh prloop ack                                # 标记当前 Git 分支对应的 PR
 gh prloop ack --list                         # 查看所有本地已读 PR

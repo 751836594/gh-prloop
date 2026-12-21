@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/751836594/gh-prloop/internal/config"
@@ -12,17 +13,38 @@ import (
 	"github.com/751836594/gh-prloop/internal/render"
 )
 
+type ackListJSONEntry struct {
+	AckedAt time.Time  `json:"ackedAt"`
+	Note    string     `json:"note,omitempty"`
+	Until   *time.Time `json:"until,omitempty"`
+	Expired bool       `json:"expired,omitempty"`
+}
+
 func (a *app) runAck(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("ack", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
 	undo := fs.Bool("undo", false, "Remove the local acknowledgment for the given PR")
 	list := fs.Bool("list", false, "List all locally acknowledged PRs")
 	clearAll := fs.Bool("clear", false, "Clear all locally acknowledged PRs")
+	note := fs.String("note", "", "Optional local note explaining why this PR is acknowledged")
+	untilArg := fs.String("until", "", "Automatically resurface after duration or date (e.g. 3d, 12h, 1w, 2026-12-27)")
 	langFlag := fs.String("lang", "", "Output language (en, zh, auto)")
 	jsonOut := fs.Bool("json", false, "Output machine-readable JSON (with --list)")
 	noColor := fs.Bool("no-color", false, "Disable ANSI color output")
 	if handled, code := parseSubcommandFlags(fs, args, true); handled {
 		return code
+	}
+
+	hasMetaFlags := strings.TrimSpace(*note) != "" || strings.TrimSpace(*untilArg) != ""
+	if hasMetaFlags && (*undo || *list || *clearAll) {
+		a.errln("error: --note and --until cannot be combined with --undo, --list, or --clear")
+		return 2
+	}
+
+	untilTime, err := config.ParseUntil(*untilArg, a.now().UTC())
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 2
 	}
 
 	tr, langCode := a.resolveLang(*langFlag, a.loadConfig())
@@ -43,7 +65,7 @@ func (a *app) runAck(ctx context.Context, args []string) int {
 	case *clearAll:
 		return a.runAckClear(dir, fs.NArg(), st, tr)
 	default:
-		return a.runAckToggle(ctx, dir, fs.Args(), *undo, st, tr)
+		return a.runAckToggle(ctx, dir, fs.Args(), *undo, strings.TrimSpace(*note), untilTime, st, tr)
 	}
 }
 
@@ -57,8 +79,9 @@ func (a *app) runAckList(dir string, extraArgs int, jsonOut bool, style render.S
 		a.errf("error loading state: %v\n", err)
 		return 1
 	}
+	now := a.now().UTC()
 	if jsonOut {
-		return a.writeJSON(st.Acks)
+		return a.writeJSON(buildAckJSONMap(st, now))
 	}
 	if len(st.Acks) == 0 {
 		a.outln("  " + style.Dim(tr.AckEmpty()))
@@ -82,10 +105,41 @@ func (a *app) runAckList(dir string, extraArgs int, jsonOut bool, style render.S
 		a.outf("  %s %s  %s\n",
 			style.Dim(branch),
 			style.Bold(render.PadRight(k, keyW)),
-			style.Dim(tsLabel+" "+st.Acks[k].UTC().Format("2006-01-02 15:04 UTC")),
+			formatAckListMeta(style, tr, tsLabel, st.Acks[k], st.AckMeta[k], now),
 		)
 	}
 	return 0
+}
+
+func buildAckJSONMap(st config.State, now time.Time) map[string]ackListJSONEntry {
+	out := make(map[string]ackListJSONEntry, len(st.Acks))
+	for k, ts := range st.Acks {
+		meta := st.AckMeta[k]
+		out[k] = ackListJSONEntry{
+			AckedAt: ts,
+			Note:    meta.Note,
+			Until:   meta.Until,
+			Expired: st.IsAckExpired(k, now),
+		}
+	}
+	return out
+}
+
+func formatAckListMeta(style render.Style, tr i18n.Bundle, tsLabel string, ackedAt time.Time, meta config.AckMeta, now time.Time) string {
+	parts := []string{style.Dim(tsLabel + " " + ackedAt.UTC().Format("2006-01-02 15:04 UTC"))}
+	if meta.Until != nil && !meta.Until.IsZero() {
+		expired := !now.Before(meta.Until.UTC())
+		status := tr.AckUntilStatus(meta.Until.UTC().Sub(now), expired)
+		if expired {
+			parts = append(parts, style.Yellow(status))
+		} else {
+			parts = append(parts, style.Cyan(status))
+		}
+	}
+	if meta.Note != "" {
+		parts = append(parts, style.Dim("\""+render.TruncateWidth(meta.Note, 48)+"\""))
+	}
+	return strings.Join(parts, style.Dim("  ·  "))
 }
 
 func (a *app) runAckClear(dir string, extraArgs int, style render.Style, tr i18n.Bundle) int {
@@ -108,7 +162,7 @@ func (a *app) runAckClear(dir string, extraArgs int, style render.Style, tr i18n
 	return 0
 }
 
-func (a *app) runAckToggle(ctx context.Context, dir string, args []string, undo bool, style render.Style, tr i18n.Bundle) int {
+func (a *app) runAckToggle(ctx context.Context, dir string, args []string, undo bool, note string, until time.Time, style render.Style, tr i18n.Bundle) int {
 	refs, code := a.resolveAckRefs(ctx, args)
 	if code != 0 {
 		return code
@@ -122,7 +176,7 @@ func (a *app) runAckToggle(ctx context.Context, dir string, args []string, undo 
 	if undo {
 		return a.applyAckUndo(dir, st, refs, style, tr)
 	}
-	return a.applyAckSet(dir, st, refs, style, tr)
+	return a.applyAckSet(dir, st, refs, note, until, style, tr)
 }
 
 func (a *app) applyAckUndo(dir string, st config.State, refs []github.PRRef, style render.Style, tr i18n.Bundle) int {
@@ -150,19 +204,23 @@ func (a *app) applyAckUndo(dir string, st config.State, refs []github.PRRef, sty
 	return 0
 }
 
-func (a *app) applyAckSet(dir string, st config.State, refs []github.PRRef, style render.Style, tr i18n.Bundle) int {
+func (a *app) applyAckSet(dir string, st config.State, refs []github.PRRef, note string, until time.Time, style render.Style, tr i18n.Bundle) int {
 	now := a.now().UTC()
 	for _, ref := range refs {
 		key := config.AckKey(ref.Owner+"/"+ref.Repo, ref.Number)
-		st.SetAck(key, now)
+		st.SetAckWithMeta(key, now, note, until)
 	}
 	if err := config.SaveState(dir, st); err != nil {
 		a.errf("error saving state: %v\n", err)
 		return 1
 	}
 	ts := now.Format(time.RFC3339)
+	untilStr := ""
+	if !until.IsZero() {
+		untilStr = until.UTC().Format("2006-01-02 15:04 UTC")
+	}
 	for _, ref := range refs {
-		a.outln(style.Green("✓ " + tr.AckSaved(ref.String(), ts)))
+		a.outln(style.Green("✓ " + tr.AckSavedWithMeta(ref.String(), ts, untilStr, note)))
 	}
 	return 0
 }

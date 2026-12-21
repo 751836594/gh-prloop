@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Add `--note` and `--until` (durations like `3d`, `12h`, `1w`, or dates like `2026-12-27`) to `gh prloop ack` so local acknowledgments can store context notes and automatically resurface when expired, with notes and expiry status surfaced in `ack --list`, `ack --list --json`, and `inbox --all`.
 - Add reviewer perspective to `gh prloop pack --role reviewer` (outputs `# PR Review Context`, author metadata, bounded `## PR Description`, total diff volume summary, default-on filtered diff unless `--diff=false`, and a structured `## Review Checklist` for AI-assisted code review).
 
 ### Changed
