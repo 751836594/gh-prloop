@@ -292,3 +292,64 @@ func translateZHCIReason(r string, compact bool) string {
 	}
 	return r
 }
+
+// VerboseEventHeader formats the per-comment metadata tag shown in `inbox --verbose`,
+// localizing the event kind, attaching path/line and UTC timestamp, and marking the
+// latest entry when multiple unaddressed comments exist on the same PR.
+func (b Bundle) VerboseEventHeader(ev triage.HumanEvent, idx, total int) string {
+	kind := b.localizeEventKind(ev.Kind)
+	var parts []string
+	head := "@" + ev.Author + " " + kind
+	if !b.IsZH() && ev.Path != "" {
+		head += " on " + formatEventPathLine(ev)
+	}
+	parts = append(parts, head)
+	if b.IsZH() && ev.Path != "" {
+		parts = append(parts, formatEventPathLine(ev))
+	}
+	if !ev.Time.IsZero() {
+		parts = append(parts, ev.Time.UTC().Format("2006-01-02 15:04 UTC"))
+	}
+	if total >= 2 {
+		parts = append(parts, b.formatEventPosition(idx, total))
+	}
+	return "[" + strings.Join(parts, " · ") + "]"
+}
+
+func (b Bundle) formatEventPosition(idx, total int) string {
+	pos := fmt.Sprintf("%d/%d", idx+1, total)
+	if idx != total-1 {
+		return pos
+	}
+	if b.IsZH() {
+		return pos + " 最新"
+	}
+	return pos + " latest"
+}
+
+func (b Bundle) localizeEventKind(kind string) string {
+	if !b.IsZH() {
+		return kind
+	}
+	switch kind {
+	case "comment":
+		return "评论"
+	case "thread":
+		return "行内评论"
+	case "review:CHANGES_REQUESTED":
+		return "要求修改"
+	case "review:COMMENTED":
+		return "评审评论"
+	case "review:APPROVED":
+		return "批准评审"
+	default:
+		return kind
+	}
+}
+
+func formatEventPathLine(ev triage.HumanEvent) string {
+	if ev.Line > 0 {
+		return fmt.Sprintf("%s:%d", ev.Path, ev.Line)
+	}
+	return ev.Path
+}

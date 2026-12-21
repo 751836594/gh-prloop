@@ -265,3 +265,26 @@ func TestLocalizedReasons(t *testing.T) {
 		t.Fatalf("ZH canceled err = %q", got)
 	}
 }
+
+func TestVerboseEventHeader(t *testing.T) {
+	zh := For(LangZH)
+	en := For(LangEN)
+	ts := time.Date(2026, 12, 19, 11, 1, 0, 0, time.UTC)
+
+	ev := triage.HumanEvent{Author: "maint", Kind: "thread", Path: "pkg/a.go", Line: 42, Time: ts}
+	if got := zh.VerboseEventHeader(ev, 1, 2); got != "[@maint 行内评论 · pkg/a.go:42 · 2026-12-19 11:01 UTC · 2/2 最新]" {
+		t.Fatalf("ZH verbose header = %q", got)
+	}
+	if got := en.VerboseEventHeader(ev, 1, 2); got != "[@maint thread on pkg/a.go:42 · 2026-12-19 11:01 UTC · 2/2 latest]" {
+		t.Fatalf("EN verbose header = %q", got)
+	}
+	single := triage.HumanEvent{Author: "bob", Kind: "comment", Time: ts}
+	if got := zh.VerboseEventHeader(single, 0, 1); got != "[@bob 评论 · 2026-12-19 11:01 UTC]" {
+		t.Fatalf("ZH single verbose header = %q", got)
+	}
+	for _, k := range []string{"review:CHANGES_REQUESTED", "review:COMMENTED", "review:APPROVED", "custom"} {
+		if zh.localizeEventKind(k) == "" {
+			t.Errorf("empty kind for %q", k)
+		}
+	}
+}
