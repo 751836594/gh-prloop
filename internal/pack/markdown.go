@@ -9,11 +9,12 @@ import (
 )
 
 type Options struct {
-	IncludeDiff  bool
-	DiffText     string
-	MaxDiffLines int
-	FileFilters  []string
-	Diagnoses    []triage.JobDiagnosis
+	IncludeDiff    bool
+	DiffText       string
+	MaxDiffLines   int
+	FileFilters    []string
+	DisableAnchors bool
+	Diagnoses      []triage.JobDiagnosis
 }
 
 // RenderMarkdown produces a token-efficient, coding-agent-ready Markdown prompt bundle.
@@ -26,9 +27,13 @@ func RenderMarkdown(item triage.TriagedPR, opts Options) string {
 	if hasDiff {
 		diffStats = parseDiffFileStats(opts.DiffText)
 	}
+	anchorDiff := ""
+	if !opts.DisableAnchors {
+		anchorDiff = opts.DiffText
+	}
 	writeHeader(&b, item)
 	writeChangedFiles(&b, item.PR.ChangedFiles, diffStats)
-	writeFeedback(&b, item.UnaddressedFeedback)
+	writeFeedback(&b, item.UnaddressedFeedback, item.PR.ChangedFiles, anchorDiff)
 	writeCIDiagnosis(&b, opts.Diagnoses, item.FailingChecks)
 	if hasDiff {
 		writeDiff(&b, opts.DiffText, opts.MaxDiffLines, opts.FileFilters)
@@ -75,7 +80,7 @@ func writeChangedFiles(b *strings.Builder, files []string, stats map[string]diff
 	b.WriteString("\n")
 }
 
-func writeFeedback(b *strings.Builder, events []triage.HumanEvent) {
+func writeFeedback(b *strings.Builder, events []triage.HumanEvent, changedFiles []string, anchorDiff string) {
 	if len(events) == 0 {
 		return
 	}
@@ -89,6 +94,20 @@ func writeFeedback(b *strings.Builder, events []triage.HumanEvent) {
 			b.WriteString("\n```\n\n")
 		}
 		fmt.Fprintf(b, "%s\n\n", ev.Body)
+		writeEventAnchorSnippets(b, ev, changedFiles, anchorDiff)
+	}
+}
+
+func writeEventAnchorSnippets(b *strings.Builder, ev triage.HumanEvent, changedFiles []string, anchorDiff string) {
+	if strings.TrimSpace(anchorDiff) == "" {
+		return
+	}
+	for _, anchor := range ExtractEventAnchors(ev, changedFiles) {
+		snippet := ExtractAnchorDiffSnippet(anchorDiff, anchor)
+		if snippet == "" {
+			continue
+		}
+		fmt.Fprintf(b, "> Referenced diff context (`%s`):\n\n```diff\n%s\n```\n\n", anchor.Label(), snippet)
 	}
 }
 
