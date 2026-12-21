@@ -42,6 +42,7 @@ Use targeted flags when the user mentions a specific repo, bucket, has a large P
 ```bash
 gh prloop inbox --role reviewer --verbose         # Reviewer/maintainer mode: triage review-requested:@me PRs
 gh prloop inbox --changes                         # Show changes since the previous snapshot (merged, feedback, conflicts)
+gh prloop inbox --format md                       # Export paste-ready Markdown status summary (supports --changes and --lang zh)
 gh prloop inbox --repo owner/a,owner/b --verbose  # Fast server-side multi-repo GitHub search
 gh prloop inbox --cache 60s --verbose             # Reuse local PR snapshot across consecutive bucket checks
 gh prloop inbox --limit 50 --verbose              # Fast triage of the 50 most recently updated PRs

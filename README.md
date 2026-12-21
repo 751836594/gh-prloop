@@ -44,6 +44,8 @@ Authentication uses `GH_TOKEN`, `GITHUB_TOKEN`, or automatically falls back to y
 gh prloop                    # Show only actionable PRs + approved-with-CI-fail warnings
 gh prloop inbox --role reviewer  # Reviewer/maintainer mode: triage PRs requesting your review
 gh prloop inbox --changes    # Show changes since the previous snapshot (merged, new feedback, conflicts, CI)
+gh prloop inbox --format md  # Export a paste-ready Markdown summary for standups or weekly reports
+gh prloop inbox --changes --format md  # Export an incremental Markdown progress report (merged, feedback, queue)
 gh prloop inbox --all        # Show every bucket including waiting/approved PRs
 gh prloop inbox --verbose    # Show full unaddressed feedback bodies for ACTION_REQUIRED PRs
 gh prloop inbox --no-drafts --bucket ACTION_REQUIRED,CI_FAILED
@@ -139,7 +141,7 @@ gh prloop stats
 gh prloop stats --json
 ```
 
-Run `gh prloop <command> --help` to see all flags (`--lang`, `--role`, `--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--anchors=false`, `--file`, `--max-diff-lines`, `--note`, `--until`, `--interval`, `--count`, `--notify`, etc.).
+Run `gh prloop <command> --help` to see all flags (`--lang`, `--role`, `--format`, `--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--anchors=false`, `--file`, `--max-diff-lines`, `--note`, `--until`, `--interval`, `--count`, `--notify`, etc.).
 
 ### Language selection (`en` / `zh` / `auto`)
 Switch terminal output between English (default) and Simplified Chinese using `--lang`, the `GH_PRLOOP_LANG` environment variable, or `"lang"` in `config.json` (priority: `--lang` > `GH_PRLOOP_LANG` > `config.json` > `en`):

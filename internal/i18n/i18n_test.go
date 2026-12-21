@@ -192,6 +192,13 @@ func TestBilingualMessagesAndFormatters(t *testing.T) {
 		_ = b.WatchBaselineWaiting(10)
 		_ = b.WatchQuietStart(10)
 		_ = b.WatchNotifyTitle()
+		_ = b.Markdown()
+		_ = b.InboxMarkdownTitle(triage.RoleAuthor, "me")
+		_ = b.InboxMarkdownTitle(triage.RoleReviewer, "me")
+		_ = b.ChangesMarkdownTitle(triage.RoleAuthor, "me")
+		_ = b.ChangesMarkdownTitle(triage.RoleReviewer, "me")
+		now := time.Date(2026, 12, 21, 5, 0, 0, 0, time.UTC)
+		_ = b.ChangesMarkdownWindow(now.Add(-time.Hour), now, b.FormatDuration(time.Hour))
 	}
 }
 

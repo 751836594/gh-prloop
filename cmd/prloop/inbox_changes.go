@@ -27,7 +27,8 @@ func (a *app) runInboxChanges(
 	fetched inboxFetchResult,
 	triaged []triage.TriagedPR,
 	bucketFilter map[triage.Bucket]struct{},
-	jsonOut, noColor bool,
+	format inboxFormat,
+	noColor bool,
 	tr i18n.Bundle,
 ) int {
 	dir, err := a.resolveConfigDir()
@@ -37,11 +38,16 @@ func (a *app) runInboxChanges(
 	}
 
 	delta := a.computeAndSaveDelta(ctx, dir, role, repoFilter, limit, fetched.viewer, triaged, bucketFilter)
-	if jsonOut {
+	switch format {
+	case inboxFormatJSON:
 		return a.writeJSON(delta)
+	case inboxFormatMarkdown:
+		a.renderInboxDeltaMarkdown(role, fetched.viewer, delta, triaged, fetched.fromCache, fetched.cacheAge, tr)
+		return 0
+	default:
+		a.renderInboxDelta(tr.ChangesTitle(role), fetched.viewer, delta, fetched.fromCache, fetched.cacheAge, render.NewStyleFor(a.stdout, noColor), tr)
+		return 0
 	}
-	a.renderInboxDelta(tr.ChangesTitle(role), fetched.viewer, delta, fetched.fromCache, fetched.cacheAge, render.NewStyleFor(a.stdout, noColor), tr)
-	return 0
 }
 
 func (a *app) computeAndSaveDelta(
