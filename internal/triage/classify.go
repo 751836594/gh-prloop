@@ -3,6 +3,7 @@ package triage
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -129,6 +130,12 @@ func (tl prTimeline) effectiveApproval(reviewDecision string) (bool, time.Time) 
 
 // Classify analyzes a PR's human interaction timeline, conflicts, review decision, and CI state.
 func Classify(pr github.PullRequest, selfLogin string, filter *BotFilter) TriagedPR {
+	return ClassifyWithAck(pr, selfLogin, filter, time.Time{})
+}
+
+// ClassifyWithAck classifies a PR while optionally applying a local acknowledgment timestamp.
+// Human comments/reviews at or before ackAt are treated as acknowledged until newer activity arrives.
+func ClassifyWithAck(pr github.PullRequest, selfLogin string, filter *BotFilter, ackAt time.Time) TriagedPR {
 	if filter == nil {
 		filter = NewBotFilter(false, nil)
 	}
@@ -137,6 +144,10 @@ func Classify(pr github.PullRequest, selfLogin string, filter *BotFilter) Triage
 	}
 
 	tl := collectTimeline(pr, selfLogin, filter)
+	ackedLocally := !ackAt.IsZero() && ackAt.After(tl.lastSelf)
+	if !ackAt.IsZero() {
+		tl.bumpSelf(ackAt)
+	}
 	approved, lastApproval := tl.effectiveApproval(pr.ReviewDecision)
 	unaddressed := filterUnaddressed(tl, approved, lastApproval)
 	failing := failingCheckNames(pr.Checks)
@@ -154,7 +165,7 @@ func Classify(pr github.PullRequest, selfLogin string, filter *BotFilter) Triage
 		res.LastHumanBy = last.Author
 	}
 
-	res.Bucket, res.Reason = decideBucket(pr, approved, res.LastHumanBy, len(tl.allHumans) > 0, unaddressed, failing)
+	res.Bucket, res.Reason = decideBucket(pr, approved, ackedLocally, res.LastHumanBy, len(tl.allHumans) > 0, unaddressed, failing)
 	return res
 }
 
@@ -318,6 +329,7 @@ func failingCheckNames(checks []github.CheckContext) []string {
 func decideBucket(
 	pr github.PullRequest,
 	approved bool,
+	ackedLocally bool,
 	lastHumanBy string,
 	hasHumanHistory bool,
 	unaddressed []HumanEvent,
@@ -341,6 +353,9 @@ func decideBucket(
 	case approved:
 		return BucketApproved, "approved and ready to merge"
 	case hasHumanHistory:
+		if ackedLocally {
+			return BucketAwaitingReReview, fmt.Sprintf("acknowledged locally after @%s; waiting for new activity", lastHumanBy)
+		}
 		if pr.ReviewDecision == "CHANGES_REQUESTED" {
 			return BucketAwaitingReReview, fmt.Sprintf("changes addressed after @%s; awaiting re-review", lastHumanBy)
 		}
@@ -391,9 +406,14 @@ func isBotCommandComment(body string) bool {
 
 // TriageAll classifies and sorts PRs by priority bucket, then most recently updated.
 func TriageAll(prs []github.PullRequest, selfLogin string, filter *BotFilter) []TriagedPR {
+	return TriageAllWithAcks(prs, selfLogin, filter, nil)
+}
+
+// TriageAllWithAcks classifies and sorts PRs while applying local ack timestamps keyed by "owner/repo#number".
+func TriageAllWithAcks(prs []github.PullRequest, selfLogin string, filter *BotFilter, acks map[string]time.Time) []TriagedPR {
 	out := make([]TriagedPR, 0, len(prs))
 	for _, pr := range prs {
-		out = append(out, Classify(pr, selfLogin, filter))
+		out = append(out, ClassifyWithAck(pr, selfLogin, filter, lookupAck(acks, pr)))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		oi, oj := BucketOrder(out[i].Bucket), BucketOrder(out[j].Bucket)
@@ -403,4 +423,15 @@ func TriageAll(prs []github.PullRequest, selfLogin string, filter *BotFilter) []
 		return out[i].PR.UpdatedAt.After(out[j].PR.UpdatedAt)
 	})
 	return out
+}
+
+func lookupAck(acks map[string]time.Time, pr github.PullRequest) time.Time {
+	if len(acks) == 0 {
+		return time.Time{}
+	}
+	key := strings.ToLower(pr.Repo) + "#" + strconv.Itoa(pr.Number)
+	if t, ok := acks[key]; ok {
+		return t
+	}
+	return acks[pr.Repo+"#"+strconv.Itoa(pr.Number)]
 }

@@ -5,9 +5,16 @@ import (
 	"flag"
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/751836594/gh-prloop/internal/config"
 	"github.com/751836594/gh-prloop/internal/render"
 	"github.com/751836594/gh-prloop/internal/triage"
+)
+
+const (
+	verboseFeedbackMaxLines = 6
+	verboseFeedbackMaxRunes = 480
 )
 
 func (a *app) runInbox(ctx context.Context, args []string) int {
@@ -16,6 +23,8 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 	repoFilter := fs.String("repo", "", "Filter to a single repository (owner/repo)")
 	limit := fs.Int("limit", 0, "Max open PRs to fetch (0 = all)")
 	showAll := fs.Bool("all", false, "Show all buckets (default shows actionable + approved-with-CI-fail)")
+	verbose := fs.Bool("verbose", false, "Show full unaddressed feedback bodies for ACTION_REQUIRED PRs")
+	noAcks := fs.Bool("no-acks", false, "Ignore local acknowledgments saved by `gh prloop ack`")
 	includeBots := fs.Bool("include-bots", false, "Do not filter out automated bot comments/reviews")
 	extraBots := fs.String("ignore-bots", "", "Comma-separated extra bot logins to ignore")
 	jsonOut := fs.Bool("json", false, "Output machine-readable JSON")
@@ -45,17 +54,38 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		return 1
 	}
 
+	var acks map[string]time.Time
+	if !*noAcks {
+		acks = a.loadAcks()
+	}
+
 	filter := triage.NewBotFilter(*includeBots, splitCSV(*extraBots))
-	triaged := triage.TriageAll(prs, viewer, filter)
+	triaged := triage.TriageAllWithAcks(prs, viewer, filter, acks)
 	if *jsonOut {
 		return a.writeJSON(triaged)
 	}
 
-	a.renderInbox(viewer, triaged, *showAll, render.NewStyleFor(a.stdout, *noColor))
+	a.renderInbox(viewer, triaged, *showAll, *verbose, render.NewStyleFor(a.stdout, *noColor))
 	return 0
 }
 
-func (a *app) renderInbox(viewer string, triaged []triage.TriagedPR, showAll bool, st render.Style) {
+func (a *app) loadAcks() map[string]time.Time {
+	if a.configDir == nil {
+		return nil
+	}
+	dir, err := a.configDir()
+	if err != nil || dir == "" {
+		return nil
+	}
+	st, err := config.LoadState(dir)
+	if err != nil {
+		a.errf("warning: could not load local ack state: %v\n", err)
+		return nil
+	}
+	return st.Acks
+}
+
+func (a *app) renderInbox(viewer string, triaged []triage.TriagedPR, showAll, verbose bool, st render.Style) {
 	counts := map[triage.Bucket]int{}
 	grouped := map[triage.Bucket][]triage.TriagedPR{}
 	for _, item := range triaged {
@@ -83,7 +113,7 @@ func (a *app) renderInbox(viewer string, triaged []triage.TriagedPR, showAll boo
 		a.outf("%s (%d)\n", formatBucketHeader(st, b), len(items))
 		for _, item := range items {
 			shown++
-			a.renderInboxItem(b, item, st)
+			a.renderInboxItem(b, item, verbose, st)
 		}
 		a.outln()
 	}
@@ -91,16 +121,60 @@ func (a *app) renderInbox(viewer string, triaged []triage.TriagedPR, showAll boo
 	a.renderInboxFooter(shown, len(triaged), showAll, st)
 }
 
-func (a *app) renderInboxItem(b triage.Bucket, item triage.TriagedPR, st render.Style) {
+func (a *app) renderInboxItem(b triage.Bucket, item triage.TriagedPR, verbose bool, st render.Style) {
 	pr := item.PR
 	a.outf("  %-42s  %s\n",
 		st.Bold(fmt.Sprintf("%s#%d", pr.Repo, pr.Number)),
 		render.Truncate(pr.Title, 78))
 	a.outf("    %s  %s\n", st.Dim("↳ "+item.Reason), st.Dim(pr.URL))
-	if b == triage.BucketActionRequired && len(item.UnaddressedFeedback) > 0 {
-		latest := item.UnaddressedFeedback[len(item.UnaddressedFeedback)-1]
-		a.outf("    %s\n", st.Dim("  \""+render.Truncate(latest.Body, 110)+"\""))
+	if b != triage.BucketActionRequired || len(item.UnaddressedFeedback) == 0 {
+		return
 	}
+	if verbose {
+		a.renderVerboseFeedback(item.UnaddressedFeedback, st)
+		return
+	}
+	latest := item.UnaddressedFeedback[len(item.UnaddressedFeedback)-1]
+	a.outf("    %s\n", st.Dim("  \""+render.Truncate(latest.Body, 110)+"\""))
+}
+
+func (a *app) renderVerboseFeedback(events []triage.HumanEvent, st render.Style) {
+	for _, ev := range events {
+		loc := ""
+		if ev.Path != "" {
+			loc = " on " + ev.Path
+		}
+		a.outf("      %s\n", st.Dim(fmt.Sprintf("[@%s %s%s]", ev.Author, ev.Kind, loc)))
+		for _, line := range formatVerboseLines(ev.Body, verboseFeedbackMaxLines, verboseFeedbackMaxRunes) {
+			a.outf("        %s\n", line)
+		}
+	}
+}
+
+func formatVerboseLines(body string, maxLines, maxRunes int) []string {
+	r := []rune(strings.TrimSpace(body))
+	truncated := false
+	if maxRunes > 0 && len(r) > maxRunes {
+		r = r[:maxRunes]
+		truncated = true
+	}
+	rawLines := strings.Split(string(r), "\n")
+	var out []string
+	for _, line := range rawLines {
+		s := strings.TrimSpace(line)
+		if s == "" {
+			continue
+		}
+		if len(out) >= maxLines {
+			truncated = true
+			break
+		}
+		out = append(out, s)
+	}
+	if truncated && len(out) > 0 {
+		out[len(out)-1] += "…"
+	}
+	return out
 }
 
 func (a *app) renderInboxFooter(shown, total int, showAll bool, st render.Style) {
