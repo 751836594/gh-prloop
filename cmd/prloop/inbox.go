@@ -31,13 +31,14 @@ var allBucketsOrdered = []triage.Bucket{
 func (a *app) runInbox(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("inbox", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
-	repoFilter := fs.String("repo", "", "Filter to a single repository (owner/repo)")
+	repoFilter := fs.String("repo", "", "Filter to one or more repositories (comma-separated owner/repo)")
 	limit := fs.Int("limit", 0, "Max open PRs to fetch (0 = all)")
 	showAll := fs.Bool("all", false, "Show all buckets (default shows actionable + approved-with-CI-fail)")
 	bucketArg := fs.String("bucket", "", "Comma-separated buckets to show (e.g. ACTION_REQUIRED,CI_FAILED)")
 	noDrafts := fs.Bool("no-drafts", false, "Exclude draft PRs from inbox results")
 	verbose := fs.Bool("verbose", false, "Show full unaddressed feedback bodies for ACTION_REQUIRED PRs")
 	noAcks := fs.Bool("no-acks", false, "Ignore local acknowledgments saved by `gh prloop ack`")
+	cacheTTL := fs.Duration("cache", 0, "Reuse cached inbox snapshot newer than this duration (e.g. 60s; 0 disables)")
 	includeBots := fs.Bool("include-bots", false, "Do not filter out automated bot comments/reviews")
 	extraBots := fs.String("ignore-bots", "", "Comma-separated extra bot logins to ignore")
 	jsonOut := fs.Bool("json", false, "Output machine-readable JSON")
@@ -49,6 +50,10 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		a.errf("unexpected argument %q (use --repo owner/repo to filter)\n", fs.Arg(0))
 		return 2
 	}
+	if *cacheTTL < 0 {
+		a.errln("error: --cache must be >= 0")
+		return 2
+	}
 
 	bucketFilter, err := parseBucketFilter(*bucketArg)
 	if err != nil {
@@ -56,24 +61,18 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		return 2
 	}
 
-	svc, err := a.service(ctx)
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return 1
-	}
-
-	status := render.NewStatusLine(a.stderr)
-	status.Update("Fetching open PRs...")
-	viewer, prs, err := svc.ListOpenPRs(ctx, *repoFilter, *limit, func(loaded int) {
-		status.Update(fmt.Sprintf("Fetching open PRs... %d loaded", loaded))
-	})
-	status.Clear()
-	if err != nil {
-		a.errf("error fetching open PRs: %v\n", err)
-		return 1
-	}
-
 	cfg := a.loadConfig()
+	effectiveCacheTTL := cfg.CacheTTLDuration
+	if flagProvided(fs, "cache") {
+		effectiveCacheTTL = *cacheTTL
+	}
+
+	fetched, code := a.fetchInboxPRs(ctx, *repoFilter, *limit, effectiveCacheTTL)
+	if code != 0 {
+		return code
+	}
+
+	prs := fetched.prs
 	excludeDrafts := cfg.ExcludeDrafts
 	if flagProvided(fs, "no-drafts") {
 		excludeDrafts = *noDrafts
@@ -88,7 +87,7 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 	}
 
 	filter := triage.NewBotFilter(*includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(*extraBots)))
-	triaged := triage.TriageAllWithAcks(prs, viewer, filter, acks)
+	triaged := triage.TriageAllWithAcks(prs, fetched.viewer, filter, acks)
 	if *jsonOut {
 		if len(bucketFilter) > 0 {
 			triaged = filterTriagedByBuckets(triaged, bucketFilter)
@@ -96,8 +95,80 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		return a.writeJSON(triaged)
 	}
 
-	a.renderInbox(viewer, triaged, *showAll, *verbose, bucketFilter, render.NewStyleFor(a.stdout, *noColor))
+	a.renderInbox(fetched.viewer, triaged, *showAll, *verbose, fetched.fromCache, fetched.cacheAge, bucketFilter, render.NewStyleFor(a.stdout, *noColor))
 	return 0
+}
+
+type inboxFetchResult struct {
+	viewer    string
+	prs       []github.PullRequest
+	fromCache bool
+	cacheAge  time.Duration
+}
+
+func (a *app) fetchInboxPRs(ctx context.Context, repoFilter string, limit int, cacheTTL time.Duration) (res inboxFetchResult, exitCode int) {
+	cacheKey := config.InboxCacheKey(repoFilter, limit)
+	if cacheTTL > 0 {
+		if entry, ok := a.loadInboxCache(cacheKey, cacheTTL); ok {
+			return inboxFetchResult{
+				viewer:    entry.Viewer,
+				prs:       entry.PRs,
+				fromCache: true,
+				cacheAge:  a.now().UTC().Sub(entry.FetchedAt.UTC()),
+			}, 0
+		}
+	}
+
+	svc, err := a.service(ctx)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return inboxFetchResult{}, 1
+	}
+
+	status := render.NewStatusLine(a.stderr)
+	status.Update("Fetching open PRs...")
+	viewer, prs, err := svc.ListOpenPRs(ctx, repoFilter, limit, func(loaded int) {
+		status.Update(fmt.Sprintf("Fetching open PRs... %d loaded", loaded))
+	})
+	status.Clear()
+	if err != nil {
+		a.errf("error fetching open PRs: %v\n", err)
+		return inboxFetchResult{}, 1
+	}
+
+	if cacheTTL > 0 {
+		a.saveInboxCache(cacheKey, viewer, prs)
+	}
+	return inboxFetchResult{viewer: viewer, prs: prs}, 0
+}
+
+func (a *app) loadInboxCache(key string, ttl time.Duration) (config.InboxCacheEntry, bool) {
+	if a.configDir == nil {
+		return config.InboxCacheEntry{}, false
+	}
+	dir, err := a.configDir()
+	if err != nil || dir == "" {
+		return config.InboxCacheEntry{}, false
+	}
+	return config.LoadInboxCache(dir, key, ttl, a.now().UTC())
+}
+
+func (a *app) saveInboxCache(key, viewer string, prs []github.PullRequest) {
+	if a.configDir == nil {
+		return
+	}
+	dir, err := a.configDir()
+	if err != nil || dir == "" {
+		return
+	}
+	entry := config.InboxCacheEntry{
+		Viewer:    viewer,
+		PRs:       prs,
+		FetchedAt: a.now().UTC(),
+	}
+	if err := config.SaveInboxCache(dir, key, entry); err != nil {
+		a.errf("warning: could not save inbox cache: %v\n", err)
+	}
 }
 
 func (a *app) loadAcks() map[string]time.Time {
@@ -119,7 +190,8 @@ func (a *app) loadAcks() map[string]time.Time {
 func (a *app) renderInbox(
 	viewer string,
 	triaged []triage.TriagedPR,
-	showAll, verbose bool,
+	showAll, verbose, fromCache bool,
+	cacheAge time.Duration,
 	bucketFilter map[triage.Bucket]struct{},
 	st render.Style,
 ) {
@@ -134,7 +206,11 @@ func (a *app) renderInbox(
 		}
 	}
 
-	a.outf("%s  %s (%d open PRs)\n", st.Bold("gh-prloop inbox"), st.Dim("@"+viewer), len(triaged))
+	cacheNote := ""
+	if fromCache {
+		cacheNote = " " + st.Dim(fmt.Sprintf("[cached %s ago]", cacheAge.Round(time.Second)))
+	}
+	a.outf("%s  %s (%d open PRs)%s\n", st.Bold("gh-prloop inbox"), st.Dim("@"+viewer), len(triaged), cacheNote)
 	a.outf("  %s %d  |  %s %d  |  %s %d  |  %s %d  |  %s %d  |  %s %d  |  %s %d\n\n",
 		st.Red("ACTION_REQUIRED:"), counts[triage.BucketActionRequired],
 		st.Yellow("CONFLICTING:"), counts[triage.BucketConflicting],
@@ -220,16 +296,7 @@ func formatVerboseLines(body string, maxLines, maxRunes int) []string {
 
 func (a *app) renderInboxFooter(shown, total, ackedCount int, showAll, filtered bool, st render.Style) {
 	if shown == 0 {
-		if filtered {
-			a.outln(st.Dim("No PRs matched the selected --bucket filter."))
-			return
-		}
-		a.outln(st.Green("Inbox zero! No PRs require immediate action."))
-		if ackedCount > 0 {
-			a.outln(st.Dim(fmt.Sprintf("Tip: %d PR(s) locally acknowledged (pass --no-acks to include).", ackedCount)))
-		} else if !showAll && total > 0 {
-			a.outln(st.Dim("Tip: run `gh prloop inbox --all` to view approved and waiting PRs."))
-		}
+		a.renderEmptyInboxFooter(total, ackedCount, showAll, filtered, st)
 		return
 	}
 	if !showAll && !filtered && total > shown {
@@ -240,8 +307,23 @@ func (a *app) renderInboxFooter(shown, total, ackedCount int, showAll, filtered 
 		a.outln(st.Dim(fmt.Sprintf("(%d approved / awaiting-review PRs hidden; pass --all to view)", total-shown)))
 		return
 	}
-	if showAll && ackedCount > 0 {
+	if (showAll || filtered) && ackedCount > 0 {
 		a.outln(st.Dim(fmt.Sprintf("(%d PR(s) locally acknowledged; pass --no-acks to view unacked state)", ackedCount)))
+	}
+}
+
+func (a *app) renderEmptyInboxFooter(total, ackedCount int, showAll, filtered bool, st render.Style) {
+	if filtered {
+		a.outln(st.Dim("No PRs matched the selected --bucket filter."))
+	} else {
+		a.outln(st.Green("Inbox zero! No PRs require immediate action."))
+	}
+	if ackedCount > 0 {
+		a.outln(st.Dim(fmt.Sprintf("Tip: %d PR(s) locally acknowledged (pass --no-acks to include).", ackedCount)))
+		return
+	}
+	if !filtered && !showAll && total > 0 {
+		a.outln(st.Dim("Tip: run `gh prloop inbox --all` to view approved and waiting PRs."))
 	}
 }
 

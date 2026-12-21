@@ -16,17 +16,19 @@ import (
 )
 
 type fakeService struct {
-	viewer  string
-	openPRs []github.PullRequest
-	pr      github.PullRequest
-	jobLogs map[int64]string
-	diff    string
-	diffErr error
-	stats   github.UserStats
-	err     error
+	viewer    string
+	openPRs   []github.PullRequest
+	listCalls int
+	pr        github.PullRequest
+	jobLogs   map[int64]string
+	diff      string
+	diffErr   error
+	stats     github.UserStats
+	err       error
 }
 
 func (f *fakeService) ListOpenPRs(_ context.Context, _ string, _ int, onProgress func(int)) (string, []github.PullRequest, error) {
+	f.listCalls++
 	if f.err == nil && onProgress != nil {
 		onProgress(len(f.openPRs))
 	}
@@ -623,5 +625,79 @@ func TestAppStatsAndPullSharkProgress(t *testing.T) {
 	hErr := newTestHarness(nil, errors.New("no token"))
 	if code := hErr.app.run(context.Background(), []string{"stats"}); code != 1 || !strings.Contains(hErr.stderr.String(), "no token") {
 		t.Fatalf("expected exit code 1, got %d err=%q", code, hErr.stderr.String())
+	}
+}
+
+func TestAppInboxBucketAckFooterAndCache(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	now := t0.Add(2 * time.Hour)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"cacheTTL":"60s"}`), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	svc := &fakeService{
+		viewer: "me",
+		openPRs: []github.PullRequest{
+			{
+				Repo: "org/one", Number: 1, Title: "action PR", URL: "https://github.com/org/one/pull/1",
+				Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0,
+				Comments: []github.Comment{{Author: &github.Author{Login: "maint", TypeName: "User"}, CreatedAt: t0.Add(time.Hour), Body: "please update"}},
+			},
+			{
+				Repo: "org/two", Number: 2, Title: "non-blocking note", URL: "https://github.com/org/two/pull/2",
+				Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0,
+				Comments: []github.Comment{{Author: &github.Author{Login: "maint", TypeName: "User"}, CreatedAt: t0.Add(time.Hour), Body: "queued for merge"}},
+			},
+		},
+	}
+
+	h := newTestHarness(svc, nil)
+	h.app.configDir = func() (string, error) { return dir, nil }
+	h.app.now = func() time.Time { return now }
+
+	// Ack PR #2 locally.
+	if code := h.app.run(context.Background(), []string{"ack", "org/two#2"}); code != 0 {
+		t.Fatalf("ack code=%d err=%q", code, h.stderr.String())
+	}
+
+	// First inbox call fetches live and writes cache; --bucket ACTION_REQUIRED still shows local ack footer.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--bucket", "ACTION_REQUIRED", "--no-color"}); code != 0 {
+		t.Fatalf("inbox --bucket code=%d err=%q", code, h.stderr.String())
+	}
+	if svc.listCalls != 1 {
+		t.Fatalf("expected 1 live fetch, got %d", svc.listCalls)
+	}
+	if !strings.Contains(h.stdout.String(), "1 PR(s) locally acknowledged") {
+		t.Fatalf("expected ack footer under --bucket filter, got:\n%s", h.stdout.String())
+	}
+
+	// Second call within config cacheTTL reuses cache without calling ListOpenPRs, even for another bucket.
+	now = now.Add(20 * time.Second)
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--bucket", "CONFLICTING", "--no-color"}); code != 0 {
+		t.Fatalf("cached inbox code=%d err=%q", code, h.stderr.String())
+	}
+	if svc.listCalls != 1 {
+		t.Fatalf("expected cache hit with still 1 live fetch, got %d", svc.listCalls)
+	}
+	out := h.stdout.String()
+	if !strings.Contains(out, "[cached 20s ago]") || !strings.Contains(out, "No PRs matched") || !strings.Contains(out, "1 PR(s) locally acknowledged") {
+		t.Fatalf("expected cache note and ack tip on empty filtered bucket, got:\n%s", out)
+	}
+
+	// Explicit --cache=0 bypasses config cacheTTL and fetches fresh.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"inbox", "--cache=0", "--no-color"}); code != 0 {
+		t.Fatalf("inbox --cache=0 code=%d err=%q", code, h.stderr.String())
+	}
+	if svc.listCalls != 2 {
+		t.Fatalf("expected --cache=0 to bypass cache (listCalls=2), got %d", svc.listCalls)
+	}
+
+	// Negative --cache returns exit code 2.
+	if code := h.app.run(context.Background(), []string{"inbox", "--cache=-5s"}); code != 2 {
+		t.Fatalf("expected exit code 2 for negative --cache, got %d", code)
 	}
 }

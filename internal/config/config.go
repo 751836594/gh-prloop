@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const (
@@ -17,9 +18,11 @@ const (
 
 // Config holds optional persistent user defaults loaded from config.json.
 type Config struct {
-	IgnoreBots    []string `json:"ignoreBots,omitempty"`
-	ExcludeDrafts bool     `json:"excludeDrafts,omitempty"`
-	MaxDiffLines  *int     `json:"maxDiffLines,omitempty"`
+	IgnoreBots       []string      `json:"ignoreBots,omitempty"`
+	ExcludeDrafts    bool          `json:"excludeDrafts,omitempty"`
+	MaxDiffLines     *int          `json:"maxDiffLines,omitempty"`
+	CacheTTL         string        `json:"cacheTTL,omitempty"`
+	CacheTTLDuration time.Duration `json:"-"`
 }
 
 // LoadConfig reads user configuration from dir/config.json. Missing files return a zero Config.
@@ -53,6 +56,17 @@ func LoadConfig(dir string) (Config, error) {
 	}
 	if cfg.MaxDiffLines != nil && *cfg.MaxDiffLines < 0 {
 		return Config{}, errors.New("config maxDiffLines must be >= 0")
+	}
+	if rawTTL := strings.TrimSpace(cfg.CacheTTL); rawTTL != "" {
+		d, err := time.ParseDuration(rawTTL)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse config cacheTTL %q: %w", rawTTL, err)
+		}
+		if d < 0 {
+			return Config{}, errors.New("config cacheTTL must be >= 0")
+		}
+		cfg.CacheTTL = rawTTL
+		cfg.CacheTTLDuration = d
 	}
 	cfg.IgnoreBots = cleanBotList(cfg.IgnoreBots)
 	return cfg, nil

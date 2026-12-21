@@ -114,9 +114,9 @@ func SaveState(dir string, st State) error {
 
 func writeFileAtomic(dest string, data []byte) error {
 	dir := filepath.Dir(dest)
-	tmp, err := os.CreateTemp(dir, "state-*.tmp")
+	tmp, err := os.CreateTemp(dir, ".gh-prloop-*.tmp")
 	if err != nil {
-		return fmt.Errorf("create temp state file: %w", err)
+		return fmt.Errorf("create temp file: %w", err)
 	}
 	tmpPath := tmp.Name()
 	cleanup := true
@@ -128,17 +128,17 @@ func writeFileAtomic(dest string, data []byte) error {
 
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("chmod temp state file: %w", err)
+		return fmt.Errorf("chmod temp file: %w", err)
 	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("write temp state file: %w", err)
+		return fmt.Errorf("write temp file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp state file: %w", err)
+		return fmt.Errorf("close temp file: %w", err)
 	}
 	if err := os.Rename(tmpPath, dest); err != nil {
-		return fmt.Errorf("replace state file: %w", err)
+		return fmt.Errorf("replace file: %w", err)
 	}
 	cleanup = false
 	return nil
