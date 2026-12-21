@@ -9,6 +9,8 @@ import (
 const (
 	defaultMaxErrorLines = 18
 	maxLogLineLen        = 240
+	failPreContextLines  = 3
+	failPostContextLines = 2
 )
 
 type CIClassification string
@@ -29,13 +31,44 @@ type JobDiagnosis struct {
 }
 
 var (
-	ansiRe      = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
-	timestampRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+`)
+	ansiRe         = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+	timestampRe    = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+`)
+	goTestSourceRe = regexp.MustCompile(`_test\.go:\d+:`)
 )
+
+var nonErrorLinePrefixes = []string{
+	"--- PASS:",
+	"--- SKIP:",
+	"=== RUN",
+	"=== PAUSE",
+	"=== CONT",
+	"=== NAME",
+	"##[group]",
+	"##[endgroup]",
+	"[command]",
+	"ok  \t",
+	"?   \t",
+	"go: downloading ",
+}
+
+var testBoundaryPrefixes = []string{
+	"--- PASS:",
+	"--- SKIP:",
+	"--- FAIL:",
+	"=== RUN",
+	"=== PAUSE",
+	"=== CONT",
+	"##[group]",
+	"##[endgroup]",
+	"ok  \t",
+	"?   \t",
+	"go: downloading ",
+}
 
 var errorLinePrefixes = []string{
 	"--- FAIL:",
 	"FAIL\t",
+	"FAIL ",
 	"FAILED ",
 }
 
@@ -45,6 +78,8 @@ var errorLineSubstrings = []string{
 	"panic:",
 	"error trace:",
 	"error:",
+	"error[e",
+	"error ts",
 	"make: ***",
 	"status code 429",
 	"crashed while running",
@@ -53,6 +88,21 @@ var errorLineSubstrings = []string{
 	"golangci-lint",
 	"syntaxerror",
 	"undefined:",
+	"out of memory",
+	"exit code 137",
+	"signal: killed",
+}
+
+var goTestFailureKeywords = []string{
+	"fail",
+	"error",
+	"fatal",
+	"panic",
+	"expected",
+	"want ",
+	"mismatch",
+	"timeout",
+	"exit status",
 }
 
 var externalFlakeSignals = []struct {
@@ -66,8 +116,15 @@ var externalFlakeSignals = []struct {
 	{"context deadline exceeded", "timeout / context deadline exceeded"},
 	{"i/o timeout", "network i/o timeout"},
 	{"econnreset", "transient network connection reset"},
+	{"connection reset by peer", "transient network connection reset"},
+	{"econnrefused", "transient connection refused"},
+	{"etimedout", "transient network timeout"},
+	{"socket hang up", "transient socket hang up"},
+	{"temporary failure in name resolution", "transient DNS resolution failure"},
 	{"tls handshake timeout", "transient TLS handshake timeout"},
-	{"testembeddedfeedfreshness", "upstream embedded CVE feed freshness staleness"},
+	{"502 bad gateway", "transient upstream HTTP 502"},
+	{"503 service unavailable", "transient upstream HTTP 503"},
+	{"504 gateway timeout", "transient upstream HTTP 504"},
 	{"wait for an upstream update", "upstream stale data dependency"},
 	{"the operation was canceled", "CI job cancelled / fail-fast"},
 }
@@ -86,15 +143,45 @@ func CleanLogLine(line string) string {
 	return strings.TrimSpace(s)
 }
 
-func isErrorSignal(line string) bool {
-	for _, p := range errorLinePrefixes {
+func hasAnyPrefix(line string, prefixes []string) bool {
+	for _, p := range prefixes {
 		if strings.HasPrefix(line, p) {
 			return true
 		}
 	}
+	return false
+}
+
+func isNonErrorLine(line string) bool {
+	return line == "PASS" || hasAnyPrefix(line, nonErrorLinePrefixes)
+}
+
+func isTestBoundary(line string) bool {
+	return line == "PASS" || hasAnyPrefix(line, testBoundaryPrefixes)
+}
+
+func isErrorSignal(line string) bool {
+	if isNonErrorLine(line) {
+		return false
+	}
+	if hasAnyPrefix(line, errorLinePrefixes) {
+		return true
+	}
 	low := strings.ToLower(line)
 	for _, sub := range errorLineSubstrings {
 		if strings.Contains(low, sub) {
+			return true
+		}
+	}
+	return isGoTestFailureLine(line, low)
+}
+
+func isGoTestFailureLine(line, low string) bool {
+	if !goTestSourceRe.MatchString(line) {
+		return false
+	}
+	for _, kw := range goTestFailureKeywords {
+		if strings.Contains(low, kw) {
 			return true
 		}
 	}
@@ -129,6 +216,9 @@ func ExtractErrorLines(rawLog string, maxLines int) []string {
 		if l == "" || !isErrorSignal(l) {
 			continue
 		}
+		if strings.HasPrefix(l, "--- FAIL:") {
+			prependFailContext(lines, i, add)
+		}
 		add(l)
 		if strings.HasPrefix(l, "--- FAIL:") || strings.Contains(l, "Error:") {
 			appendContextLines(lines, i, add)
@@ -141,12 +231,39 @@ func ExtractErrorLines(rawLog string, maxLines int) []string {
 	return hits
 }
 
-func appendContextLines(lines []string, idx int, add func(string)) {
-	for j := 1; j <= 2 && idx+j < len(lines); j++ {
-		next := CleanLogLine(lines[idx+j])
-		if next != "" && !strings.HasPrefix(next, "[command]") {
-			add(next)
+func prependFailContext(lines []string, idx int, add func(string)) {
+	var pre []string
+	for j := 1; j <= failPreContextLines && idx-j >= 0; j++ {
+		prev := CleanLogLine(lines[idx-j])
+		if prev == "" {
+			continue
 		}
+		if isTestBoundary(prev) {
+			break
+		}
+		if isNonErrorLine(prev) {
+			continue
+		}
+		pre = append(pre, prev)
+	}
+	for i := len(pre) - 1; i >= 0; i-- {
+		add(pre[i])
+	}
+}
+
+func appendContextLines(lines []string, idx int, add func(string)) {
+	for j := 1; j <= failPostContextLines && idx+j < len(lines); j++ {
+		next := CleanLogLine(lines[idx+j])
+		if next == "" {
+			continue
+		}
+		if isTestBoundary(next) {
+			break
+		}
+		if isNonErrorLine(next) {
+			continue
+		}
+		add(next)
 	}
 }
 
@@ -188,7 +305,7 @@ func DiagnoseJob(checkName string, jobID int64, detailsURL, rawLog string, chang
 }
 
 func matchModifiedFile(joined string, changedFiles []string) (string, bool) {
-	if strings.Contains(joined, "testembeddedfeedfreshness") {
+	if strings.Contains(joined, "wait for an upstream update") {
 		return "", false
 	}
 	for _, f := range changedFiles {
@@ -229,5 +346,9 @@ func matchModifiedDir(joined string, changedFiles []string) (string, bool) {
 func looksLikeExternalTestFile(joined string) bool {
 	return strings.Contains(joined, "_test.go:") ||
 		strings.Contains(joined, "tests/test_") ||
-		strings.Contains(joined, "documentation/")
+		strings.Contains(joined, "documentation/") ||
+		strings.Contains(joined, ".test.ts:") ||
+		strings.Contains(joined, ".test.js:") ||
+		strings.Contains(joined, ".spec.ts:") ||
+		strings.Contains(joined, ".spec.js:")
 }

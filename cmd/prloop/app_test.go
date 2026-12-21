@@ -232,7 +232,7 @@ func TestAppCIAndPack(t *testing.T) {
 			},
 		},
 		jobLogs: map[int64]string{
-			1001: "2026-12-19T21:50:03Z --- FAIL: TestEmbeddedFeedFreshness (0.00s)\n",
+			1001: "2026-12-19T21:50:03Z --- FAIL: TestEmbeddedFeedFreshness (0.00s)\n2026-12-19T21:50:03Z Error: feed is stale; wait for an upstream update\n",
 			1002: "2026-12-19T21:50:03Z core/pkg/k8scveindex/index.go:10: error: undefined: foo\n",
 		},
 		diff: "diff --git a/core/pkg/k8scveindex/index.go b/core/pkg/k8scveindex/index.go\n+ok\n",
