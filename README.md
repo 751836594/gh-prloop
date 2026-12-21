@@ -90,7 +90,7 @@ gh prloop ci --failed --summary             # Auto-scan all failing PRs grouped 
 gh prloop ci --failed --bucket APPROVED_CI_FAIL --json
 gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
-Concurrently fetches failing GitHub Actions job logs, strips timestamps/ANSI noise, extracts key failure lines, classifies whether the failure overlaps with your PR's modified files (`LIKELY_PR_REGRESSION`) or matches transient/external issues (`LIKELY_EXTERNAL_OR_FLAKE`), and clusters shared failure signatures across PRs in batch / `--failed` runs.
+Concurrently fetches failing GitHub Actions job logs — and extracts `CheckRun` output (`title`, `summary`, `annotations` with `file:line`) plus `StatusContext.description` for non-Actions checks (CodeQL, Codecov, CircleCI, Vercel, etc.) — strips timestamps/ANSI noise, classifies whether the failure overlaps with your PR's modified files (`LIKELY_PR_REGRESSION`) or matches transient/external issues (`LIKELY_EXTERNAL_OR_FLAKE`), and clusters shared failure signatures across PRs in batch / `--failed` runs.
 
 ### 3. Pack clean follow-up context for your coding agent
 ```bash

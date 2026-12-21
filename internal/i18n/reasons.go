@@ -135,6 +135,7 @@ func (b Bundle) FormatCompactCIReason(reason, signature string) string {
 	}
 	shortEN := map[string]string{
 		"failing test/doc appears outside files modified by this PR":  "outside PR diff",
+		"check annotation appears outside files modified by this PR":  "outside PR diff",
 		"timeout / context deadline exceeded":                         "timeout",
 		"upstream stale data dependency":                              "upstream stale data",
 		"external HTTP 429 rate-limit":                                "HTTP 429 rate-limit",
@@ -159,6 +160,7 @@ func (b Bundle) FormatFullCIReason(reason string) string {
 func translateZHCIReason(r string, compact bool) string {
 	exactCompact := map[string]string{
 		"failing test/doc appears outside files modified by this PR":  "非本 PR 改动文件",
+		"check annotation appears outside files modified by this PR":  "非本 PR 改动文件",
 		"timeout / context deadline exceeded":                         "超时",
 		"network i/o timeout":                                         "网络超时",
 		"transient network connection reset":                          "网络重置",
@@ -182,10 +184,16 @@ func translateZHCIReason(r string, compact bool) string {
 		if !compact && r == "failing test/doc appears outside files modified by this PR" {
 			return "失败的测试或文档不在本 PR 修改的文件范围内"
 		}
+		if !compact && r == "check annotation appears outside files modified by this PR" {
+			return "检查告警不在本 PR 修改的文件范围内"
+		}
 		if !compact && r == "timeout / context deadline exceeded" {
 			return "执行超时（context deadline exceeded）"
 		}
 		return s
+	}
+	if file, ok := strings.CutPrefix(r, "failure annotation in modified file "); ok {
+		return "检查告警命中本 PR 修改的文件 " + file
 	}
 	if file, ok := strings.CutPrefix(r, "failure references modified file "); ok {
 		return "报错命中本 PR 修改的文件 " + file

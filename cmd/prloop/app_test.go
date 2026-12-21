@@ -1046,3 +1046,45 @@ func TestAppLanguageSelectionAndChineseUI(t *testing.T) {
 		}
 	}
 }
+
+func TestAppExternalCheckDiagnostics(t *testing.T) {
+	svc := &fakeService{
+		viewer: "me",
+		pr: github.PullRequest{
+			Repo: "org/app", Number: 77, Title: "feat: external checks",
+			CIState: "FAILURE", ChangedFiles: []string{"pkg/auth.go"},
+			Checks: []github.CheckContext{
+				{
+					Name: "CodeQL", Conclusion: "FAILURE", DetailsURL: "https://github.com/org/app/runs/10",
+					Title: "CodeQL found 1 alert",
+					Annotations: []github.CheckAnnotation{
+						{Path: "pkg/auth.go", Line: 42, Level: "FAILURE", Title: "SQLi", Message: "unsanitized query"},
+					},
+				},
+				{
+					Name: "codecov/project", Conclusion: "FAILURE", DetailsURL: "https://codecov.io/gh/org/app/pull/77",
+					Description: "50.00% of diff hit (target 80.00%)",
+				},
+				{
+					Name: "Actions fallback", Conclusion: "FAILURE", JobID: 9999,
+					Title: "Lint failed", Summary: "pkg/auth.go:10: unused var",
+				},
+			},
+		},
+		jobLogs: map[int64]string{}, // JobID 9999 missing -> falls back to CheckRun title/summary
+	}
+
+	h := newTestHarness(svc, nil)
+	if code := h.app.run(context.Background(), []string{"ci", "org/app#77", "--no-color"}); code != 0 {
+		t.Fatalf("ci external checks code=%d err=%q", code, h.stderr.String())
+	}
+	assertContainsAll(t, h.stdout.String(),
+		"CodeQL",
+		"LIKELY_PR_REGRESSION",
+		"pkg/auth.go:42: SQLi: unsanitized query",
+		"codecov/project",
+		"50.00% of diff hit (target 80.00%)",
+		"Actions fallback",
+		"pkg/auth.go:10: unused var",
+	)
+}
