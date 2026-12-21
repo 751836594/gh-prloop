@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-21
+
 ### Added
 - Add `--group-by repo` (`bucket|repo`) to `gh prloop inbox` (supporting both terminal and `--format md` output, `--sort stars|age|updated`, and per-repo bucket counts) so repositories with multiple open PRs can be reviewed together at a glance.
 - Add batch CI flake snoozing via `gh prloop ack --ci --all-flakes` (with `--dry-run`, `--repo`, `--limit`, `--note`, `--until`, and `--json`), concurrently diagnosing open failing PRs and locally snoozing only those where every failing check is `LIKELY_EXTERNAL_OR_FLAKE` while explicitly reporting skipped regression/unknown PRs.
@@ -163,7 +165,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/751836594/gh-prloop/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/751836594/gh-prloop/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/751836594/gh-prloop/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/751836594/gh-prloop/compare/v0.6.1...v0.6.2
