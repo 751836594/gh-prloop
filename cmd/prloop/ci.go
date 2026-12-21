@@ -208,11 +208,11 @@ func (a *app) renderCIResultList(results []ciPRResult, st render.Style, tr i18n.
 }
 
 func (a *app) renderCIDiagnosis(res ciPRResult, st render.Style, tr i18n.Bundle) {
-	reviewLbl, ciLbl, filesLbl, reasonLbl, urlLbl, errLbl := tr.CIDetailLabels()
+	lbl := tr.CIDetail()
 	metaLine := fmt.Sprintf("%s: %s  ·  %s: %s  ·  %s: %d",
-		reviewLbl, render.Fallback(tr.ReviewLabel(res.Review), "NONE"),
-		ciLbl, render.Fallback(res.CIState, "UNKNOWN"),
-		filesLbl, res.Files,
+		lbl.Review, render.Fallback(tr.ReviewLabel(res.Review), "NONE"),
+		lbl.CI, render.Fallback(res.CIState, "UNKNOWN"),
+		lbl.Files, res.Files,
 	)
 	cardLines := []string{render.TruncateWidth(res.Title, 80), st.Dim(metaLine)}
 	a.outstr(render.HeaderCardLines(st, "gh-prloop ci", res.PR, cardLines))
@@ -233,17 +233,17 @@ func (a *app) renderCIDiagnosis(res ciPRResult, st render.Style, tr i18n.Bundle)
 		if !hasURL && !hasErrLines {
 			reasonBranch = "└─"
 		}
-		a.outf("  %s %s: %s\n", st.Dim(reasonBranch), st.Dim(reasonLbl), tr.FormatFullCIReason(d.Reason))
+		a.outf("  %s %s: %s\n", st.Dim(reasonBranch), st.Dim(lbl.Reason), tr.FormatFullCIReason(d.Reason))
 
 		if hasURL {
 			urlBranch := "├─"
 			if !hasErrLines {
 				urlBranch = "└─"
 			}
-			a.outf("  %s %s: %s\n", st.Dim(urlBranch), st.Dim(urlLbl), st.Dim(d.DetailsURL))
+			a.outf("  %s %s: %s\n", st.Dim(urlBranch), st.Dim(lbl.URL), st.Dim(d.DetailsURL))
 		}
 		if hasErrLines {
-			a.outf("  %s %s:\n", st.Dim("└─"), st.Dim(errLbl))
+			a.outf("  %s %s:\n", st.Dim("└─"), st.Dim(lbl.ErrorLines))
 			for _, l := range d.ErrorLines {
 				a.outf("     %s %s\n", st.Dim("│"), l)
 			}

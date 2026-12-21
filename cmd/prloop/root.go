@@ -158,7 +158,7 @@ func extractLeadingLang(args []string) (langVal string, rest []string, err error
 	}
 }
 
-func (a *app) resolveLang(flagVal string, cfg config.Config) (i18n.Bundle, int) {
+func (a *app) resolveLang(flagVal string, cfg config.Config) (bundle i18n.Bundle, exitCode int) {
 	effectiveFlag := strings.TrimSpace(flagVal)
 	if effectiveFlag == "" {
 		effectiveFlag = a.langOverride

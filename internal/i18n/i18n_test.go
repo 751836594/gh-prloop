@@ -9,7 +9,7 @@ import (
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
-func TestNormalizeAndResolveLang(t *testing.T) {
+func TestNormalizeLang(t *testing.T) {
 	for _, tc := range []struct {
 		raw  string
 		want Lang
@@ -35,7 +35,9 @@ func TestNormalizeAndResolveLang(t *testing.T) {
 	if _, err := NormalizeLang("fr"); err == nil {
 		t.Fatal("expected error for unsupported language")
 	}
+}
 
+func TestResolveLang(t *testing.T) {
 	envZH := func(k string) string {
 		if k == "LANG" {
 			return "zh_CN.UTF-8"
@@ -49,25 +51,25 @@ func TestNormalizeAndResolveLang(t *testing.T) {
 		return "zh_CN.UTF-8"
 	}
 
-	// Flag > env > config > default.
-	if got, err := ResolveLang("zh", "en", "en", envEN); err != nil || got != LangZH {
-		t.Fatalf("flag precedence = (%q, %v)", got, err)
+	for _, tc := range []struct {
+		name           string
+		flag, env, cfg string
+		getenv         func(string) string
+		want           Lang
+	}{
+		{"flag wins", "zh", "en", "en", envEN, LangZH},
+		{"env wins over config", "", "zh", "en", envEN, LangZH},
+		{"config wins over default", "", "", "zh", envEN, LangZH},
+		{"default is en", "", "", "", envZH, LangEN},
+		{"auto detects zh", "auto", "", "", envZH, LangZH},
+		{"auto respects LC_ALL en", "auto", "", "", envEN, LangEN},
+	} {
+		got, err := ResolveLang(tc.flag, tc.env, tc.cfg, tc.getenv)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: ResolveLang = (%q, %v), want (%q, nil)", tc.name, got, err, tc.want)
+		}
 	}
-	if got, err := ResolveLang("", "zh", "en", envEN); err != nil || got != LangZH {
-		t.Fatalf("env precedence = (%q, %v)", got, err)
-	}
-	if got, err := ResolveLang("", "", "zh", envEN); err != nil || got != LangZH {
-		t.Fatalf("cfg precedence = (%q, %v)", got, err)
-	}
-	if got, err := ResolveLang("", "", "", envZH); err != nil || got != LangEN {
-		t.Fatalf("default without auto = (%q, %v), want en", got, err)
-	}
-	if got, err := ResolveLang("auto", "", "", envZH); err != nil || got != LangZH {
-		t.Fatalf("auto zh = (%q, %v)", got, err)
-	}
-	if got, err := ResolveLang("auto", "", "", envEN); err != nil || got != LangEN {
-		t.Fatalf("auto LC_ALL en = (%q, %v)", got, err)
-	}
+
 	if got := DetectEnvLang(func(string) string { return "C" }); got != LangEN {
 		t.Fatalf("POSIX C locale = %q, want en", got)
 	}
@@ -151,7 +153,7 @@ func TestBilingualMessagesAndFormatters(t *testing.T) {
 		_ = b.CIGroupCount(3)
 		_, _ = b.CIFooterLegend(true, "o/r#1")
 		_, _ = b.CIFooterLegend(false, "")
-		_, _, _, _, _, _ = b.CIDetailLabels()
+		_ = b.CIDetail()
 		for _, rev := range []string{"APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED", ""} {
 			_ = b.ReviewLabel(rev)
 		}

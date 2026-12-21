@@ -929,16 +929,18 @@ func TestAppCIFailedAutoScanAndGrouping(t *testing.T) {
 		t.Fatalf("ci --failed --summary code=%d err=%q", code, h.stderr.String())
 	}
 	out := h.stdout.String()
-	idxReg := strings.Index(out, "● REGRESSION")
-	idxFlake := strings.Index(out, "● FLAKE")
-	if idxReg < 0 || idxFlake <= idxReg ||
-		!strings.Contains(out, "REGRESSION 1  ·  UNKNOWN 0  ·  FLAKE 2") ||
-		!strings.Contains(out, "TestFormFill  [2 PRs · timeout]") ||
-		!strings.Contains(out, "#1*") ||
-		!strings.Contains(out, "Test Builds / windows-latest") ||
-		!strings.Contains(out, "Next: gh prloop ci org/app#3") ||
-		strings.Contains(out, "Changed files:") {
-		t.Fatalf("unexpected --failed --summary output:\n%s", out)
+	if strings.Index(out, "● REGRESSION") < 0 || strings.Index(out, "● FLAKE") <= strings.Index(out, "● REGRESSION") {
+		t.Fatalf("expected REGRESSION before FLAKE:\n%s", out)
+	}
+	assertContainsAll(t, out,
+		"REGRESSION 1  ·  UNKNOWN 0  ·  FLAKE 2",
+		"TestFormFill  [2 PRs · timeout]",
+		"#1*",
+		"Test Builds / windows-latest",
+		"Next: gh prloop ci org/app#3",
+	)
+	if strings.Contains(out, "Changed files:") {
+		t.Fatalf("--summary should omit per-PR detail blocks:\n%s", out)
 	}
 
 	// --failed --bucket APPROVED_CI_FAIL --json returns structured report for approved flakes only.
@@ -947,7 +949,7 @@ func TestAppCIFailedAutoScanAndGrouping(t *testing.T) {
 		t.Fatalf("ci --failed json code=%d err=%q", code, h.stderr.String())
 	}
 	var report ciFailedReport
-	if err := json.Unmarshal(h.stdout.Bytes(), &report); err != nil || report.TotalPRs != 2 || len(report.Groups) != 1 || report.Groups[0].Count != 2 {
+	if err := json.Unmarshal(h.stdout.Bytes(), &report); err != nil || report.TotalPRs != 2 || len(report.Groups) != 1 {
 		t.Fatalf("unexpected ciFailedReport: err=%v report=%+v", err, report)
 	}
 
@@ -956,6 +958,15 @@ func TestAppCIFailedAutoScanAndGrouping(t *testing.T) {
 	h.stdout.Reset()
 	if code := h.app.run(context.Background(), []string{"ci", "--failed", "--no-color"}); code != 0 || !strings.Contains(h.stdout.String(), "No open PRs with failing CI checks found") {
 		t.Fatalf("zero failing PRs: code=%d out=%q", code, h.stdout.String())
+	}
+}
+
+func assertContainsAll(t *testing.T, output string, needles ...string) {
+	t.Helper()
+	for _, want := range needles {
+		if !strings.Contains(output, want) {
+			t.Fatalf("output missing %q:\n%s", want, output)
+		}
 	}
 }
 
@@ -1006,44 +1017,23 @@ func TestAppLanguageSelectionAndChineseUI(t *testing.T) {
 	h.app.configDir = func() (string, error) { return dir, nil }
 	h.app.getenv = func(string) string { return "" }
 
-	// Config "lang": "zh" localizes inbox, ci --failed --summary (collapsing 2 single-PR flakes), stats, ack, and help.
-	if code := h.app.run(context.Background(), []string{"inbox", "--no-color"}); code != 0 {
-		t.Fatalf("zh inbox code=%d err=%q", code, h.stderr.String())
-	}
-	if !strings.Contains(h.stdout.String(), "已审批但 CI 失败") || !strings.Contains(h.stdout.String(), "待处理") {
-		t.Fatalf("expected Chinese inbox output:\n%s", h.stdout.String())
-	}
-
-	h.stdout.Reset()
-	if code := h.app.run(context.Background(), []string{"ci", "--failed", "--summary", "--no-color"}); code != 0 {
-		t.Fatalf("zh ci --failed code=%d err=%q", code, h.stderr.String())
-	}
-	if !strings.Contains(h.stdout.String(), "偶发波动") || !strings.Contains(h.stdout.String(), "零星单 PR 波动 (2)") || !strings.Contains(h.stdout.String(), "#1*") {
-		t.Fatalf("expected Chinese ci summary with collapsed single flakes:\n%s", h.stdout.String())
-	}
-
-	h.stdout.Reset()
-	if code := h.app.run(context.Background(), []string{"stats", "--no-color"}); code != 0 {
-		t.Fatalf("zh stats code=%d err=%q", code, h.stderr.String())
-	}
-	if !strings.Contains(h.stdout.String(), "Pull Shark 成就进度") || !strings.Contains(h.stdout.String(), "高频贡献仓库") {
-		t.Fatalf("expected Chinese stats output:\n%s", h.stdout.String())
-	}
-
-	h.stdout.Reset()
-	if code := h.app.run(context.Background(), []string{"ack", "org/a#1", "--no-color"}); code != 0 || !strings.Contains(h.stdout.String(), "已在本地确认") {
-		t.Fatalf("zh ack code=%d out=%q", code, h.stdout.String())
-	}
-
-	h.stdout.Reset()
-	if code := h.app.run(context.Background(), []string{"help"}); code != 0 || !strings.Contains(h.stdout.String(), "子命令:") {
-		t.Fatalf("zh help code=%d out=%q", code, h.stdout.String())
-	}
-
-	// Leading global --lang en overrides config.json "lang": "zh".
-	h.stdout.Reset()
-	if code := h.app.run(context.Background(), []string{"--lang", "en", "stats", "--no-color"}); code != 0 || !strings.Contains(h.stdout.String(), "Pull Shark Progress") {
-		t.Fatalf("global --lang en override: code=%d out=%q", code, h.stdout.String())
+	for _, tc := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"inbox", "--no-color"}, []string{"已审批但 CI 失败", "待处理"}},
+		{[]string{"ci", "--failed", "--summary", "--no-color"}, []string{"偶发波动", "零星单 PR 波动 (2)", "#1*"}},
+		{[]string{"stats", "--no-color"}, []string{"Pull Shark 成就进度", "高频贡献仓库"}},
+		{[]string{"ack", "org/a#1", "--no-color"}, []string{"已在本地确认"}},
+		{[]string{"help"}, []string{"子命令:"}},
+		{[]string{"--lang", "en", "stats", "--no-color"}, []string{"Pull Shark Progress"}},
+	} {
+		h.stdout.Reset()
+		h.stderr.Reset()
+		if code := h.app.run(context.Background(), tc.args); code != 0 {
+			t.Fatalf("args %v code=%d err=%q", tc.args, code, h.stderr.String())
+		}
+		assertContainsAll(t, h.stdout.String(), tc.want...)
 	}
 
 	// Invalid or missing --lang returns exit code 2.

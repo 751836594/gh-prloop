@@ -446,12 +446,36 @@ func (b Bundle) CIFooterLegend(hasApproved bool, firstRegressionPR string) (lege
 	return legend, nextStep
 }
 
-// CIDetailLabels returns localized field labels for single-PR CI diagnosis output.
-func (b Bundle) CIDetailLabels() (review, ci, files, reason, urlLabel, errLines string) {
+// CIDetailLabels holds localized field labels for single-PR CI diagnosis output.
+type CIDetailLabels struct {
+	Review     string
+	CI         string
+	Files      string
+	Reason     string
+	URL        string
+	ErrorLines string
+}
+
+// CIDetail returns localized field labels for single-PR CI diagnosis output.
+func (b Bundle) CIDetail() CIDetailLabels {
 	if b.IsZH() {
-		return "评审", "CI", "改动文件", "原因", "链接", "关键报错"
+		return CIDetailLabels{
+			Review:     "评审",
+			CI:         "CI",
+			Files:      "改动文件",
+			Reason:     "原因",
+			URL:        "链接",
+			ErrorLines: "关键报错",
+		}
 	}
-	return "Review", "CI", "Changed files", "Reason", "URL", "Key error lines"
+	return CIDetailLabels{
+		Review:     "Review",
+		CI:         "CI",
+		Files:      "Changed files",
+		Reason:     "Reason",
+		URL:        "URL",
+		ErrorLines: "Key error lines",
+	}
 }
 
 // CIClassBadge returns the badge text rendered beside a single CI check name.
