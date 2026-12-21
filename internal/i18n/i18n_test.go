@@ -296,4 +296,18 @@ func TestVerboseEventHeader(t *testing.T) {
 			t.Errorf("empty kind for %q", k)
 		}
 	}
+
+	// Freshly created --until 3d / 1h deadlines round to nearest minute instead of 2d23h / 59m.
+	if got := en.AckUntilStatus(72*time.Hour-time.Second, false); got != "expires in 3d" {
+		t.Fatalf("EN AckUntilStatus(3d-1s) = %q, want %q", got, "expires in 3d")
+	}
+	if got := zh.AckUntilStatus(72*time.Hour-time.Second, false); got != "剩余 3天" {
+		t.Fatalf("ZH AckUntilStatus(3d-1s) = %q, want %q", got, "剩余 3天")
+	}
+	if got := en.AckUntilStatus(time.Hour-time.Second, false); got != "expires in 1h" {
+		t.Fatalf("EN AckUntilStatus(1h-1s) = %q, want %q", got, "expires in 1h")
+	}
+	if got := zh.WatchMeta(5*time.Minute, "", false); !strings.Contains(got, "每 5分钟 轮询") {
+		t.Fatalf("ZH WatchMeta spacing = %q", got)
+	}
 }

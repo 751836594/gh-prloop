@@ -99,7 +99,8 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-// FormatDuration formats a relative duration succinctly in the active language.
+// FormatDuration formats a relative duration succinctly in the active language,
+// omitting zero minor units (e.g. "3d" / "3天" instead of "3d0h" / "3天0小时").
 func (b Bundle) FormatDuration(d time.Duration) string {
 	if d < 0 {
 		d = 0
@@ -111,9 +112,9 @@ func (b Bundle) FormatDuration(d time.Duration) string {
 		case d < time.Hour:
 			return fmt.Sprintf("%d分钟", int(d.Minutes()))
 		case d < 24*time.Hour:
-			return fmt.Sprintf("%d小时%d分", int(d.Hours()), int(d.Minutes())%60)
+			return formatCompoundDuration(int(d.Hours()), "小时", int(d.Minutes())%60, "分")
 		default:
-			return fmt.Sprintf("%d天%d小时", int(d.Hours())/24, int(d.Hours())%24)
+			return formatCompoundDuration(int(d.Hours())/24, "天", int(d.Hours())%24, "小时")
 		}
 	}
 	switch {
@@ -122,10 +123,17 @@ func (b Bundle) FormatDuration(d time.Duration) string {
 	case d < time.Hour:
 		return fmt.Sprintf("%dm", int(d.Minutes()))
 	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh%dm", int(d.Hours()), int(d.Minutes())%60)
+		return formatCompoundDuration(int(d.Hours()), "h", int(d.Minutes())%60, "m")
 	default:
-		return fmt.Sprintf("%dd%dh", int(d.Hours())/24, int(d.Hours())%24)
+		return formatCompoundDuration(int(d.Hours())/24, "d", int(d.Hours())%24, "h")
 	}
+}
+
+func formatCompoundDuration(major int, majorUnit string, minor int, minorUnit string) string {
+	if minor == 0 {
+		return fmt.Sprintf("%d%s", major, majorUnit)
+	}
+	return fmt.Sprintf("%d%s%d%s", major, majorUnit, minor, minorUnit)
 }
 
 // CacheMeta formats an inline cache age label for header metadata.

@@ -77,7 +77,7 @@ func (a *app) runWatch(ctx context.Context, args []string) int {
 			if opts.count == 1 {
 				return code
 			}
-			a.errf("[%s] warning: poll failed; will retry next interval\n", a.now().UTC().Format("15:04:05"))
+			a.errf("[%s] warning: poll failed; will retry next interval\n", a.now().Local().Format("15:04:05"))
 		}
 	}
 	return 0
@@ -186,7 +186,7 @@ func (a *app) runWatchTick(
 		return 0
 	}
 
-	ts := a.now().UTC().Format("15:04:05")
+	ts := a.now().Local().Format("15:04:05")
 	if delta.Baseline {
 		a.outln("  " + st.Green("✓ "+tr.WatchBaselineWaiting(delta.CurrentOpen)))
 		return 0

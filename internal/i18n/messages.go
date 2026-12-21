@@ -761,12 +761,17 @@ func (b Bundle) AckSavedWithMeta(ref, ts, untilStr, note string) string {
 }
 
 // AckUntilStatus formats the remaining duration or expired badge for `ack --list`.
+// Durations of at least 1 minute round to the nearest minute so freshly set
+// deadlines like `--until 3d` display cleanly as `3d` / `3天` instead of `2d23h`.
 func (b Bundle) AckUntilStatus(remaining time.Duration, expired bool) string {
 	if expired {
 		if b.IsZH() {
 			return "已到期"
 		}
 		return "expired"
+	}
+	if remaining >= time.Minute {
+		remaining += 30 * time.Second
 	}
 	if b.IsZH() {
 		return "剩余 " + b.FormatDuration(remaining)
@@ -816,7 +821,7 @@ func (b Bundle) WatchMeta(interval time.Duration, repoFilter string, notify bool
 	notifyLabel := "notify on"
 	stopLabel := "Ctrl+C to stop"
 	if b.IsZH() {
-		intervalLabel = "每 " + every + "轮询"
+		intervalLabel = "每 " + every + " 轮询"
 		notifyLabel = "桌面通知"
 		stopLabel = "Ctrl+C 退出"
 	}
