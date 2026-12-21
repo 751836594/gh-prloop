@@ -12,7 +12,7 @@ var (
 	goFailTestRe  = regexp.MustCompile(`^---\s+FAIL:\s+(\S+)`)
 	pytestFailRe  = regexp.MustCompile(`^FAILED\s+(\S+)`)
 	jestFailRe    = regexp.MustCompile(`^FAIL\s+(\S+)`)
-	rustFailRe    = regexp.MustCompile(`^test\s+(\S+)\s+\.\.\.\s+FAILED\b`)
+	rustFailRe    = regexp.MustCompile(`^test\s+(\S+)\s+\.{3}\s+FAILED\b`)
 	goPkgFailRe   = regexp.MustCompile(`^FAIL\t(\S+)`)
 	genericExitRe = regexp.MustCompile(`^process completed with exit code \d+\.?$`)
 )
