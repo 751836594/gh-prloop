@@ -511,7 +511,9 @@ func TestGetUserStats(t *testing.T) {
 func TestCheckHealth(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/rate_limit" {
-			_, _ = w.Write([]byte(`{"resources":{"core":{"limit":5000,"remaining":4910,"reset":1798000000}}}`))
+			// Exceed 1024 bytes to mirror GitHub's multi-resource /rate_limit response.
+			pad := strings.Repeat(" ", 1400)
+			_, _ = w.Write([]byte(`{"resources":{"core":{"limit":5000,"remaining":4910,"reset":1798000000},"extra":"` + pad + `"}}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{
