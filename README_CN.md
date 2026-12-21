@@ -140,6 +140,46 @@ npx skills add 751836594/gh-prloop
 
 ---
 
+## 与同类工具的定位对比
+
+`gh-prloop` 与 `gh pr`、`gh-dash` 是互补关系，而非替代交互式 TUI 面板：
+
+| 能力维度 | `gh-prloop` | `gh-dash` | `gh pr status` |
+| --- | --- | --- | --- |
+| 核心场景 | Post-PR 跟进分诊、CI 诊断与 Agent 上下文打包 | 交互式 TUI 浏览与管理 PR / Issue | 当前仓库 PR 状态的快速概览 |
+| 自动过滤 Bot 噪音 | 内置（`__typename`、Bot 后缀、常见 Bot 名单、`--ignore-bots`） | 手动编写筛选查询 | 无 |
+| 时间线感知 `ACTION_REQUIRED` vs `AWAITING_RE_REVIEW` | 支持（比对最新提交/回复与真人反馈时间） | 不支持 | 不支持 |
+| `APPROVED_CI_FAIL` 防误伤分组 | 支持（与 `CI_FAILED` 独立拆分） | 展示状态列 | 分别展示 Review 与 Checks |
+| CI 日志抽取与 Flake / 回归判断 | 支持（`gh prloop ci`） | 查看/打开检查状态 | `gh pr checks` / `gh run view --log-failed` |
+| Coding Agent 上下文打包（`diffHunk` + 过滤 `--diff`） | 支持（`gh prloop pack`）+ 官方 Agent Skill | 不支持 | 不支持 |
+| 交互式 TUI 浏览与 PR 写操作 | 不支持（只读 CLI / JSON 输出） | 支持 | 需配合其他 `gh pr` 子命令 |
+
+---
+
+## 常见问题（FAQ）
+
+### `gh-prloop` 如何过滤自动化 Bot 评论（如 CodeRabbit、Codecov、Greptile、Copilot）？
+`gh-prloop` 会结合 GraphQL 的 `author.__typename`（`Bot` / `Mannequin`）、常见 Bot 账号后缀（`[bot]`、`-bot`、`_bot`）以及内置的常见自动评审与 CI Bot 规则（覆盖 CodeRabbit、Codecov、Greptile、Copilot、Dependabot、Renovate、SonarCloud、Vercel 等）进行识别。你还可以通过 `--ignore-bots` 或 `~/.config/gh-prloop/config.json` 中的 `ignoreBots` 持久化补充自定义 Bot，或传入 `--include-bots` 临时关闭过滤。
+
+### 为什么要把 `APPROVED_CI_FAIL` 和 `CI_FAILED` 分开？
+很多仓库开启了“推送新提交后自动作废旧 Approval”的分支保护规则。如果已获批准的 PR 只是遇到了外部 CI Flake（例如接口限流、Runner 超时、上游测试过期），盲目 rebase 或推空提交可能会冲掉来之不易的 Approval。`gh-prloop` 将这类 PR 单独放入 `APPROVED_CI_FAIL`，提醒你先运行 `gh prloop ci [PR]` 判断是 `LIKELY_EXTERNAL_OR_FLAKE` 还是 `LIKELY_PR_REGRESSION`，再决定是否推送。
+
+### 如何把 PR 评审意见和 CI 报错喂给 Claude Code、Codex、Antigravity 或 Cursor？
+直接将 `gh prloop pack` 通过管道传给 CLI Agent 或剪贴板；省略 PR 参数时会自动检测当前 Git 分支对应的 PR：
+```bash
+gh prloop pack | claude -p -
+gh prloop pack owner/repo#123 --diff | pbcopy
+```
+`pack` 默认会剔除 Bot 噪音、为每条未处理行内评论附带精简的 `diffHunk` 上下文，并抽取失败 CI 的核心报错行。开启 `--diff` 时会自动跳过 `go.sum`、`package-lock.json`、`*.pb.go` 等噪音文件，并通过 `--max-diff-lines` 控制长度（默认 `400`，`0` 表示不截断）。你也可以运行 `npx skills add 751836594/gh-prloop` 安装官方 Agent Skill，让 Agent 自动执行整套流程。
+
+### `gh-prloop` 会对 GitHub 执行任何写操作吗？
+不会。`gh-prloop` 对 GitHub 严格保持只读——不会推送分支、合并或关闭 PR，也不会代发评论或 Review。唯一会写入本地文件的命令是 `gh prloop ack`，仅更新本机的 `~/.config/gh-prloop/state.json`。
+
+### 维护者发了无需修改的进度说明，怎样在不回复 GitHub 的情况下把它清出待办？
+运行 `gh prloop ack owner/repo#123`（也支持一次批量标记多个：`gh prloop ack owner/repo#123 owner/repo#456`）。被本地标记已读的 PR 会移出 `ACTION_REQUIRED`，一旦后续出现新的真人活动会自动重新浮出。本地已读永远不会压制 `CONFLICTING`、`CI_FAILED` 或 `APPROVED_CI_FAIL`，随时可用 `gh prloop ack --undo` 撤销或通过 `gh prloop inbox --no-acks` 临时忽略。
+
+---
+
 ## 参与贡献、工程规范与安全说明
 
 - [CONTRIBUTING.md](CONTRIBUTING.md)：PR 流程、提交规范、依赖约束与 AI 辅助贡献准则。
