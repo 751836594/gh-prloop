@@ -124,17 +124,18 @@ gh prloop pack owner/repo#123 --raw                          # 在交互式终�
 ```
 在交互式终端（TTY）直接运行时，`pack` 与 `inbox --format md` 会自动以终端友好样式美化标题、彩色 diff 边框与状态徽章；一旦通过管道（`| claude -p -`、`| pbcopy`）或重定向文件，以及传入 `--raw` / `--no-color` / `NO_COLOR=1`，会自动回退为 100% 原始纯 Markdown。
 
-### 4. 本地标记已读（忽略无需修改的维护者播报）
+### 4. 本地标记已读与已知 CI 波动静默
 ```bash
 gh prloop ack owner/repo#123                 # 标记已读，直到该 PR 有新的真人活动再重新浮出
 gh prloop ack owner/repo#123 --note "周六合并" --until 3d  # 附带本地备忘，并在 3 天后自动重新浮出提醒
+gh prloop ack owner/repo#123 --ci --note "上游偶发波动" --until 7d  # 绑定当前 head SHA + 失败检查集合静默已知 CI 波动
 gh prloop ack owner/repo#123 owner/repo#456  # 一次批量标记多个 PR
 gh prloop ack                                # 标记当前 Git 分支对应的 PR
 gh prloop ack --list                         # 查看所有本地已读 PR
 gh prloop ack --undo owner/repo#123          # 撤销一个或多个 PR 的已读状态
 gh prloop ack --clear                        # 清空全部本地已读记录
 ```
-已读记录仅保存在本地 `~/.config/gh-prloop/state.json`（不对 GitHub 执行任何写操作），且永远不会压制合并冲突或 CI 失败告警；运行 `gh prloop inbox --no-acks` 可临时忽略本地已读状态。
+已读记录仅保存在本地 `~/.config/gh-prloop/state.json`（不对 GitHub 执行任何写操作），且永远不会压制合并冲突；普通 `ack` 保留 CI 失败提醒，显式加 `--ci` 后按当前 `headSHA` 与失败检查名精准静默，一旦有新提交、新失败项、新真人评论或 `--until` 到期即自动重新唤醒。运行 `gh prloop inbox --no-acks` 可临时忽略本地已读状态。
 
 ### 5. 只读后台守望 PR 增量变更（支持桌面通知）
 ```bash
@@ -237,8 +238,8 @@ gh prloop pack owner/repo#123 --diff | pbcopy
 ### `gh-prloop` 会对 GitHub 执行任何写操作吗？
 默认严格只读。`gh-prloop` 绝不会推送分支、合并或关闭 PR，也不会代发评论或 Review。唯一的 GitHub 写能力需要显式传入 `gh prloop ci --rerun-flakes` 授权，且仅重跑被分类为 `LIKELY_EXTERNAL_OR_FLAKE` 的 GitHub Actions Job（支持 `--dry-run` 预览；外部仓库无写权限返回 403 时会给出清晰提示与直达链接）。本地状态文件仅在显式使用时写入 `~/.config/gh-prloop/`（`ack` 写 `state.json`、`--cache`/`cacheTTL` 写 `inbox-cache.json`、`--changes` 写 `snapshot.json`）。
 
-### 维护者发了无需修改的进度说明，怎样在不回复 GitHub 的情况下把它清出待办？
-运行 `gh prloop ack owner/repo#123`（也支持一次批量标记多个：`gh prloop ack owner/repo#123 owner/repo#456`）。被本地标记已读的 PR 会移出 `ACTION_REQUIRED`，一旦后续出现新的真人活动会自动重新浮出。本地已读永远不会压制 `CONFLICTING`、`CI_FAILED` 或 `APPROVED_CI_FAIL`，随时可用 `gh prloop ack --undo` 撤销或通过 `gh prloop inbox --no-acks` 临时忽略。
+### 维护者发了无需修改的进度说明，或确认了外部偶发 CI 波动，怎样在不回复 GitHub 的情况下清出待办？
+运行 `gh prloop ack owner/repo#123`（或批量 `gh prloop ack owner/repo#123 owner/repo#456`）可静默非阻塞评论；若已用 `gh prloop ci` 确诊为外部偶发波动，可加 `--ci`（如 `gh prloop ack owner/repo#123 --ci --note "Windows 偶发超时" --until 7d`）按当前 `headSHA` 与失败检查集合精准静默，一旦有新提交、新失败检查、新真人评论或到期会自动重新浮出。本地已读永远不会压制 `CONFLICTING`，随时可用 `gh prloop ack --undo` 撤销或通过 `gh prloop inbox --no-acks` 临时忽略。
 
 ---
 

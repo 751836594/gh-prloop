@@ -6,19 +6,40 @@ import (
 	"flag"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/751836594/gh-prloop/internal/config"
 	"github.com/751836594/gh-prloop/internal/github"
 	"github.com/751836594/gh-prloop/internal/i18n"
 	"github.com/751836594/gh-prloop/internal/render"
+	"github.com/751836594/gh-prloop/internal/triage"
 )
 
 type ackListJSONEntry struct {
-	AckedAt time.Time  `json:"ackedAt"`
-	Note    string     `json:"note,omitempty"`
-	Until   *time.Time `json:"until,omitempty"`
-	Expired bool       `json:"expired,omitempty"`
+	AckedAt         time.Time  `json:"ackedAt"`
+	Note            string     `json:"note,omitempty"`
+	Until           *time.Time `json:"until,omitempty"`
+	CIHeadSHA       string     `json:"ciHeadSha,omitempty"`
+	CIFailingChecks []string   `json:"ciFailingChecks,omitempty"`
+	Expired         bool       `json:"expired,omitempty"`
+}
+
+func activeAckInfoMap(st config.State, now time.Time) map[string]triage.AckInfo {
+	active := st.ActiveAcks(now)
+	if len(active) == 0 {
+		return nil
+	}
+	out := make(map[string]triage.AckInfo, len(active))
+	for k, ts := range active {
+		meta := st.AckMeta[k]
+		out[k] = triage.AckInfo{
+			At:              ts,
+			CIHeadSHA:       meta.CIHeadSHA,
+			CIFailingChecks: meta.CIFailingChecks,
+		}
+	}
+	return out
 }
 
 func (a *app) runAck(ctx context.Context, args []string) int {
@@ -27,6 +48,7 @@ func (a *app) runAck(ctx context.Context, args []string) int {
 	undo := fs.Bool("undo", false, "Remove the local acknowledgment for the given PR")
 	list := fs.Bool("list", false, "List all locally acknowledged PRs")
 	clearAll := fs.Bool("clear", false, "Clear all locally acknowledged PRs")
+	ackCI := fs.Bool("ci", false, "Also snooze current failing CI checks on this head commit (auto-wakes on new commits or new check failures)")
 	note := fs.String("note", "", "Optional local note explaining why this PR is acknowledged")
 	untilArg := fs.String("until", "", "Automatically resurface after duration or date (e.g. 3d, 12h, 1w, 2026-12-27)")
 	langFlag := fs.String("lang", "", "Output language (en, zh, auto)")
@@ -36,7 +58,7 @@ func (a *app) runAck(ctx context.Context, args []string) int {
 		return code
 	}
 
-	hasMetaFlags := strings.TrimSpace(*note) != "" || strings.TrimSpace(*untilArg) != ""
+	hasMetaFlags := *ackCI || strings.TrimSpace(*note) != "" || strings.TrimSpace(*untilArg) != ""
 	if err := validateAckFlags(*undo, *list, *clearAll, *jsonOut, hasMetaFlags); err != nil {
 		a.errf("error: %v\n", err)
 		return 2
@@ -67,7 +89,7 @@ func (a *app) runAck(ctx context.Context, args []string) int {
 	case *clearAll:
 		return a.runAckClear(dir, fs.NArg(), st, tr)
 	default:
-		return a.runAckToggle(ctx, dir, fs.Args(), *undo, strings.TrimSpace(*note), now, untilTime, st, tr)
+		return a.runAckToggle(ctx, dir, fs.Args(), *undo, *ackCI, strings.TrimSpace(*note), now, untilTime, st, tr)
 	}
 }
 
@@ -82,7 +104,7 @@ func validateAckFlags(undo, list, clearAll, jsonOut, hasMetaFlags bool) error {
 		return errors.New("--list, --clear, and --undo are mutually exclusive")
 	}
 	if hasMetaFlags && modes > 0 {
-		return errors.New("--note and --until cannot be combined with --undo, --list, or --clear")
+		return errors.New("--ci, --note, and --until cannot be combined with --undo, --list, or --clear")
 	}
 	if jsonOut && !list {
 		return errors.New("--json can only be used with --list")
@@ -146,10 +168,12 @@ func buildAckJSONMap(st config.State, now time.Time) map[string]ackListJSONEntry
 	for k, ts := range st.Acks {
 		meta := st.AckMeta[k]
 		out[k] = ackListJSONEntry{
-			AckedAt: ts,
-			Note:    meta.Note,
-			Until:   meta.Until,
-			Expired: st.IsAckExpired(k, now),
+			AckedAt:         ts,
+			Note:            meta.Note,
+			Until:           meta.Until,
+			CIHeadSHA:       meta.CIHeadSHA,
+			CIFailingChecks: meta.CIFailingChecks,
+			Expired:         st.IsAckExpired(k, now),
 		}
 	}
 	return out
@@ -157,6 +181,9 @@ func buildAckJSONMap(st config.State, now time.Time) map[string]ackListJSONEntry
 
 func formatAckListMeta(style render.Style, tr i18n.Bundle, tsLabel string, ackedAt time.Time, meta config.AckMeta, now time.Time) string {
 	parts := []string{style.Dim(tsLabel + " " + ackedAt.UTC().Format("2006-01-02 15:04 UTC"))}
+	if meta.CIHeadSHA != "" {
+		parts = append(parts, style.Magenta(tr.AckCIBadge(meta.CIHeadSHA, len(meta.CIFailingChecks))))
+	}
 	if meta.Until != nil && !meta.Until.IsZero() {
 		expired := !now.Before(meta.Until.UTC())
 		status := tr.AckUntilStatus(meta.Until.UTC().Sub(now), expired)
@@ -189,7 +216,7 @@ func (a *app) runAckClear(dir string, extraArgs int, style render.Style, tr i18n
 	return 0
 }
 
-func (a *app) runAckToggle(ctx context.Context, dir string, args []string, undo bool, note string, now, until time.Time, style render.Style, tr i18n.Bundle) int {
+func (a *app) runAckToggle(ctx context.Context, dir string, args []string, undo, ackCI bool, note string, now, until time.Time, style render.Style, tr i18n.Bundle) int {
 	refs, code := a.resolveAckRefs(ctx, args)
 	if code != 0 {
 		return code
@@ -202,6 +229,9 @@ func (a *app) runAckToggle(ctx context.Context, dir string, args []string, undo 
 
 	if undo {
 		return a.applyAckUndo(dir, st, refs, style, tr)
+	}
+	if ackCI {
+		return a.applyAckCI(ctx, dir, st, refs, note, now, until, style, tr)
 	}
 	return a.applyAckSet(dir, st, refs, note, now, until, style, tr)
 }
@@ -249,6 +279,107 @@ func (a *app) applyAckSet(dir string, st config.State, refs []github.PRRef, note
 		a.outln(style.Green("✓ " + tr.AckSavedWithMeta(ref.String(), ts, untilStr, note)))
 	}
 	return 0
+}
+
+type ciAckSnapshot struct {
+	ref     github.PRRef
+	headSHA string
+	checks  []string
+	noFail  bool
+	err     error
+}
+
+func (a *app) applyAckCI(ctx context.Context, dir string, st config.State, refs []github.PRRef, note string, now, until time.Time, style render.Style, tr i18n.Bundle) int {
+	svc, err := a.service(ctx)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 1
+	}
+	snaps := fetchCIAckSnapshots(ctx, svc, refs)
+
+	var untilPtr *time.Time
+	if !until.IsZero() {
+		u := until.UTC()
+		untilPtr = &u
+	}
+	saved := 0
+	hasErr := false
+	for _, snap := range snaps {
+		if snap.err != nil {
+			a.errf("error fetching %s: %v\n", snap.ref, snap.err)
+			hasErr = true
+			continue
+		}
+		if snap.noFail {
+			a.outln(style.Yellow("! " + tr.AckCINoFailing(snap.ref.String())))
+			hasErr = true
+			continue
+		}
+		key := config.AckKey(snap.ref.Owner+"/"+snap.ref.Repo, snap.ref.Number)
+		st.SetAckWithMetaEntry(key, now, config.AckMeta{
+			Note:            note,
+			Until:           untilPtr,
+			CIHeadSHA:       snap.headSHA,
+			CIFailingChecks: snap.checks,
+		})
+		saved++
+	}
+	if saved > 0 {
+		if err := config.SaveState(dir, st); err != nil {
+			a.errf("error saving state: %v\n", err)
+			return 1
+		}
+	}
+	untilStr := ""
+	if untilPtr != nil {
+		untilStr = untilPtr.Format("2006-01-02 15:04 UTC")
+	}
+	for _, snap := range snaps {
+		if snap.err != nil || snap.noFail {
+			continue
+		}
+		a.outln(style.Green("✓ " + tr.AckCISaved(snap.ref.String(), snap.headSHA, len(snap.checks), untilStr, note)))
+	}
+	if hasErr {
+		return 1
+	}
+	return 0
+}
+
+func fetchCIAckSnapshots(ctx context.Context, svc githubService, refs []github.PRRef) []ciAckSnapshot {
+	out := make([]ciAckSnapshot, len(refs))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, maxConcurrentPRDiagnoses)
+	for i, ref := range refs {
+		wg.Add(1)
+		go func(idx int, target github.PRRef) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				out[idx] = ciAckSnapshot{ref: target, err: ctx.Err()}
+				return
+			}
+			_, pr, err := svc.GetPullRequest(ctx, target)
+			if err != nil {
+				out[idx] = ciAckSnapshot{ref: target, err: err}
+				return
+			}
+			if strings.TrimSpace(pr.HeadSHA) == "" {
+				out[idx] = ciAckSnapshot{ref: target, err: errors.New("PR has no head commit SHA")}
+				return
+			}
+			failing := triage.FailingCheckNames(pr.Checks)
+			if len(failing) == 0 && pr.CIState != "FAILURE" && pr.CIState != "ERROR" {
+				out[idx] = ciAckSnapshot{ref: target, noFail: true}
+				return
+			}
+			out[idx] = ciAckSnapshot{ref: target, headSHA: pr.HeadSHA, checks: failing}
+		}(i, ref)
+	}
+	wg.Wait()
+	return out
 }
 
 func (a *app) resolveAckRefs(ctx context.Context, args []string) (refs []github.PRRef, exitCode int) {

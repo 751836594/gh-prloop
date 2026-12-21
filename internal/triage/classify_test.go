@@ -558,3 +558,69 @@ func TestClassifyWithAck(t *testing.T) {
 		}
 	})
 }
+
+func TestClassifyCIFlakeAck(t *testing.T) {
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	t1 := t0.Add(time.Hour)
+	base := github.PullRequest{
+		Repo:           "org/app",
+		Number:         99,
+		Author:         "me",
+		HeadSHA:        "aaa111",
+		HeadCommitDate: t0,
+		Mergeable:      "MERGEABLE",
+		ReviewDecision: "APPROVED",
+		CIState:        "FAILURE",
+		Checks: []github.CheckContext{
+			{Name: "Test (windows)", Conclusion: "FAILURE"},
+		},
+	}
+	ciAck := AckInfo{
+		At:              t1,
+		CIHeadSHA:       "aaa111",
+		CIFailingChecks: []string{"Test (windows)", "Test (macos)"},
+	}
+
+	// Matching SHA + subset of acked failing checks moves APPROVED_CI_FAIL -> APPROVED.
+	got := ClassifyWithAckInfo(base, "me", nil, ciAck)
+	if got.Bucket != BucketApproved || !got.CIAckedLocally || !got.AckedLocally {
+		t.Fatalf("expected APPROVED with CIAckedLocally, got bucket=%s ciAck=%v ack=%v (%s)", got.Bucket, got.CIAckedLocally, got.AckedLocally, got.Reason)
+	}
+
+	// Unapproved CI_FAILED moves to AWAITING_RE_REVIEW.
+	unapproved := base
+	unapproved.ReviewDecision = ""
+	gotUnapproved := ClassifyWithAckInfo(unapproved, "me", nil, ciAck)
+	if gotUnapproved.Bucket != BucketAwaitingReReview || !gotUnapproved.CIAckedLocally {
+		t.Fatalf("expected AWAITING_RE_REVIEW with CIAckedLocally, got %s (%s)", gotUnapproved.Bucket, gotUnapproved.Reason)
+	}
+
+	// New commit SHA wakes up APPROVED_CI_FAIL immediately.
+	newCommit := base
+	newCommit.HeadSHA = "bbb222"
+	if res := ClassifyWithAckInfo(newCommit, "me", nil, ciAck); res.Bucket != BucketApprovedCIFail || res.CIAckedLocally {
+		t.Fatalf("expected new SHA to wake APPROVED_CI_FAIL, got %s ciAck=%v", res.Bucket, res.CIAckedLocally)
+	}
+
+	// New failing check wakes up immediately even on same SHA.
+	newCheck := base
+	newCheck.Checks = append(append([]github.CheckContext{}, base.Checks...), github.CheckContext{Name: "Lint", Conclusion: "FAILURE"})
+	if res := ClassifyWithAckInfo(newCheck, "me", nil, ciAck); res.Bucket != BucketApprovedCIFail || res.CIAckedLocally {
+		t.Fatalf("expected new failing check to wake APPROVED_CI_FAIL, got %s ciAck=%v", res.Bucket, res.CIAckedLocally)
+	}
+
+	// New human comment after ack wakes up as ACTION_REQUIRED.
+	newComment := base
+	newComment.Comments = []github.Comment{{Author: &github.Author{Login: "maint", TypeName: "User"}, CreatedAt: t1.Add(time.Minute), Body: "please fix"}}
+	if res := ClassifyWithAckInfo(newComment, "me", nil, ciAck); res.Bucket != BucketActionRequired || res.CIAckedLocally {
+		t.Fatalf("expected new comment to wake ACTION_REQUIRED, got %s", res.Bucket)
+	}
+
+	// Reviewer perspective also honors CI ack when self-approved.
+	revPR := unapproved
+	revPR.Author = "alice"
+	revPR.Reviews = []github.Review{{Author: &github.Author{Login: "me", TypeName: "User"}, State: "APPROVED", SubmittedAt: t0}}
+	if res := ClassifyReviewerWithAckInfo(revPR, "me", nil, ciAck); res.Bucket != BucketApproved || !res.CIAckedLocally {
+		t.Fatalf("expected reviewer self-approved CI ack -> APPROVED, got %s ciAck=%v", res.Bucket, res.CIAckedLocally)
+	}
+}

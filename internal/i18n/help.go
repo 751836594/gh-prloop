@@ -162,21 +162,24 @@ var commandSpecs = []CommandSpec{
 	},
 	{
 		Name:      "ack",
-		SummaryEN: "Acknowledge non-blocking maintainer notes locally until new activity or --until expiry",
-		SummaryZH: "本地静默确认非阻塞维护者留言，直到有新动态或 --until 到期时自动恢复提醒",
+		SummaryEN: "Acknowledge non-blocking notes or snooze known CI flakes locally until new activity or expiry",
+		SummaryZH: "本地静默确认非阻塞维护者留言或已知 CI 波动，直到新动态/新提交/新失败或到期时自动唤醒",
 		UsageEN: []string{
 			"gh prloop ack [owner/repo#number|PR-URL ...] [flags]",
+			"gh prloop ack --ci [owner/repo#number ...] [--note ...] [--until 7d]",
 			"gh prloop ack --list [--json]",
 			"gh prloop ack --undo [owner/repo#number ...]",
 			"gh prloop ack --clear",
 		},
 		UsageZH: []string{
 			"gh prloop ack [owner/repo#编号|PR链接 ...] [参数]",
+			"gh prloop ack --ci [owner/repo#编号 ...] [--note ...] [--until 7d]",
 			"gh prloop ack --list [--json]",
 			"gh prloop ack --undo [owner/repo#编号 ...]",
 			"gh prloop ack --clear",
 		},
 		Flags: []FlagSpec{
+			{Name: "ci", IsBool: true, DescEN: "Snooze current failing CI checks on this head commit (auto-wakes on new commits or new check failures)", DescZH: "绑定当前 head 提交与失败检查集合，静默已知外部 CI 波动（新提交或新失败项自动唤醒）"},
 			{Name: "note", ValueHintEN: "text", ValueHintZH: "备注文本", DescEN: "Optional local note explaining why this PR is acknowledged", DescZH: "附带本地备忘说明（仅存本地 state.json）"},
 			{Name: "until", ValueHintEN: "dur|date", ValueHintZH: "时长|日期", DescEN: "Auto-resurface after duration or date (e.g. 3d, 12h, 1w, 2026-12-27)", DescZH: "到期自动恢复提醒（如 3d、12h、1w、2026-12-27）"},
 			{Name: "undo", IsBool: true, DescEN: "Remove the local acknowledgment for the given PR(s)", DescZH: "撤销指定 PR 的本地确认记录"},
@@ -188,13 +191,13 @@ var commandSpecs = []CommandSpec{
 		},
 		ExamplesEN: []string{
 			`gh prloop ack owner/repo#123 --note "Saturday merge" --until 3d`,
-			"gh prloop ack owner/repo#123 owner/repo#456",
+			`gh prloop ack owner/repo#123 --ci --note "upstream feed stale" --until 7d`,
 			"gh prloop ack --list",
 			"gh prloop ack --undo owner/repo#123",
 		},
 		ExamplesZH: []string{
 			`gh prloop ack owner/repo#123 --note "周六合并" --until 3d --lang zh`,
-			"gh prloop ack owner/repo#123 owner/repo#456 --lang zh",
+			`gh prloop ack owner/repo#123 --ci --note "上游偶发波动" --until 7d --lang zh`,
 			"gh prloop ack --list --lang zh",
 			"gh prloop ack --undo owner/repo#123 --lang zh",
 		},

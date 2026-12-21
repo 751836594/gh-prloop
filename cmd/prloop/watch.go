@@ -168,15 +168,15 @@ func (a *app) runWatchTick(
 	if opts.noDrafts {
 		prs = filterNonDrafts(prs)
 	}
-	var acks map[string]time.Time
+	var acks map[string]triage.AckInfo
 	if !opts.noAcks {
 		ackState := a.loadAckState()
 		a.pruneStaleAcks(ackState.Acks, opts.role, opts.repoFilter, opts.limit, false, fetched.prs)
-		acks = ackState.ActiveAcks(a.now().UTC())
+		acks = activeAckInfoMap(ackState, a.now().UTC())
 	}
 
 	filter := triage.NewBotFilter(opts.includeBots, mergeBotLists(cfg.IgnoreBots, opts.extraBots))
-	triaged := triage.TriageAllForRole(opts.role, prs, fetched.viewer, filter, acks)
+	triaged := triage.TriageAllForRoleWithAckInfo(opts.role, prs, fetched.viewer, filter, acks)
 	delta := a.computeAndSaveDelta(ctx, dir, opts.role, opts.repoFilter, opts.limit, fetched.viewer, triaged, opts.bucketFilter)
 
 	if opts.jsonOut {

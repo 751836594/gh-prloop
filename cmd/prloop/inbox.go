@@ -151,16 +151,16 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 
 	var (
 		ackState config.State
-		acks     map[string]time.Time
+		acks     map[string]triage.AckInfo
 	)
 	if !opts.noAcks {
 		ackState = a.loadAckState()
 		a.pruneStaleAcks(ackState.Acks, opts.role, opts.repoFilter, opts.limit, fetched.fromCache, fetched.prs)
-		acks = ackState.ActiveAcks(a.now().UTC())
+		acks = activeAckInfoMap(ackState, a.now().UTC())
 	}
 
 	filter := triage.NewBotFilter(opts.includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(opts.extraBots)))
-	triaged := triage.TriageAllForRole(opts.role, prs, fetched.viewer, filter, acks)
+	triaged := triage.TriageAllForRoleWithAckInfo(opts.role, prs, fetched.viewer, filter, acks)
 	if opts.changes {
 		return a.runInboxChanges(ctx, opts.role, opts.repoFilter, opts.limit, fetched, triaged, opts.bucketFilter, opts.format, opts.noColor, tr)
 	}
@@ -391,7 +391,7 @@ func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.Tri
 	titleBudget := max(24, render.DefaultRuleWidth-4-render.DisplayWidth(ref)-render.DisplayWidth(authorPlain))
 	a.outf("  %s  %s%s\n", st.Bold(ref), render.TruncateWidth(pr.Title, titleBudget), authorTag)
 
-	if role != triage.RoleReviewer && (b == triage.BucketWaitingReview || b == triage.BucketApproved) {
+	if role != triage.RoleReviewer && !item.AckedLocally && (b == triage.BucketWaitingReview || b == triage.BucketApproved) {
 		if pr.URL != "" {
 			a.outf("  %s %s\n", st.Dim("└─"), st.Dim(pr.URL))
 		}

@@ -124,17 +124,18 @@ gh prloop pack owner/repo#123 --raw                          # Force raw Markdow
 ```
 In an interactive terminal, `pack` (and `inbox --format md`) automatically renders styled headings, framed color diffs, and badges for human reading while keeping piped/redirected output (`| claude -p -`, `| pbcopy`) 100% pure canonical Markdown (pass `--raw` or `--no-color` to force raw output in a TTY).
 
-### 4. Acknowledge non-blocking maintainer notes locally
+### 4. Acknowledge non-blocking maintainer notes & known CI flakes locally
 ```bash
 gh prloop ack owner/repo#123                 # Hide from ACTION_REQUIRED until new human activity arrives
 gh prloop ack owner/repo#123 --note "Saturday merge" --until 3d  # Attach local note & auto-resurface after 3d
+gh prloop ack owner/repo#123 --ci --note "upstream flake" --until 7d  # Snooze known CI failures for current head SHA + failing checks
 gh prloop ack owner/repo#123 owner/repo#456  # Acknowledge multiple PRs in one command
 gh prloop ack                                # Acknowledge current git branch's PR
 gh prloop ack --list                         # List locally acknowledged PRs
 gh prloop ack --undo owner/repo#123          # Restore one or more PRs to normal triage
 gh prloop ack --clear                        # Clear all local acknowledgments
 ```
-Acknowledgments are stored locally in `~/.config/gh-prloop/state.json` (zero GitHub write side-effects) and never suppress merge conflicts or failing CI checks. Pass `gh prloop inbox --no-acks` to ignore them temporarily.
+Acknowledgments are stored locally in `~/.config/gh-prloop/state.json` (zero GitHub write side-effects) and never suppress merge conflicts. Plain `ack` leaves failing CI checks visible; opt-in `ack --ci` binds to the current `headSHA` + failing check set and automatically wakes back up on any new commit, new failing check, new human comment, or `--until` expiry. Pass `gh prloop inbox --no-acks` to ignore them temporarily.
 
 ### 5. Watch for incremental PR changes (read-only background monitor)
 ```bash
@@ -237,8 +238,8 @@ By default, `pack` excludes bot chatter, includes compact inline `diffHunk` snip
 ### Does `gh-prloop` make any write changes to GitHub?
 Read-only by default. `gh-prloop` never pushes branches, merges or closes PRs, or posts comments/reviews. The only GitHub write action is opting in explicitly to `gh prloop ci --rerun-flakes`, which re-runs GitHub Actions jobs classified as `LIKELY_EXTERNAL_OR_FLAKE` (and supports `--dry-run` preview plus clear HTTP 403 hints with direct links on external repositories). Local files are written under `~/.config/gh-prloop/` only when you opt in (`state.json` via `ack`, `inbox-cache.json` via `--cache` / `cacheTTL`, or `snapshot.json` via `--changes`).
 
-### How do I silence non-blocking maintainer comments without replying on GitHub?
-Run `gh prloop ack owner/repo#123` (or batch multiple PRs: `gh prloop ack owner/repo#123 owner/repo#456`). Acknowledged PRs leave `ACTION_REQUIRED` locally and automatically resurface as soon as newer human activity arrives. Local acknowledgments never suppress `CONFLICTING`, `CI_FAILED`, or `APPROVED_CI_FAIL`, and can be reversed with `gh prloop ack --undo` or bypassed with `gh prloop inbox --no-acks`.
+### How do I silence non-blocking maintainer comments or known CI flakes without replying on GitHub?
+Run `gh prloop ack owner/repo#123` (or batch multiple PRs: `gh prloop ack owner/repo#123 owner/repo#456`) for non-blocking comments, or `gh prloop ack owner/repo#123 --ci --note "upstream flake" --until 7d` for confirmed external CI flakes. Comment acks resurface as soon as newer human activity arrives; `--ci` acks bind to the current `headSHA` and failing check names, waking up automatically on any new commit, new failing check, new comment, or expiry. Local acknowledgments never suppress `CONFLICTING`, and can be reversed with `gh prloop ack --undo` or bypassed with `gh prloop inbox --no-acks`.
 
 ---
 

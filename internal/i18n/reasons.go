@@ -32,6 +32,9 @@ func (b Bundle) FormatTriageReasonForRole(role triage.Role, item triage.TriagedP
 	case triage.BucketApprovedCIFail, triage.BucketCIFailed:
 		return formatZHCIFailReason(item.FailingChecks)
 	case triage.BucketApproved:
+		if item.CIAckedLocally {
+			return "已获审批，已知 CI 波动已本地静默"
+		}
 		return "已获审批，随时可合并"
 	case triage.BucketAwaitingReReview:
 		return formatZHAwaitingReason(item)
@@ -86,8 +89,14 @@ func formatZHReviewerReason(item triage.TriagedPR) string {
 	case triage.BucketApprovedCIFail, triage.BucketCIFailed:
 		return formatZHCIFailReason(item.FailingChecks)
 	case triage.BucketApproved:
+		if item.CIAckedLocally {
+			return "你已审批，已知 CI 波动已本地静默"
+		}
 		return "你已审批，随时可合并"
 	case triage.BucketAwaitingReReview:
+		if item.CIAckedLocally {
+			return fmt.Sprintf("已知 CI 波动已本地静默，等待 @%s 新动态", author)
+		}
 		if item.AckedLocally {
 			return fmt.Sprintf("已在本地确认，等待 @%s 新动态", author)
 		}
@@ -127,6 +136,9 @@ func formatZHEventKind(kind string) string {
 }
 
 func formatZHAwaitingReason(item triage.TriagedPR) string {
+	if item.CIAckedLocally {
+		return "已知 CI 波动已本地静默，等待新动态"
+	}
 	if item.AckedLocally {
 		return fmt.Sprintf("已在 @%s 之后本地确认，等待新动态", item.LastHumanBy)
 	}

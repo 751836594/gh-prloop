@@ -54,6 +54,14 @@ type HumanEvent struct {
 	Resolved bool      `json:"resolved,omitempty"`
 }
 
+// AckInfo holds local acknowledgment state for a single PR: an optional timestamp
+// for human feedback and an optional (CIHeadSHA, CIFailingChecks) fingerprint for snoozing known CI flakes.
+type AckInfo struct {
+	At              time.Time
+	CIHeadSHA       string
+	CIFailingChecks []string
+}
+
 type TriagedPR struct {
 	PR                  github.PullRequest `json:"pr"`
 	Bucket              Bucket             `json:"bucket"`
@@ -62,6 +70,7 @@ type TriagedPR struct {
 	UnaddressedFeedback []HumanEvent       `json:"unaddressedFeedback,omitempty"`
 	FailingChecks       []string           `json:"failingChecks,omitempty"`
 	AckedLocally        bool               `json:"ackedLocally,omitempty"`
+	CIAckedLocally      bool               `json:"ciAckedLocally,omitempty"`
 	LastHumanAt         *time.Time         `json:"lastHumanAt,omitempty"`
 	LastHumanBy         string             `json:"lastHumanBy,omitempty"`
 	LastSelfActionAt    time.Time          `json:"lastSelfActionAt"`
@@ -154,6 +163,11 @@ func Classify(pr github.PullRequest, selfLogin string, filter *BotFilter) Triage
 // ClassifyWithAck classifies a PR while optionally applying a local acknowledgment timestamp.
 // Human comments/reviews at or before ackAt are treated as acknowledged until newer activity arrives.
 func ClassifyWithAck(pr github.PullRequest, selfLogin string, filter *BotFilter, ackAt time.Time) TriagedPR {
+	return ClassifyWithAckInfo(pr, selfLogin, filter, AckInfo{At: ackAt})
+}
+
+// ClassifyWithAckInfo classifies a PR while applying both timestamp acks and optional CI flake fingerprints.
+func ClassifyWithAckInfo(pr github.PullRequest, selfLogin string, filter *BotFilter, ack AckInfo) TriagedPR {
 	if filter == nil {
 		filter = NewBotFilter(false, nil)
 	}
@@ -162,13 +176,15 @@ func ClassifyWithAck(pr github.PullRequest, selfLogin string, filter *BotFilter,
 	}
 
 	tl := collectTimeline(pr, selfLogin, filter)
-	ackedLocally := !ackAt.IsZero() && ackAt.After(tl.lastSelf)
-	if !ackAt.IsZero() {
-		tl.bumpSelf(ackAt)
+	ackedLocally := !ack.At.IsZero() && ack.At.After(tl.lastSelf)
+	if !ack.At.IsZero() {
+		tl.bumpSelf(ack.At)
 	}
 	approved, lastApproval := tl.effectiveApproval(pr.ReviewDecision)
 	unaddressed := filterUnaddressed(tl, approved, lastApproval)
-	failing := failingCheckNames(pr.Checks)
+	failing := FailingCheckNames(pr.Checks)
+	ciFailed := isCIFailed(pr, failing)
+	ciAcked := ciFailed && matchesCIAck(pr, failing, ack)
 
 	res := TriagedPR{
 		PR:                  pr,
@@ -184,8 +200,9 @@ func ClassifyWithAck(pr github.PullRequest, selfLogin string, filter *BotFilter,
 		res.LastHumanBy = last.Author
 	}
 
-	res.Bucket, res.Reason = decideBucket(pr, approved, ackedLocally, res.LastHumanBy, len(tl.allHumans) > 0, unaddressed, failing)
-	res.AckedLocally = ackedLocally && res.Bucket == BucketAwaitingReReview
+	res.Bucket, res.Reason = decideBucket(pr, approved, ackedLocally, ciFailed, ciAcked, res.LastHumanBy, len(tl.allHumans) > 0, unaddressed, failing)
+	res.CIAckedLocally = ciAcked && (res.Bucket == BucketApproved || res.Bucket == BucketAwaitingReReview)
+	res.AckedLocally = (ackedLocally && res.Bucket == BucketAwaitingReReview) || res.CIAckedLocally
 	return res
 }
 
@@ -336,7 +353,8 @@ func filterUnaddressed(tl prTimeline, approved bool, lastApproval time.Time) []H
 	return out
 }
 
-func failingCheckNames(checks []github.CheckContext) []string {
+// FailingCheckNames returns the names of all failing check runs/contexts on a PR.
+func FailingCheckNames(checks []github.CheckContext) []string {
 	var names []string
 	for _, ch := range checks {
 		if IsFailingConclusion(ch.Conclusion) || IsFailingConclusion(ch.Status) {
@@ -344,6 +362,36 @@ func failingCheckNames(checks []github.CheckContext) []string {
 		}
 	}
 	return names
+}
+
+func isCIFailed(pr github.PullRequest, failing []string) bool {
+	return pr.CIState == "FAILURE" || pr.CIState == "ERROR" || len(failing) > 0
+}
+
+func matchesCIAck(pr github.PullRequest, failing []string, ack AckInfo) bool {
+	ackSHA := strings.TrimSpace(ack.CIHeadSHA)
+	prSHA := strings.TrimSpace(pr.HeadSHA)
+	if ackSHA == "" || prSHA == "" || !strings.EqualFold(prSHA, ackSHA) {
+		return false
+	}
+	if len(failing) == 0 {
+		return len(ack.CIFailingChecks) == 0
+	}
+	if len(ack.CIFailingChecks) == 0 {
+		return false
+	}
+	acked := make(map[string]struct{}, len(ack.CIFailingChecks))
+	for _, name := range ack.CIFailingChecks {
+		if norm := strings.ToLower(strings.TrimSpace(name)); norm != "" {
+			acked[norm] = struct{}{}
+		}
+	}
+	for _, name := range failing {
+		if _, ok := acked[strings.ToLower(strings.TrimSpace(name))]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func formatFailingChecks(failing []string) string {
@@ -361,12 +409,14 @@ func decideBucket(
 	pr github.PullRequest,
 	approved bool,
 	ackedLocally bool,
+	ciFailed bool,
+	ciAcked bool,
 	lastHumanBy string,
 	hasHumanHistory bool,
 	unaddressed []HumanEvent,
 	failing []string,
 ) (bucket Bucket, reason string) {
-	ciFailed := pr.CIState == "FAILURE" || pr.CIState == "ERROR" || len(failing) > 0
+	effectiveCIFailed := ciFailed && !ciAcked
 
 	switch {
 	case len(unaddressed) > 0:
@@ -377,12 +427,16 @@ func decideBucket(
 		return BucketActionRequired, fmt.Sprintf("new %s from @%s", latest.Kind, latest.Author)
 	case pr.Mergeable == "CONFLICTING":
 		return BucketConflicting, fmt.Sprintf("merge conflicts against %s", pr.BaseRef)
-	case approved && ciFailed:
+	case approved && effectiveCIFailed:
 		return BucketApprovedCIFail, fmt.Sprintf("approved, but %d CI check(s) failing%s (do not force-push blindly)", max(1, len(failing)), formatFailingChecks(failing))
-	case ciFailed:
+	case effectiveCIFailed:
 		return BucketCIFailed, fmt.Sprintf("%d CI check(s) failing%s", max(1, len(failing)), formatFailingChecks(failing))
+	case approved && ciAcked:
+		return BucketApproved, "approved; known CI flake acknowledged locally"
 	case approved:
 		return BucketApproved, "approved and ready to merge"
+	case ciAcked:
+		return BucketAwaitingReReview, "known CI flake acknowledged locally; awaiting maintainer"
 	case hasHumanHistory:
 		if ackedLocally {
 			return BucketAwaitingReReview, fmt.Sprintf("acknowledged locally after @%s; waiting for new activity", lastHumanBy)
@@ -442,9 +496,14 @@ func TriageAll(prs []github.PullRequest, selfLogin string, filter *BotFilter) []
 
 // TriageAllWithAcks classifies and sorts PRs while applying local ack timestamps keyed by "owner/repo#number".
 func TriageAllWithAcks(prs []github.PullRequest, selfLogin string, filter *BotFilter, acks map[string]time.Time) []TriagedPR {
+	return TriageAllWithAckInfo(prs, selfLogin, filter, ackTimesToInfo(acks))
+}
+
+// TriageAllWithAckInfo classifies and sorts PRs while applying timestamp and CI flake acks.
+func TriageAllWithAckInfo(prs []github.PullRequest, selfLogin string, filter *BotFilter, acks map[string]AckInfo) []TriagedPR {
 	out := make([]TriagedPR, 0, len(prs))
 	for _, pr := range prs {
-		out = append(out, ClassifyWithAck(pr, selfLogin, filter, lookupAck(acks, pr)))
+		out = append(out, ClassifyWithAckInfo(pr, selfLogin, filter, lookupAckInfo(acks, pr)))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		oi, oj := BucketOrder(out[i].Bucket), BucketOrder(out[j].Bucket)
@@ -456,13 +515,24 @@ func TriageAllWithAcks(prs []github.PullRequest, selfLogin string, filter *BotFi
 	return out
 }
 
-func lookupAck(acks map[string]time.Time, pr github.PullRequest) time.Time {
+func ackTimesToInfo(acks map[string]time.Time) map[string]AckInfo {
 	if len(acks) == 0 {
-		return time.Time{}
+		return nil
+	}
+	out := make(map[string]AckInfo, len(acks))
+	for k, ts := range acks {
+		out[k] = AckInfo{At: ts}
+	}
+	return out
+}
+
+func lookupAckInfo(acks map[string]AckInfo, pr github.PullRequest) AckInfo {
+	if len(acks) == 0 {
+		return AckInfo{}
 	}
 	key := strings.ToLower(pr.Repo) + "#" + strconv.Itoa(pr.Number)
-	if t, ok := acks[key]; ok {
-		return t
+	if info, ok := acks[key]; ok {
+		return info
 	}
 	return acks[pr.Repo+"#"+strconv.Itoa(pr.Number)]
 }
