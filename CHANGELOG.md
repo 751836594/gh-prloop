@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-21
+
 ### Changed
 - Unify `●`/`○` status dots across `ci --failed` and `inbox --changes` header metric strips, align section dividers dynamically to widened header card widths, and compact `APPROVED` entries under `inbox --all`.
 - Include per-file `(+add/-del)` counts directly from GraphQL in `gh prloop pack` `## Changed Files` even without `--diff`.
@@ -79,7 +81,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/751836594/gh-prloop/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/751836594/gh-prloop/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/751836594/gh-prloop/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/751836594/gh-prloop/compare/v0.2.0...v0.2.1
