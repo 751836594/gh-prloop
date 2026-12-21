@@ -20,21 +20,10 @@ func (a *app) runCI(ctx context.Context, args []string) int {
 	if handled, code := parseSubcommandFlags(fs, args, true); handled {
 		return code
 	}
-	if fs.NArg() != 1 {
-		a.errln("usage: gh prloop ci <owner/repo#number|PR-URL> [--json] [--no-color]")
-		return 2
-	}
 
-	ref, err := github.ParsePRRef(fs.Arg(0))
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return 2
-	}
-
-	svc, err := a.service(ctx)
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return 1
+	svc, ref, code := a.resolvePRArg(ctx, fs.Args(), "usage: gh prloop ci [owner/repo#number|PR-URL] [--json] [--no-color]")
+	if code != 0 {
+		return code
 	}
 
 	_, pr, err := svc.GetPullRequest(ctx, ref)

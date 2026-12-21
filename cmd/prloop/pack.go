@@ -19,21 +19,10 @@ func (a *app) runPack(ctx context.Context, args []string) int {
 	if handled, code := parseSubcommandFlags(fs, args, true); handled {
 		return code
 	}
-	if fs.NArg() != 1 {
-		a.errln("usage: gh prloop pack <owner/repo#number|PR-URL> [--diff] [--ci=true]")
-		return 2
-	}
 
-	ref, err := github.ParsePRRef(fs.Arg(0))
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return 2
-	}
-
-	svc, err := a.service(ctx)
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return 1
+	svc, ref, code := a.resolvePRArg(ctx, fs.Args(), "usage: gh prloop pack [owner/repo#number|PR-URL] [--diff] [--ci=true]")
+	if code != 0 {
+		return code
 	}
 
 	viewer, pr, err := svc.GetPullRequest(ctx, ref)

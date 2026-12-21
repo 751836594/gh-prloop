@@ -77,6 +77,7 @@ gh-prloop inbox  @you (18 open PRs)
 
 ### 2. 诊断失败的 CI 任务（区分代码回归 vs 外部 Flake）
 ```bash
+gh prloop ci                                # 自动推断当前 Git 分支对应的 PR
 gh prloop ci owner/repo#123
 gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
@@ -84,6 +85,7 @@ gh prloop ci https://github.com/owner/repo/pull/123 --json
 
 ### 3. 一键打包跟进上下文喂给 Coding Agent
 ```bash
+gh prloop pack                              # 自动推断当前 Git 分支对应的 PR
 gh prloop pack owner/repo#123               # 输出精简 Markdown 上下文
 gh prloop pack owner/repo#123 | pbcopy      # 复制到剪贴板贴给 Cursor / Antigravity
 gh prloop pack owner/repo#123 --diff | claude -p -
