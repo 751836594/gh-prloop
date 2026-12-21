@@ -212,7 +212,7 @@ func TestAppInbox(t *testing.T) {
 	if code := h.app.run(context.Background(), []string{"inbox", "--all", "--no-color"}); code != 0 {
 		t.Fatalf("inbox --all code=%d", code)
 	}
-	for _, want := range []string{"CONFLICTING", "CI_FAILED", "APPROVED_CI_FAIL", "APPROVED — ready", "AWAITING_RE_REVIEW", "WAITING_REVIEW"} {
+	for _, want := range []string{"CONFLICTING", "CI_FAILED", "APPROVED_CI_FAIL", "● APPROVED (1)", "ready to merge", "AWAITING_RE_REVIEW", "WAITING_REVIEW"} {
 		if !strings.Contains(h.stdout.String(), want) {
 			t.Fatalf("inbox --all missing %q:\n%s", want, h.stdout.String())
 		}
@@ -692,7 +692,7 @@ func TestAppInboxBucketAckFooterAndCache(t *testing.T) {
 		t.Fatalf("expected cache hit with still 1 live fetch, got %d", svc.listCalls)
 	}
 	out := h.stdout.String()
-	if !strings.Contains(out, "[cached 20s ago]") || !strings.Contains(out, "No PRs matched") || !strings.Contains(out, "1 PR(s) locally acknowledged") {
+	if !strings.Contains(out, "cached 20s ago") || !strings.Contains(out, "No PRs matched") || !strings.Contains(out, "1 PR(s) locally acknowledged") {
 		t.Fatalf("expected cache note and ack tip on empty filtered bucket, got:\n%s", out)
 	}
 
@@ -751,7 +751,7 @@ func TestAppCIBatchAndEffectiveReview(t *testing.T) {
 	out := h.stdout.String()
 	idx1 := strings.Index(out, "org/one#1")
 	idx2 := strings.Index(out, "org/two#2")
-	if idx1 < 0 || idx2 <= idx1 || !strings.Contains(out, "Review: APPROVED | CI: FAILURE") || !strings.Contains(out, "---\n") {
+	if idx1 < 0 || idx2 <= idx1 || !strings.Contains(out, "Review: APPROVED  ·  CI: FAILURE") || !strings.Contains(out, "╭─ gh-prloop ci") {
 		t.Fatalf("unexpected batch ci output:\n%s", out)
 	}
 
@@ -932,9 +932,12 @@ func TestAppCIFailedAutoScanAndGrouping(t *testing.T) {
 	idxReg := strings.Index(out, "● REGRESSION")
 	idxFlake := strings.Index(out, "● FLAKE")
 	if idxReg < 0 || idxFlake <= idxReg ||
-		!strings.Contains(out, "REGRESSION: 1  |  UNKNOWN: 0  |  FLAKE: 2") ||
-		!strings.Contains(out, "TestFormFill (2)  — timeout") ||
-		strings.Contains(out, "CI Diagnosis  org/app#3") {
+		!strings.Contains(out, "REGRESSION 1  ·  UNKNOWN 0  ·  FLAKE 2") ||
+		!strings.Contains(out, "TestFormFill  [2 PRs · timeout]") ||
+		!strings.Contains(out, "#1*") ||
+		!strings.Contains(out, "Test Builds / windows-latest") ||
+		!strings.Contains(out, "Next: gh prloop ci org/app#3") ||
+		strings.Contains(out, "Changed files:") {
 		t.Fatalf("unexpected --failed --summary output:\n%s", out)
 	}
 
@@ -953,5 +956,101 @@ func TestAppCIFailedAutoScanAndGrouping(t *testing.T) {
 	h.stdout.Reset()
 	if code := h.app.run(context.Background(), []string{"ci", "--failed", "--no-color"}); code != 0 || !strings.Contains(h.stdout.String(), "No open PRs with failing CI checks found") {
 		t.Fatalf("zero failing PRs: code=%d out=%q", code, h.stdout.String())
+	}
+}
+
+func TestAppLanguageSelectionAndChineseUI(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"lang":"zh"}`), 0o600); err != nil {
+		t.Fatalf("write config.json: %v", err)
+	}
+
+	svc := &fakeService{
+		viewer: "751836594",
+		openPRs: []github.PullRequest{
+			{
+				Repo: "org/a", Number: 1, Title: "fix: auth", URL: "https://github.com/org/a/pull/1",
+				Mergeable: "MERGEABLE", ReviewDecision: "APPROVED", CIState: "FAILURE", HeadCommitDate: t0,
+				Checks: []github.CheckContext{{Name: "Test Builds (windows-latest)", Conclusion: "FAILURE", JobID: 301}},
+			},
+			{
+				Repo: "org/b", Number: 2, Title: "fix: lint", URL: "https://github.com/org/b/pull/2",
+				Mergeable: "MERGEABLE", CIState: "FAILURE", HeadCommitDate: t0,
+				Checks: []github.CheckContext{{Name: "Test Builds (ubuntu-latest)", Conclusion: "FAILURE", JobID: 302}},
+			},
+		},
+		prsByRef: map[string]github.PullRequest{
+			"org/a#1": {
+				Repo: "org/a", Number: 1, Title: "fix: auth", ReviewDecision: "APPROVED",
+				CIState: "FAILURE", ChangedFiles: []string{"pkg/x.go"},
+				Checks: []github.CheckContext{{Name: "Test Builds (windows-latest)", Conclusion: "FAILURE", JobID: 301}},
+			},
+			"org/b#2": {
+				Repo: "org/b", Number: 2, Title: "fix: lint",
+				CIState: "FAILURE", ChangedFiles: []string{"pkg/y.go"},
+				Checks: []github.CheckContext{{Name: "Test Builds (ubuntu-latest)", Conclusion: "FAILURE", JobID: 302}},
+			},
+		},
+		jobLogs: map[int64]string{
+			301: "--- FAIL: TestFlakeAlpha (1.0s)\ncontext deadline exceeded\n",
+			302: "--- FAIL: TestFlakeBeta (1.0s)\nwait for an upstream update\n",
+		},
+		stats: github.UserStats{
+			Login: "751836594", Name: "Steven", TotalPRs: 20, MergedPRs: 16, OpenPRs: 2, ClosedPRs: 2,
+			RecentRepos: []github.RepoStatCount{{Repo: "org/a", Count: 10, Stars: 120}},
+		},
+	}
+
+	h := newTestHarness(svc, nil)
+	h.app.configDir = func() (string, error) { return dir, nil }
+	h.app.getenv = func(string) string { return "" }
+
+	// Config "lang": "zh" localizes inbox, ci --failed --summary (collapsing 2 single-PR flakes), stats, ack, and help.
+	if code := h.app.run(context.Background(), []string{"inbox", "--no-color"}); code != 0 {
+		t.Fatalf("zh inbox code=%d err=%q", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stdout.String(), "已审批但 CI 失败") || !strings.Contains(h.stdout.String(), "待处理") {
+		t.Fatalf("expected Chinese inbox output:\n%s", h.stdout.String())
+	}
+
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ci", "--failed", "--summary", "--no-color"}); code != 0 {
+		t.Fatalf("zh ci --failed code=%d err=%q", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stdout.String(), "偶发波动") || !strings.Contains(h.stdout.String(), "零星单 PR 波动 (2)") || !strings.Contains(h.stdout.String(), "#1*") {
+		t.Fatalf("expected Chinese ci summary with collapsed single flakes:\n%s", h.stdout.String())
+	}
+
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"stats", "--no-color"}); code != 0 {
+		t.Fatalf("zh stats code=%d err=%q", code, h.stderr.String())
+	}
+	if !strings.Contains(h.stdout.String(), "Pull Shark 成就进度") || !strings.Contains(h.stdout.String(), "高频贡献仓库") {
+		t.Fatalf("expected Chinese stats output:\n%s", h.stdout.String())
+	}
+
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"ack", "org/a#1", "--no-color"}); code != 0 || !strings.Contains(h.stdout.String(), "已在本地确认") {
+		t.Fatalf("zh ack code=%d out=%q", code, h.stdout.String())
+	}
+
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"help"}); code != 0 || !strings.Contains(h.stdout.String(), "子命令:") {
+		t.Fatalf("zh help code=%d out=%q", code, h.stdout.String())
+	}
+
+	// Leading global --lang en overrides config.json "lang": "zh".
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"--lang", "en", "stats", "--no-color"}); code != 0 || !strings.Contains(h.stdout.String(), "Pull Shark Progress") {
+		t.Fatalf("global --lang en override: code=%d out=%q", code, h.stdout.String())
+	}
+
+	// Invalid or missing --lang returns exit code 2.
+	for _, bad := range [][]string{{"--lang", "fr", "inbox"}, {"--lang"}, {"inbox", "--lang", "invalid"}, {"help", "--lang", "invalid"}} {
+		h.stderr.Reset()
+		if code := h.app.run(context.Background(), bad); code != 2 {
+			t.Fatalf("args %v returned code %d, want 2", bad, code)
+		}
 	}
 }

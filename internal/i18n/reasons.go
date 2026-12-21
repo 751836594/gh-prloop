@@ -1,0 +1,203 @@
+package i18n
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/751836594/gh-prloop/internal/triage"
+)
+
+// FormatTriageReason renders a human-friendly reason for a triaged PR in the active language.
+func (b Bundle) FormatTriageReason(item triage.TriagedPR) string {
+	if !b.IsZH() {
+		return item.Reason
+	}
+	switch item.Bucket {
+	case triage.BucketActionRequired:
+		return formatZHActionReason(item)
+	case triage.BucketConflicting:
+		if item.PR.BaseRef != "" {
+			return fmt.Sprintf("与目标分支 %s 存在合并冲突", item.PR.BaseRef)
+		}
+		return "存在合并冲突"
+	case triage.BucketApprovedCIFail:
+		return fmt.Sprintf("已审批，但有 %d 项 CI 失败%s（请勿盲目强推）", max(1, len(item.FailingChecks)), formatZHCheckList(item.FailingChecks))
+	case triage.BucketCIFailed:
+		return fmt.Sprintf("有 %d 项 CI 失败%s", max(1, len(item.FailingChecks)), formatZHCheckList(item.FailingChecks))
+	case triage.BucketApproved:
+		return "已获审批，随时可合并"
+	case triage.BucketAwaitingReReview:
+		return formatZHAwaitingReason(item)
+	default:
+		return "状态干净，等待评审"
+	}
+}
+
+func formatZHActionReason(item triage.TriagedPR) string {
+	if len(item.UnaddressedFeedback) == 0 {
+		return item.Reason
+	}
+	latest := item.UnaddressedFeedback[len(item.UnaddressedFeedback)-1]
+	if latest.Path != "" {
+		return fmt.Sprintf("@%s 在 %s 留下新评审意见", latest.Author, latest.Path)
+	}
+	return fmt.Sprintf("@%s 留下新%s", latest.Author, formatZHEventKind(latest.Kind))
+}
+
+func formatZHEventKind(kind string) string {
+	switch kind {
+	case "comment":
+		return "评论"
+	case "thread":
+		return "行内评审意见"
+	case "review:CHANGES_REQUESTED":
+		return "修改要求"
+	case "review:COMMENTED":
+		return "评审意见"
+	default:
+		return "反馈"
+	}
+}
+
+func formatZHAwaitingReason(item triage.TriagedPR) string {
+	if item.AckedLocally {
+		return fmt.Sprintf("已在 @%s 之后本地确认，等待新动态", item.LastHumanBy)
+	}
+	if item.PR.ReviewDecision == "CHANGES_REQUESTED" {
+		return fmt.Sprintf("已回应 @%s 的修改要求，等待复审", item.LastHumanBy)
+	}
+	if item.LastHumanBy != "" {
+		return fmt.Sprintf("已在 @%s 之后回复或推送，等待维护者", item.LastHumanBy)
+	}
+	return "已更新，等待复审"
+}
+
+func formatZHCheckList(checks []string) string {
+	const maxPreview = 2
+	if len(checks) == 0 {
+		return ""
+	}
+	if len(checks) <= maxPreview {
+		return "：" + strings.Join(checks, "、")
+	}
+	return fmt.Sprintf("：%s（另有 %d 项）", strings.Join(checks[:maxPreview], "、"), len(checks)-maxPreview)
+}
+
+// FormatDeltaHeadline renders a concise transition label placed beside the PR ref in `inbox --changes`.
+func (b Bundle) FormatDeltaHeadline(ch triage.PRDelta) string {
+	switch ch.Kind {
+	case triage.DeltaMerged:
+		if b.IsZH() {
+			return fmt.Sprintf("已合并（原状态：%s）", b.BucketShortLabel(ch.PrevBucket))
+		}
+		return fmt.Sprintf("merged (was %s)", ch.PrevBucket)
+	case triage.DeltaClosed:
+		if b.IsZH() {
+			return fmt.Sprintf("未合并已关闭（原状态：%s）", b.BucketShortLabel(ch.PrevBucket))
+		}
+		return fmt.Sprintf("closed without merge (was %s)", ch.PrevBucket)
+	case triage.DeltaRemoved:
+		if b.IsZH() {
+			return fmt.Sprintf("已移出 Open 队列（原状态：%s）", b.BucketShortLabel(ch.PrevBucket))
+		}
+		return fmt.Sprintf("removed from open queue (was %s)", ch.PrevBucket)
+	case triage.DeltaNewPR:
+		if b.IsZH() {
+			return fmt.Sprintf("新建 PR（%s）", b.BucketShortLabel(ch.CurrBucket))
+		}
+		return fmt.Sprintf("new open PR (%s)", ch.CurrBucket)
+	case triage.DeltaBucketChanged, triage.DeltaNewFeedback:
+		if ch.PrevBucket != "" && ch.CurrBucket != "" && ch.PrevBucket != ch.CurrBucket {
+			if b.IsZH() {
+				return fmt.Sprintf("%s → %s", b.BucketShortLabel(ch.PrevBucket), b.BucketShortLabel(ch.CurrBucket))
+			}
+			return fmt.Sprintf("%s -> %s", ch.PrevBucket, ch.CurrBucket)
+		}
+		if b.IsZH() && ch.Kind == triage.DeltaNewFeedback {
+			return "收到新的人类评审反馈"
+		}
+		return ch.Summary
+	case triage.DeltaCIChanged:
+		return strings.ReplaceAll(ch.Summary, " -> ", " → ")
+	default:
+		return ch.Summary
+	}
+}
+
+// FormatCompactCIReason turns a verbose triage CI reason into a crisp inline tag.
+func (b Bundle) FormatCompactCIReason(reason, signature string) string {
+	r := strings.TrimSpace(reason)
+	if r == "" || strings.EqualFold(r, signature) || r == "inspect extracted failure lines" {
+		return ""
+	}
+	if b.IsZH() {
+		return translateZHCIReason(r, true)
+	}
+	shortEN := map[string]string{
+		"failing test/doc appears outside files modified by this PR":  "outside PR diff",
+		"timeout / context deadline exceeded":                         "timeout",
+		"upstream stale data dependency":                              "upstream stale data",
+		"external HTTP 429 rate-limit":                                "HTTP 429 rate-limit",
+		"external status check (no GitHub Actions job log available)": "external check (no Actions log)",
+		"CI job cancelled / fail-fast":                                "cancelled / fail-fast",
+	}
+	if s, ok := shortEN[r]; ok {
+		return s
+	}
+	return r
+}
+
+// FormatFullCIReason localizes a full CI diagnosis reason line for `gh prloop ci <ref>`.
+func (b Bundle) FormatFullCIReason(reason string) string {
+	r := strings.TrimSpace(reason)
+	if !b.IsZH() || r == "" {
+		return r
+	}
+	return translateZHCIReason(r, false)
+}
+
+func translateZHCIReason(r string, compact bool) string {
+	exactCompact := map[string]string{
+		"failing test/doc appears outside files modified by this PR":  "非本 PR 改动文件",
+		"timeout / context deadline exceeded":                         "超时",
+		"network i/o timeout":                                         "网络超时",
+		"transient network connection reset":                          "网络重置",
+		"transient connection refused":                                "连接被拒绝",
+		"transient network timeout":                                   "网络超时",
+		"transient socket hang up":                                    "连接中断",
+		"transient DNS resolution failure":                            "DNS 解析波动",
+		"transient TLS handshake timeout":                             "TLS 握手超时",
+		"transient upstream HTTP 502":                                 "上游 HTTP 502",
+		"transient upstream HTTP 503":                                 "上游 HTTP 503",
+		"transient upstream HTTP 504":                                 "上游 HTTP 504",
+		"upstream stale data dependency":                              "上游数据过期",
+		"external HTTP 429 rate-limit":                                "外部 429 限流",
+		"pytest-xdist worker crash":                                   "pytest worker 崩溃",
+		"test runner worker crash":                                    "测试进程崩溃",
+		"CI job cancelled / fail-fast":                                "任务被取消 / fail-fast",
+		"external status check (no GitHub Actions job log available)": "外部检查（无 Actions 日志）",
+		"inspect extracted failure lines":                             "请查看下方提取的报错日志",
+	}
+	if s, ok := exactCompact[r]; ok {
+		if !compact && r == "failing test/doc appears outside files modified by this PR" {
+			return "失败的测试或文档不在本 PR 修改的文件范围内"
+		}
+		if !compact && r == "timeout / context deadline exceeded" {
+			return "执行超时（context deadline exceeded）"
+		}
+		return s
+	}
+	if file, ok := strings.CutPrefix(r, "failure references modified file "); ok {
+		return "报错命中本 PR 修改的文件 " + file
+	}
+	if dir, ok := strings.CutPrefix(r, "failure in modified package/directory "); ok {
+		return "报错位于本 PR 修改的目录 " + dir
+	}
+	if detail, ok := strings.CutPrefix(r, "could not download log: "); ok {
+		return "无法下载日志：" + detail
+	}
+	if detail, ok := strings.CutPrefix(r, "canceled: "); ok {
+		return "已取消：" + detail
+	}
+	return r
+}

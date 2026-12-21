@@ -119,7 +119,15 @@ gh prloop stats
 gh prloop stats --json
 ```
 
-运行 `gh prloop <command> --help` 可查看完整参数（`--no-color`、`--verbose`、`--changes`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--file`、`--max-diff-lines` 等）。
+运行 `gh prloop <command> --help` 可查看完整参数（`--lang`、`--no-color`、`--verbose`、`--changes`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--file`、`--max-diff-lines` 等）。
+
+### 界面语言切换（`en` / `zh` / `auto`）
+支持在英文（默认）与简体中文终端界面之间切换，优先级：`--lang` > 环境变量 `GH_PRLOOP_LANG` > `config.json` 中的 `"lang"` > 默认 `en`：
+```bash
+gh prloop --lang zh                        # 中文分诊收件箱
+gh prloop ci --failed --summary --lang zh  # 中文 CI 根因聚类汇总
+gh prloop stats --lang auto                # 按 LC_ALL / LC_MESSAGES / LANG 自动识别
+```
 
 ### 可选配置文件（`~/.config/gh-prloop/config.json`）
 可通过 JSON 持久化默认配置（命令行参数始终优先生效，支持 `GH_PRLOOP_CONFIG_DIR` 与 `XDG_CONFIG_HOME`）：
@@ -128,7 +136,8 @@ gh prloop stats --json
   "ignoreBots": ["custom-ci-bot"],
   "excludeDrafts": false,
   "maxDiffLines": 400,
-  "cacheTTL": "60s"
+  "cacheTTL": "60s",
+  "lang": "zh"
 }
 ```
 

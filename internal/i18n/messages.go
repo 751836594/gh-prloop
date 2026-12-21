@@ -1,0 +1,607 @@
+package i18n
+
+import (
+	"fmt"
+
+	"github.com/751836594/gh-prloop/internal/triage"
+)
+
+// Usage returns the top-level CLI usage banner.
+func (b Bundle) Usage() string {
+	if b.IsZH() {
+		return `gh-prloop — 开源 PR 后续跟进闭环工具：去噪分拣、CI 根因诊断与 AI 上下文打包。
+
+用法:
+  gh prloop [--lang en|zh|auto] [command] [flags]
+
+子命令:
+  inbox    按优先级分拣 Open PR 并自动过滤机器人噪音（默认）
+  ci       诊断失败的 CI 检查（提取报错日志、区分偶发波动与真实回归）
+  pack     导出面向 Coding Agent（Claude/Codex 等）的高信噪比 Markdown 上下文
+  ack      本地确认非阻塞维护者留言，直到有新动态时自动恢复提醒
+  stats    查看个人 PR 合并统计、高频仓库与 Pull Shark 成就进度
+  version  查看当前版本信息
+
+常用示例:
+  gh prloop --lang zh                        # 中文界面查看待处理 PR
+  gh prloop inbox --changes --lang zh        # 对比上次快照的增量变更（合并/新反馈/冲突/CI）
+  gh prloop inbox --all --verbose            # 查看全部分桶及完整评审留言
+  gh prloop ci                               # 诊断当前分支关联的 PR
+  gh prloop ci owner/repo#123 owner/repo#456 # 并发诊断多个指定 PR
+  gh prloop ci --failed --summary --lang zh  # 自动扫描所有失败 PR 并按根因聚类汇总
+  gh prloop pack | pbcopy                    # 打包当前分支 PR 上下文到剪贴板
+  gh prloop pack owner/repo#123 --diff | claude -p -
+  gh prloop ack owner/repo#123               # 本地静默非阻塞留言直至新动态
+  gh prloop stats --lang zh                  # 查看个人合并统计
+
+语言配置:
+  优先级: --lang 标志 > 环境变量 GH_PRLOOP_LANG > ~/.config/gh-prloop/config.json ("lang") > 默认 en
+`
+	}
+	return `gh-prloop — Post-PR triage, CI flake diagnosis, and AI follow-up context packer.
+
+Usage:
+  gh prloop [--lang en|zh|auto] [command] [flags]
+
+Commands:
+  inbox    Triage open PRs into actionable buckets with bot noise filtered (default)
+  ci       Diagnose failing CI checks on a PR (extract errors + classify flake vs regression)
+  pack     Export a token-efficient Markdown prompt bundle for coding agents (Claude/Codex/etc.)
+  ack      Acknowledge a PR locally until new human activity arrives
+  stats    Show PR merge statistics and Pull Shark achievement progress
+  version  Print version information
+
+Examples:
+  gh prloop                                  # Show actionable open PRs
+  gh prloop inbox --changes                  # Show what changed since the last snapshot (merged, feedback, conflicts)
+  gh prloop inbox --all --verbose            # Show every bucket with full feedback previews
+  gh prloop ci                               # Diagnose current branch's PR
+  gh prloop ci owner/repo#123 owner/repo#456 # Diagnose one or more PRs concurrently
+  gh prloop ci --failed --summary            # Auto-scan all failing PRs grouped by root cause
+  gh prloop pack | pbcopy                    # Pack current branch's PR
+  gh prloop pack owner/repo#123 --diff | claude -p -
+  gh prloop ack owner/repo#123               # Silence non-blocking note until new activity
+  gh prloop stats
+
+Language:
+  Priority: --lang flag > GH_PRLOOP_LANG env > ~/.config/gh-prloop/config.json ("lang") > en
+`
+}
+
+// FetchingStatus returns the transient TTY status line while paginating open PRs.
+func (b Bundle) FetchingStatus(loaded int) string {
+	if b.IsZH() {
+		if loaded <= 0 {
+			return "正在拉取 Open PR..."
+		}
+		return fmt.Sprintf("正在拉取 Open PR... 已加载 %d 个", loaded)
+	}
+	if loaded <= 0 {
+		return "Fetching open PRs..."
+	}
+	return fmt.Sprintf("Fetching open PRs... %d loaded", loaded)
+}
+
+// OpenPRsCount formats an open PR count for headers.
+func (b Bundle) OpenPRsCount(n int) string {
+	if b.IsZH() {
+		return fmt.Sprintf("%d 个 Open PR", n)
+	}
+	if n == 1 {
+		return "1 open PR"
+	}
+	return fmt.Sprintf("%d open PRs", n)
+}
+
+// BucketShortLabel returns the compact metric-strip label for a triage bucket.
+func (b Bundle) BucketShortLabel(bucket triage.Bucket) string {
+	if b.IsZH() {
+		switch bucket {
+		case triage.BucketActionRequired:
+			return "待处理"
+		case triage.BucketConflicting:
+			return "有冲突"
+		case triage.BucketCIFailed:
+			return "CI 失败"
+		case triage.BucketApprovedCIFail:
+			return "已批 CI 挂"
+		case triage.BucketApproved:
+			return "已审批"
+		case triage.BucketAwaitingReReview:
+			return "待复审"
+		default:
+			return "待评审"
+		}
+	}
+	switch bucket {
+	case triage.BucketActionRequired:
+		return "ACTION_REQUIRED"
+	case triage.BucketConflicting:
+		return "CONFLICTING"
+	case triage.BucketCIFailed:
+		return "CI_FAILED"
+	case triage.BucketApprovedCIFail:
+		return "APPROVED_CI_FAIL"
+	case triage.BucketApproved:
+		return "APPROVED"
+	case triage.BucketAwaitingReReview:
+		return "AWAITING_RE_REVIEW"
+	default:
+		return "WAITING_REVIEW"
+	}
+}
+
+// BucketHeading returns the localized section title and subtitle for a triage bucket.
+func (b Bundle) BucketHeading(bucket triage.Bucket) (title, subtitle string) {
+	if b.IsZH() {
+		switch bucket {
+		case triage.BucketActionRequired:
+			return "待处理反馈", "有未回复的人类评审意见"
+		case triage.BucketConflicting:
+			return "合并冲突", "需要 rebase 解决冲突"
+		case triage.BucketCIFailed:
+			return "CI 失败", "存在失败的检查项"
+		case triage.BucketApprovedCIFail:
+			return "已审批但 CI 失败", "先排查是否为偶发波动，切勿盲目 force-push"
+		case triage.BucketApproved:
+			return "已审批", "随时可合并"
+		case triage.BucketAwaitingReReview:
+			return "等待复审", "已回复或已推送更新"
+		default:
+			return "等待评审", "状态干净，静候维护者评审"
+		}
+	}
+	switch bucket {
+	case triage.BucketActionRequired:
+		return "ACTION_REQUIRED", "unaddressed human feedback"
+	case triage.BucketConflicting:
+		return "CONFLICTING", "rebase needed"
+	case triage.BucketCIFailed:
+		return "CI_FAILED", "failing checks"
+	case triage.BucketApprovedCIFail:
+		return "APPROVED_CI_FAIL", "approved with failing CI — check before pushing"
+	case triage.BucketApproved:
+		return "APPROVED", "ready to merge"
+	case triage.BucketAwaitingReReview:
+		return "AWAITING_RE_REVIEW", "already replied or pushed"
+	default:
+		return "WAITING_REVIEW", "clean queue"
+	}
+}
+
+// InboxHiddenFooter formats the footer shown when non-actionable PRs are hidden.
+func (b Bundle) InboxHiddenFooter(hidden, acked int) string {
+	if b.IsZH() {
+		if acked > 0 {
+			return fmt.Sprintf("已隐藏 %d 个已审批 / 等待评审 PR（含 %d 个本地已确认）· 加 --all 或 --no-acks 查看", hidden, acked)
+		}
+		return fmt.Sprintf("已隐藏 %d 个已审批 / 等待评审 PR · 加 --all 查看全部", hidden)
+	}
+	if acked > 0 {
+		return fmt.Sprintf("%d approved / awaiting-review PRs hidden (including %d locally acked) · pass --all or --no-acks", hidden, acked)
+	}
+	return fmt.Sprintf("%d approved / awaiting-review PRs hidden · pass --all to view", hidden)
+}
+
+// InboxAckedFooter formats the footer noting locally acknowledged PRs under --all/--bucket.
+func (b Bundle) InboxAckedFooter(acked int) string {
+	if b.IsZH() {
+		return fmt.Sprintf("%d 个 PR 已在本地确认静默 · 加 --no-acks 查看原始状态", acked)
+	}
+	return fmt.Sprintf("%d PR(s) locally acknowledged · pass --no-acks to view unacked state", acked)
+}
+
+// InboxEmptyMessage returns the empty-state message when no PRs are rendered.
+func (b Bundle) InboxEmptyMessage(filtered bool) string {
+	if b.IsZH() {
+		if filtered {
+			return "没有符合当前 --bucket 过滤条件的 PR。"
+		}
+		return "Inbox 清零！当前没有需要立即处理的 PR。"
+	}
+	if filtered {
+		return "No PRs matched the selected --bucket filter."
+	}
+	return "Inbox zero! No PRs require immediate action."
+}
+
+// InboxEmptyTip returns the follow-up tip below the empty-state message.
+func (b Bundle) InboxEmptyTip(total, acked int, showAll, filtered bool) string {
+	if acked > 0 {
+		if b.IsZH() {
+			return fmt.Sprintf("提示: 有 %d 个 PR 已在本地确认（加 --no-acks 可重新显示）。", acked)
+		}
+		return fmt.Sprintf("Tip: %d PR(s) locally acknowledged (pass --no-acks to include).", acked)
+	}
+	if !filtered && !showAll && total > 0 {
+		if b.IsZH() {
+			return "提示: 运行 `gh prloop inbox --all` 查看已审批和等待评审的 PR。"
+		}
+		return "Tip: run `gh prloop inbox --all` to view approved and waiting PRs."
+	}
+	return ""
+}
+
+// ChangesBaselineSaved returns the message and follow-up tip after writing the first snapshot.
+func (b Bundle) ChangesBaselineSaved(openCount int) (msg, tip string) {
+	if b.IsZH() {
+		return fmt.Sprintf("已保存基线快照（共 %d 个 Open PR）。", openCount),
+			"稍后再次运行 `gh prloop inbox --changes` 即可查看已合并 PR、新反馈、冲突和 CI 变化。"
+	}
+	return fmt.Sprintf("Saved baseline snapshot (%d open PRs).", openCount),
+		"Run `gh prloop inbox --changes` again later to see merged PRs, new feedback, conflicts, and CI shifts."
+}
+
+// ChangesMeta formats the delta header metadata line.
+func (b Bundle) ChangesMeta(viewer string, prevOpen, currOpen int, since, cacheNote string) string {
+	var base string
+	if b.IsZH() {
+		base = fmt.Sprintf("@%s · %d→%d Open PR · 对比 %s前", viewer, prevOpen, currOpen, since)
+	} else {
+		base = fmt.Sprintf("@%s · %d→%d open PRs · vs %s ago", viewer, prevOpen, currOpen, since)
+	}
+	if cacheNote != "" {
+		return base + " · " + cacheNote
+	}
+	return base
+}
+
+// ChangesNone returns the message when zero changes occurred since the previous snapshot.
+func (b Bundle) ChangesNone() string {
+	if b.IsZH() {
+		return "相比上次快照暂无变化。"
+	}
+	return "No changes since the previous snapshot."
+}
+
+// DeltaShortLabel returns the compact metric-strip label for a delta category.
+func (b Bundle) DeltaShortLabel(kind triage.DeltaKind) string {
+	if b.IsZH() {
+		switch kind {
+		case triage.DeltaNewFeedback:
+			return "新反馈"
+		case triage.DeltaMerged:
+			return "已合并"
+		case triage.DeltaBucketChanged:
+			return "状态变更"
+		case triage.DeltaCIChanged:
+			return "CI 变更"
+		case triage.DeltaNewPR:
+			return "新增 PR"
+		default:
+			return "已关闭"
+		}
+	}
+	switch kind {
+	case triage.DeltaNewFeedback:
+		return "NEW_FEEDBACK"
+	case triage.DeltaMerged:
+		return "MERGED"
+	case triage.DeltaBucketChanged:
+		return "STATUS"
+	case triage.DeltaCIChanged:
+		return "CI"
+	case triage.DeltaNewPR:
+		return "NEW"
+	default:
+		return "CLOSED"
+	}
+}
+
+// DeltaHeading returns the section title and subtitle for a delta category.
+func (b Bundle) DeltaHeading(kind triage.DeltaKind) (title, subtitle string) {
+	if b.IsZH() {
+		switch kind {
+		case triage.DeltaNewFeedback:
+			return "新增评审反馈", "有未回复的人类评论"
+		case triage.DeltaMerged:
+			return "已合并", ""
+		case triage.DeltaBucketChanged:
+			return "状态变更", ""
+		case triage.DeltaCIChanged:
+			return "CI 变更", ""
+		case triage.DeltaNewPR:
+			return "新增 PR", ""
+		case triage.DeltaClosed:
+			return "已关闭", ""
+		default:
+			return "已移出 Open 队列", ""
+		}
+	}
+	switch kind {
+	case triage.DeltaNewFeedback:
+		return "NEW FEEDBACK", "unaddressed human comments"
+	case triage.DeltaMerged:
+		return "MERGED", ""
+	case triage.DeltaBucketChanged:
+		return "STATUS CHANGES", ""
+	case triage.DeltaCIChanged:
+		return "CI CHANGES", ""
+	case triage.DeltaNewPR:
+		return "NEW PRs", ""
+	case triage.DeltaClosed:
+		return "CLOSED", ""
+	default:
+		return "REMOVED FROM OPEN QUEUE", ""
+	}
+}
+
+// CISummaryMeta formats the header metadata for `ci --failed` / batch CI summaries.
+func (b Bundle) CISummaryMeta(prs, checks int) string {
+	if b.IsZH() {
+		return fmt.Sprintf("%d 个 PR · %d 项失败检查", prs, checks)
+	}
+	prWord := "PRs"
+	if prs == 1 {
+		prWord = "PR"
+	}
+	checkWord := "failing checks"
+	if checks == 1 {
+		checkWord = "failing check"
+	}
+	return fmt.Sprintf("%d %s · %d %s", prs, prWord, checks, checkWord)
+}
+
+// CIClassShortLabel returns the metric-strip label for a CI classification.
+func (b Bundle) CIClassShortLabel(class triage.CIClassification) string {
+	if b.IsZH() {
+		switch class {
+		case triage.CILikelyPRRegression:
+			return "疑似回归"
+		case triage.CIUnknown:
+			return "待排查"
+		default:
+			return "偶发波动"
+		}
+	}
+	switch class {
+	case triage.CILikelyPRRegression:
+		return "REGRESSION"
+	case triage.CIUnknown:
+		return "UNKNOWN"
+	default:
+		return "FLAKE"
+	}
+}
+
+// CIClassHeading returns the section title and subtitle for a CI classification.
+func (b Bundle) CIClassHeading(class triage.CIClassification) (title, subtitle string) {
+	if b.IsZH() {
+		switch class {
+		case triage.CILikelyPRRegression:
+			return "疑似回归", "大概率由本 PR 改动引入"
+		case triage.CIUnknown:
+			return "待人工排查", "需要进一步检查日志"
+		default:
+			return "偶发波动", "外部环境/无关单测 · 已审批 PR 请勿直接 force-push"
+		}
+	}
+	switch class {
+	case triage.CILikelyPRRegression:
+		return "REGRESSION", "likely caused by your PR diff"
+	case triage.CIUnknown:
+		return "UNKNOWN", "needs manual inspection"
+	default:
+		return "FLAKE", "external/transient — do not force-push approved PRs"
+	}
+}
+
+// CINoFailingPRs returns the green empty message for `ci --failed`.
+func (b Bundle) CINoFailingPRs() string {
+	if b.IsZH() {
+		return "太棒了！当前没有 CI 失败的 Open PR。"
+	}
+	return "No open PRs with failing CI checks found."
+}
+
+// CINoFailingChecks returns the green empty message for single/batch PR checks.
+func (b Bundle) CINoFailingChecks() string {
+	if b.IsZH() {
+		return "当前提交没有失败的 CI 检查。"
+	}
+	return "No failing CI checks found on current head."
+}
+
+// CISingleFlakesTitle returns the collapsed group header for single-PR flakes.
+func (b Bundle) CISingleFlakesTitle(count int) string {
+	if b.IsZH() {
+		return fmt.Sprintf("零星单 PR 波动 (%d)", count)
+	}
+	return fmt.Sprintf("Single-PR flakes (%d)", count)
+}
+
+// CIGroupCount formats the PR count tag inside a CI root-cause group header.
+func (b Bundle) CIGroupCount(count int) string {
+	if b.IsZH() {
+		return fmt.Sprintf("%d PR", count)
+	}
+	if count == 1 {
+		return "1 PR"
+	}
+	return fmt.Sprintf("%d PRs", count)
+}
+
+// CIFooterLegend returns optional approved marker legend and next-step hint for CI summaries.
+func (b Bundle) CIFooterLegend(hasApproved bool, firstRegressionPR string) (legend, nextStep string) {
+	if hasApproved {
+		if b.IsZH() {
+			legend = "* = 已审批 PR（切勿直接 force-push）"
+		} else {
+			legend = "* = approved PR (do not force-push)"
+		}
+	}
+	if firstRegressionPR != "" {
+		if b.IsZH() {
+			nextStep = fmt.Sprintf("下一步: gh prloop ci %s  ·  gh prloop pack %s --diff", firstRegressionPR, firstRegressionPR)
+		} else {
+			nextStep = fmt.Sprintf("Next: gh prloop ci %s  |  gh prloop pack %s --diff", firstRegressionPR, firstRegressionPR)
+		}
+		return legend, nextStep
+	}
+	if b.IsZH() {
+		nextStep = "查看单条完整日志: gh prloop ci <owner/repo#编号>"
+	} else {
+		nextStep = "Inspect logs: gh prloop ci <owner/repo#number>"
+	}
+	return legend, nextStep
+}
+
+// CIDetailLabels returns localized field labels for single-PR CI diagnosis output.
+func (b Bundle) CIDetailLabels() (review, ci, files, reason, urlLabel, errLines string) {
+	if b.IsZH() {
+		return "评审", "CI", "改动文件", "原因", "链接", "关键报错"
+	}
+	return "Review", "CI", "Changed files", "Reason", "URL", "Key error lines"
+}
+
+// CIClassBadge returns the badge text rendered beside a single CI check name.
+func (b Bundle) CIClassBadge(c triage.CIClassification) string {
+	if b.IsZH() {
+		switch c {
+		case triage.CILikelyPRRegression:
+			return "疑似回归 · LIKELY_PR_REGRESSION"
+		case triage.CILikelyExternalFlake:
+			return "偶发波动 · LIKELY_EXTERNAL_OR_FLAKE"
+		default:
+			return "待排查 · UNKNOWN"
+		}
+	}
+	return string(c)
+}
+
+// ReviewLabel localizes a GitHub review status string while keeping standard meaning clear.
+func (b Bundle) ReviewLabel(status string) string {
+	if !b.IsZH() {
+		if status == "" {
+			return "NONE"
+		}
+		return status
+	}
+	switch status {
+	case "APPROVED":
+		return "已审批 (APPROVED)"
+	case "CHANGES_REQUESTED":
+		return "要求修改 (CHANGES_REQUESTED)"
+	case "REVIEW_REQUIRED":
+		return "待评审"
+	default:
+		return "无"
+	}
+}
+
+// MoreItems formats an overflow suffix like "(+3 more)" / "(另有 3 项)".
+func (b Bundle) MoreItems(n int) string {
+	if b.IsZH() {
+		return fmt.Sprintf(" (+%d 项)", n)
+	}
+	return fmt.Sprintf(" (+%d more)", n)
+}
+
+// StatsLabels returns localized labels for `gh prloop stats`.
+type StatsLabels struct {
+	Total           string
+	Merged          string
+	MergedRateFmt   string
+	Open            string
+	Closed          string
+	PullSharkHeader string
+	CurrentTier     string
+	NextTier        string
+	RemainingFmt    string
+	MaxTierUnlocked string
+	TopReposHeader  string
+	TopReposSub     string
+	MergedUnit      string
+}
+
+// Stats returns localized labels for the stats dashboard.
+func (b Bundle) Stats() StatsLabels {
+	if b.IsZH() {
+		return StatsLabels{
+			Total:           "总 PR",
+			Merged:          "已合并",
+			MergedRateFmt:   "%.1f%% 合并率",
+			Open:            "进行中",
+			Closed:          "已关闭",
+			PullSharkHeader: "Pull Shark 成就进度",
+			CurrentTier:     "当前等级",
+			NextTier:        "下一目标",
+			RemainingFmt:    "还差 %d 个",
+			MaxTierUnlocked: "已解锁最高等级（x4 Gold）！",
+			TopReposHeader:  "高频贡献仓库",
+			TopReposSub:     "最近 100 个已合并 PR",
+			MergedUnit:      "已合并",
+		}
+	}
+	return StatsLabels{
+		Total:           "Total",
+		Merged:          "Merged",
+		MergedRateFmt:   "%.1f%% merge rate",
+		Open:            "Open",
+		Closed:          "Closed",
+		PullSharkHeader: "Pull Shark Progress",
+		CurrentTier:     "Current tier",
+		NextTier:        "Next target",
+		RemainingFmt:    "%d remaining",
+		MaxTierUnlocked: "Max tier unlocked (x4 Gold)!",
+		TopReposHeader:  "Top Repositories",
+		TopReposSub:     "last 100 merged PRs",
+		MergedUnit:      "merged",
+	}
+}
+
+// AckEmpty returns the message when no PRs are locally acknowledged.
+func (b Bundle) AckEmpty() string {
+	if b.IsZH() {
+		return "当前没有本地已确认静默的 PR。"
+	}
+	return "No locally acknowledged PRs."
+}
+
+// AckCleared returns the confirmation message for `ack --clear`.
+func (b Bundle) AckCleared(count int) string {
+	if b.IsZH() {
+		return fmt.Sprintf("已清空 %d 条本地确认记录。", count)
+	}
+	return fmt.Sprintf("Cleared %d local acknowledgment(s).", count)
+}
+
+// AckRemoved returns the confirmation message for `ack --undo`.
+func (b Bundle) AckRemoved(ref string) string {
+	if b.IsZH() {
+		return fmt.Sprintf("已取消 %s 的本地确认。", ref)
+	}
+	return fmt.Sprintf("Removed local acknowledgment for %s.", ref)
+}
+
+// AckMissing returns the message when `ack --undo` targets a PR that was not acked.
+func (b Bundle) AckMissing(ref string) string {
+	if b.IsZH() {
+		return fmt.Sprintf("未找到 %s 的本地确认记录。", ref)
+	}
+	return fmt.Sprintf("No local acknowledgment found for %s.", ref)
+}
+
+// AckSaved returns the confirmation message for `ack <ref>`.
+func (b Bundle) AckSaved(ref, ts string) string {
+	if b.IsZH() {
+		return fmt.Sprintf("已在本地确认 %s（时间 %s，有新动态时将自动恢复提醒）。", ref, ts)
+	}
+	return fmt.Sprintf("Acknowledged %s locally at %s (will resurface on new activity).", ref, ts)
+}
+
+// AckListHeader returns the header metadata for `ack --list`.
+func (b Bundle) AckListHeader(count int) string {
+	if b.IsZH() {
+		return fmt.Sprintf("%d 个本地已确认 PR", count)
+	}
+	return fmt.Sprintf("%d locally acknowledged PR(s)", count)
+}
+
+// AckListTimestampLabel returns the timestamp prefix for `ack --list`.
+func (b Bundle) AckListTimestampLabel() string {
+	if b.IsZH() {
+		return "确认于"
+	}
+	return "acked"
+}

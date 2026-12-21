@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/751836594/gh-prloop/internal/i18n"
 )
 
 const (
@@ -22,6 +24,7 @@ type Config struct {
 	ExcludeDrafts    bool          `json:"excludeDrafts,omitempty"`
 	MaxDiffLines     *int          `json:"maxDiffLines,omitempty"`
 	CacheTTL         string        `json:"cacheTTL,omitempty"`
+	Lang             string        `json:"lang,omitempty"`
 	CacheTTLDuration time.Duration `json:"-"`
 }
 
@@ -67,6 +70,13 @@ func LoadConfig(dir string) (Config, error) {
 		}
 		cfg.CacheTTL = rawTTL
 		cfg.CacheTTLDuration = d
+	}
+	if rawLang := strings.TrimSpace(cfg.Lang); rawLang != "" {
+		norm, err := i18n.NormalizeLang(rawLang)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse config lang: %w", err)
+		}
+		cfg.Lang = string(norm)
 	}
 	cfg.IgnoreBots = cleanBotList(cfg.IgnoreBots)
 	return cfg, nil

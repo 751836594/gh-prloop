@@ -119,7 +119,15 @@ gh prloop stats
 gh prloop stats --json
 ```
 
-Run `gh prloop <command> --help` to see all flags (`--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--file`, `--max-diff-lines`, etc.).
+Run `gh prloop <command> --help` to see all flags (`--lang`, `--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--file`, `--max-diff-lines`, etc.).
+
+### Language selection (`en` / `zh` / `auto`)
+Switch terminal output between English (default) and Simplified Chinese using `--lang`, the `GH_PRLOOP_LANG` environment variable, or `"lang"` in `config.json` (priority: `--lang` > `GH_PRLOOP_LANG` > `config.json` > `en`):
+```bash
+gh prloop --lang zh                        # Chinese inbox dashboard
+gh prloop ci --failed --summary --lang zh  # Chinese CI root-cause summary
+gh prloop stats --lang auto                # Detect from LC_ALL / LC_MESSAGES / LANG
+```
 
 ### Optional configuration (`~/.config/gh-prloop/config.json`)
 Set persistent defaults (overridden by CLI flags and configurable via `GH_PRLOOP_CONFIG_DIR` or `XDG_CONFIG_HOME`):
@@ -128,7 +136,8 @@ Set persistent defaults (overridden by CLI flags and configurable via `GH_PRLOOP
   "ignoreBots": ["custom-ci-bot"],
   "excludeDrafts": false,
   "maxDiffLines": 400,
-  "cacheTTL": "60s"
+  "cacheTTL": "60s",
+  "lang": "en"
 }
 ```
 

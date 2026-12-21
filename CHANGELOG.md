@@ -8,8 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Add bilingual terminal UI language selection (`--lang en|zh|auto`, `GH_PRLOOP_LANG`, and `"lang"` in `~/.config/gh-prloop/config.json`) across `inbox`, `inbox --changes`, `ci`, `stats`, `ack`, and `help` while keeping `--json` and `pack` output stable.
 - Add `gh prloop ci --failed` (with `--bucket`, `--repo`, `--limit`, `--cache`, `--summary`, and `--json`) plus normalized failure signature extraction and root-cause clustering across multi-PR CI diagnostics.
 - Add `gh prloop inbox --changes` (and `--changes --json`) to diff open PRs against the previous local snapshot (`~/.config/gh-prloop/snapshot.json`), highlighting newly merged or closed PRs, new human feedback, bucket transitions (conflicts/approvals), CI status shifts, and newly opened PRs.
+
+### Changed
+- Redesign terminal rendering across `inbox`, `inbox --changes`, `ci`, `stats`, and `ack` with CJK-aware display-width alignment, open-right rounded header cards, hairline section dividers, tree connectors, approved-PR `*` markers, collapsed single-PR flake rows, and inline repository bars.
 
 ## [0.3.0] - 2026-12-21
 
