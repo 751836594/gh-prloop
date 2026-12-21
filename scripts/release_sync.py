@@ -347,6 +347,8 @@ def build_release_notes(repo_root: pathlib.Path, version: str) -> str:
         "```bash\n"
         "# As a gh CLI extension (precompiled binaries, no Go required)\n"
         f"gh extension upgrade prloop || gh extension install {REPO_SLUG}\n\n"
+        "# Or with Homebrew (macOS / Linux, includes shell completions)\n"
+        "brew install 751836594/tap/gh-prloop\n\n"
         "# Or standalone with Go\n"
         f"go install github.com/{REPO_SLUG}@v{version}\n"
         "```",

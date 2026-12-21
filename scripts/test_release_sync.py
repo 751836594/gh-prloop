@@ -150,6 +150,7 @@ class ReleaseSyncTests(unittest.TestCase):
             notes = rs.build_release_notes(root, "0.5.0")
             self.assertIn("Add awesome feature `--awesome`.", notes)
             self.assertIn("gh extension upgrade prloop", notes)
+            self.assertIn("brew install 751836594/tap/gh-prloop", notes)
             self.assertIn("npx skills add 751836594/gh-prloop", notes)
             self.assertIn("compare/v0.4.0...v0.5.0", notes)
 

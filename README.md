@@ -28,6 +28,11 @@
 gh extension install 751836594/gh-prloop
 ```
 
+### Or with Homebrew (macOS / Linux — precompiled binaries + shell completions)
+```bash
+brew install 751836594/tap/gh-prloop
+```
+
 ### Or standalone with Go
 ```bash
 go install github.com/751836594/gh-prloop@latest

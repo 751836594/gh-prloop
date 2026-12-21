@@ -28,6 +28,11 @@
 gh extension install 751836594/gh-prloop
 ```
 
+### 或通过 Homebrew 安装（macOS / Linux，免 Go 且自动安装三端 Shell 补全）
+```bash
+brew install 751836594/tap/gh-prloop
+```
+
 ### 或使用 Go 独立安装
 ```bash
 go install github.com/751836594/gh-prloop@latest
