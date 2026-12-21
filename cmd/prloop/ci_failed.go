@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/751836594/gh-prloop/internal/config"
 	"github.com/751836594/gh-prloop/internal/github"
@@ -15,8 +14,10 @@ import (
 
 type ciFailedReport struct {
 	TotalPRs int                     `json:"totalPRs"`
+	DryRun   bool                    `json:"dryRun,omitempty"`
 	Results  []ciPRResult            `json:"results"`
 	Groups   []triage.CIFailureGroup `json:"groups"`
+	Reruns   *[]ciRerunResult        `json:"reruns,omitempty"`
 }
 
 func parseFailingBucketFilter(raw string) (map[triage.Bucket]struct{}, error) {
@@ -41,27 +42,19 @@ func parseFailingBucketFilter(raw string) (map[triage.Bucket]struct{}, error) {
 	return out, nil
 }
 
-func (a *app) runCIFailed(
-	ctx context.Context,
-	cfg config.Config,
-	repoFilter, bucketArg string,
-	limit int,
-	cacheTTL time.Duration,
-	cacheProvided, jsonOut, noColor, summaryOnly bool,
-	tr i18n.Bundle,
-) int {
-	buckets, err := parseFailingBucketFilter(bucketArg)
+func (a *app) runCIFailed(ctx context.Context, cfg config.Config, opts ciOptions, tr i18n.Bundle) int {
+	buckets, err := parseFailingBucketFilter(opts.bucketArg)
 	if err != nil {
 		a.errf("error: %v\n", err)
 		return 2
 	}
 
 	effectiveCacheTTL := cfg.CacheTTLDuration
-	if cacheProvided {
-		effectiveCacheTTL = cacheTTL
+	if opts.cacheProvided {
+		effectiveCacheTTL = opts.cacheTTL
 	}
 
-	fetched, code := a.fetchInboxPRs(ctx, triage.RoleAuthor, repoFilter, limit, effectiveCacheTTL, tr)
+	fetched, code := a.fetchInboxPRs(ctx, triage.RoleAuthor, opts.repoFilter, opts.limit, effectiveCacheTTL, tr)
 	if code != 0 {
 		return code
 	}
@@ -74,12 +67,7 @@ func (a *app) runCIFailed(
 	triaged := triage.TriageAll(prs, fetched.viewer, botFilter)
 	refs := failingPRRefs(triaged, buckets)
 	if len(refs) == 0 {
-		if jsonOut {
-			return a.writeJSON(ciFailedReport{Results: []ciPRResult{}, Groups: []triage.CIFailureGroup{}})
-		}
-		st := render.NewStyleFor(a.stdout, noColor)
-		a.outln("  " + st.Green("✓ "+tr.CINoFailingPRs()))
-		return 0
+		return a.renderCIFailedEmpty(opts, tr)
 	}
 
 	svc, err := a.service(ctx)
@@ -90,10 +78,47 @@ func (a *app) runCIFailed(
 
 	results := diagnosePRs(ctx, svc, refs, botFilter)
 	groups := buildCIGroups(results)
-	hasErr := hasBatchCIErrors(results)
+	var (
+		reruns    []ciRerunResult
+		untouched int
+	)
+	if opts.rerunFlakes {
+		reruns, untouched = executeFlakeReruns(ctx, svc, results, opts.dryRun)
+	}
+	return a.renderCIFailedOutput(results, groups, reruns, untouched, opts, tr)
+}
 
-	if jsonOut {
-		if code := a.writeJSON(ciFailedReport{TotalPRs: len(results), Results: results, Groups: groups}); code != 0 {
+func (a *app) renderCIFailedEmpty(opts ciOptions, tr i18n.Bundle) int {
+	if opts.jsonOut {
+		rep := ciFailedReport{Results: []ciPRResult{}, Groups: []triage.CIFailureGroup{}}
+		if opts.rerunFlakes {
+			empty := []ciRerunResult{}
+			rep.DryRun = opts.dryRun
+			rep.Reruns = &empty
+		}
+		return a.writeJSON(rep)
+	}
+	st := render.NewStyleFor(a.stdout, opts.noColor)
+	a.outln("  " + st.Green("✓ "+tr.CINoFailingPRs()))
+	return 0
+}
+
+func (a *app) renderCIFailedOutput(
+	results []ciPRResult,
+	groups []triage.CIFailureGroup,
+	reruns []ciRerunResult,
+	untouched int,
+	opts ciOptions,
+	tr i18n.Bundle,
+) int {
+	hasErr := hasBatchCIErrors(results) || hasRerunErrors(reruns)
+	if opts.jsonOut {
+		rep := ciFailedReport{TotalPRs: len(results), Results: results, Groups: groups}
+		if opts.rerunFlakes {
+			rep.DryRun = opts.dryRun
+			rep.Reruns = &reruns
+		}
+		if code := a.writeJSON(rep); code != 0 {
 			return code
 		}
 		if hasErr {
@@ -102,15 +127,18 @@ func (a *app) runCIFailed(
 		return 0
 	}
 
-	st := render.NewStyleFor(a.stdout, noColor)
-	printedFooter := a.renderCIRootCauseSummary(results, groups, summaryOnly, st, tr)
-	if !summaryOnly {
+	st := render.NewStyleFor(a.stdout, opts.noColor)
+	printedFooter := a.renderCIRootCauseSummary(results, groups, opts.summaryOnly, st, tr)
+	if opts.summaryOnly {
+		a.logBatchCIErrors(results)
+	} else {
 		if printedFooter || len(groups) == 0 {
 			a.outln()
 		}
 		a.renderCIResultList(results, st, tr)
-	} else {
-		a.logBatchCIErrors(results)
+	}
+	if opts.rerunFlakes {
+		a.renderFlakeReruns(reruns, untouched, opts.dryRun, st, tr)
 	}
 	if hasErr {
 		return 1

@@ -98,6 +98,8 @@ gh prloop ci                                # Auto-detect current git branch's P
 gh prloop ci owner/repo#123
 gh prloop ci owner/repo#123 owner/repo#456  # Diagnose multiple PRs concurrently
 gh prloop ci --failed --summary             # Auto-scan all failing PRs grouped by root cause
+gh prloop ci --failed --rerun-flakes --dry-run  # Preview flaky Actions jobs eligible for re-run (read-only)
+gh prloop ci owner/repo#123 --rerun-flakes  # Explicitly re-run LIKELY_EXTERNAL_OR_FLAKE Actions jobs
 gh prloop ci --failed --bucket APPROVED_CI_FAIL --json
 gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
@@ -141,7 +143,7 @@ gh prloop stats
 gh prloop stats --json
 ```
 
-Run `gh prloop <command> --help` to see all flags (`--lang`, `--role`, `--format`, `--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--anchors=false`, `--file`, `--max-diff-lines`, `--note`, `--until`, `--interval`, `--count`, `--notify`, etc.).
+Run `gh prloop <command> --help` to see all flags (`--lang`, `--role`, `--format`, `--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--anchors=false`, `--file`, `--max-diff-lines`, `--rerun-flakes`, `--dry-run`, `--note`, `--until`, `--interval`, `--count`, `--notify`, etc.).
 
 ### Language selection (`en` / `zh` / `auto`)
 Switch terminal output between English (default) and Simplified Chinese using `--lang`, the `GH_PRLOOP_LANG` environment variable, or `"lang"` in `config.json` (priority: `--lang` > `GH_PRLOOP_LANG` > `config.json` > `en`):
@@ -211,7 +213,7 @@ gh prloop pack owner/repo#123 --diff | pbcopy
 By default, `pack` excludes bot chatter, includes compact inline `diffHunk` snippets for unaddressed review threads, and extracts key failing CI lines. Passing `--diff` skips noisy lockfiles/generated files (`go.sum`, `package-lock.json`, `*.pb.go`, etc.) and caps output to `--max-diff-lines` (default `400`, `0` for unlimited). You can also install the official Agent Skill with `npx skills add 751836594/gh-prloop`.
 
 ### Does `gh-prloop` make any write changes to GitHub?
-No. `gh-prloop` is strictly read-only against GitHub—it never pushes branches, merges or closes PRs, or posts comments/reviews. Local files are written under `~/.config/gh-prloop/` only when you opt in (`state.json` via `ack`, `inbox-cache.json` via `--cache` / `cacheTTL`, or `snapshot.json` via `--changes`).
+Read-only by default. `gh-prloop` never pushes branches, merges or closes PRs, or posts comments/reviews. The only GitHub write action is opting in explicitly to `gh prloop ci --rerun-flakes`, which re-runs GitHub Actions jobs classified as `LIKELY_EXTERNAL_OR_FLAKE` (and supports `--dry-run` preview plus clear HTTP 403 hints with direct links on external repositories). Local files are written under `~/.config/gh-prloop/` only when you opt in (`state.json` via `ack`, `inbox-cache.json` via `--cache` / `cacheTTL`, or `snapshot.json` via `--changes`).
 
 ### How do I silence non-blocking maintainer comments without replying on GitHub?
 Run `gh prloop ack owner/repo#123` (or batch multiple PRs: `gh prloop ack owner/repo#123 owner/repo#456`). Acknowledged PRs leave `ACTION_REQUIRED` locally and automatically resurface as soon as newer human activity arrives. Local acknowledgments never suppress `CONFLICTING`, `CI_FAILED`, or `APPROVED_CI_FAIL`, and can be reversed with `gh prloop ack --undo` or bypassed with `gh prloop inbox --no-acks`.

@@ -199,6 +199,14 @@ func TestBilingualMessagesAndFormatters(t *testing.T) {
 		_ = b.ChangesMarkdownTitle(triage.RoleReviewer, "me")
 		now := time.Date(2026, 12, 21, 5, 0, 0, 0, time.UTC)
 		_ = b.ChangesMarkdownWindow(now.Add(-time.Hour), now, b.FormatDuration(time.Hour))
+		_ = b.CIRerun()
+		_, _ = b.CIRerunHeading(true)
+		_, _ = b.CIRerunHeading(false)
+		_ = b.CIRerunNoEligible(0)
+		_ = b.CIRerunNoEligible(2)
+		_ = b.CIRerunForbiddenHint("ext/repo")
+		_ = b.CIRerunDryRunTip(2)
+		_ = b.CIRerunUntouchedNote(1)
 	}
 }
 

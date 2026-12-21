@@ -39,6 +39,7 @@ type githubService interface {
 	GetPullRequest(ctx context.Context, ref github.PRRef) (string, github.PullRequest, error)
 	FindOpenPRByBranch(ctx context.Context, owner, repo, branch, headRepo string) (github.PRRef, error)
 	FetchJobLog(ctx context.Context, owner, repo string, jobID int64) (string, error)
+	RerunJob(ctx context.Context, owner, repo string, jobID int64) error
 	FetchPRDiff(ctx context.Context, owner, repo string, number int) (string, error)
 	GetUserStats(ctx context.Context) (github.UserStats, error)
 }

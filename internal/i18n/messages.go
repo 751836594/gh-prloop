@@ -929,3 +929,87 @@ func (b Bundle) ChangesMarkdownWindow(prevAt, currAt time.Time, since string) st
 	}
 	return fmt.Sprintf("%s → %s (vs %s ago)", prevStr, currStr, since)
 }
+
+// CIRerunLabels holds localized labels for `gh prloop ci --rerun-flakes`.
+type CIRerunLabels struct {
+	Triggered    string
+	DryRun       string
+	Forbidden    string
+	Skipped      string
+	Failed       string
+	ExternalSkip string
+}
+
+// CIRerun returns localized labels for flaky job rerun reporting.
+func (b Bundle) CIRerun() CIRerunLabels {
+	if b.IsZH() {
+		return CIRerunLabels{
+			Triggered:    "已触发重跑",
+			DryRun:       "预览重跑",
+			Forbidden:    "HTTP 403 · 无写权限",
+			Skipped:      "已跳过",
+			Failed:       "重跑失败",
+			ExternalSkip: "外部检查（无 GitHub Actions Job ID）",
+		}
+	}
+	return CIRerunLabels{
+		Triggered:    "re-run triggered",
+		DryRun:       "dry-run",
+		Forbidden:    "HTTP 403 · no write permission",
+		Skipped:      "skipped",
+		Failed:       "rerun failed",
+		ExternalSkip: "external check (no GitHub Actions job ID)",
+	}
+}
+
+// CIRerunHeading returns the section title and subtitle for `ci --rerun-flakes`.
+func (b Bundle) CIRerunHeading(dryRun bool) (title, subtitle string) {
+	if dryRun {
+		if b.IsZH() {
+			return "偶发波动重跑预览", "演练模式 · 不会向 GitHub 发起写请求"
+		}
+		return "FLAKE RERUN PREVIEW", "dry-run — no write requests sent to GitHub"
+	}
+	if b.IsZH() {
+		return "偶发波动重跑", "仅重跑偶发波动（LIKELY_EXTERNAL_OR_FLAKE）的 Actions Job"
+	}
+	return "FLAKE RERUN", "re-running LIKELY_EXTERNAL_OR_FLAKE Actions jobs"
+}
+
+// CIRerunNoEligible returns the notice when no flaky checks qualify for rerun.
+func (b Bundle) CIRerunNoEligible(untouched int) string {
+	if untouched > 0 {
+		if b.IsZH() {
+			return fmt.Sprintf("当前没有可重跑的偶发波动检查（另有 %d 项疑似回归或待排查检查未触碰）。", untouched)
+		}
+		return fmt.Sprintf("No LIKELY_EXTERNAL_OR_FLAKE checks eligible to re-run (%d regression/unknown check(s) left untouched).", untouched)
+	}
+	if b.IsZH() {
+		return "当前没有可重跑的偶发波动检查。"
+	}
+	return "No LIKELY_EXTERNAL_OR_FLAKE checks eligible to re-run."
+}
+
+// CIRerunForbiddenHint explains a 403 rerun response on an external repository.
+func (b Bundle) CIRerunForbiddenHint(repo string) string {
+	if b.IsZH() {
+		return fmt.Sprintf("外部仓库 %s 无写权限（或 Token 缺少 Actions 权限），请打开下方链接查看或请维护者重跑", repo)
+	}
+	return fmt.Sprintf("No Actions write permission on %s (or token lacks workflow scope) — open link or ask a maintainer to re-run", repo)
+}
+
+// CIRerunDryRunTip returns the follow-up tip after a `--rerun-flakes --dry-run` preview.
+func (b Bundle) CIRerunDryRunTip(eligible int) string {
+	if b.IsZH() {
+		return fmt.Sprintf("提示：去掉 --dry-run 即可对上述 %d 个符合条件的 GitHub Actions Job 发起重跑。", eligible)
+	}
+	return fmt.Sprintf("Tip: remove --dry-run to trigger re-run for %d eligible GitHub Actions job(s).", eligible)
+}
+
+// CIRerunUntouchedNote reports how many non-flake checks were intentionally skipped.
+func (b Bundle) CIRerunUntouchedNote(untouched int) string {
+	if b.IsZH() {
+		return fmt.Sprintf("已保留 %d 项疑似回归 / 待排查检查未重跑（--rerun-flakes 仅作用于偶发波动）。", untouched)
+	}
+	return fmt.Sprintf("Left %d regression/unknown check(s) untouched (--rerun-flakes targets flakes only).", untouched)
+}
