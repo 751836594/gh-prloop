@@ -34,7 +34,7 @@ func RenderMarkdown(item triage.TriagedPR, opts Options) string {
 	if hasDiff {
 		writeDiff(&b, opts.DiffText, opts.MaxDiffLines, opts.FileFilters)
 	}
-	writeNextSteps(&b, item)
+	writeNextSteps(&b, item, len(opts.Diagnoses) > 0)
 	return b.String()
 }
 
@@ -199,7 +199,7 @@ func quoteFileList(files []string) string {
 	return strings.Join(quoted, ", ")
 }
 
-func writeNextSteps(b *strings.Builder, item triage.TriagedPR) {
+func writeNextSteps(b *strings.Builder, item triage.TriagedPR, hasDiagnoses bool) {
 	pr := item.PR
 	b.WriteString("## Recommended Next Steps\n")
 	switch item.Bucket {
@@ -212,10 +212,18 @@ func writeNextSteps(b *strings.Builder, item triage.TriagedPR) {
 		b.WriteString("2. Verify whether upstream already ported the fix; if so, close politely instead of force-pushing.\n")
 		b.WriteString("3. Run affected tests + linters, force-push with `--force-with-lease`, and leave a brief note.\n")
 	case triage.BucketApprovedCIFail:
-		b.WriteString("1. Review the CI diagnosis above carefully — this PR is ALREADY APPROVED.\n")
+		if hasDiagnoses {
+			b.WriteString("1. Review the CI diagnosis above carefully — this PR is ALREADY APPROVED.\n")
+		} else {
+			fmt.Fprintf(b, "1. Run `gh prloop ci %s#%d` before touching this branch — this PR is ALREADY APPROVED.\n", pr.Repo, pr.Number)
+		}
 		b.WriteString("2. Do NOT force-push blindly if the failure is an external flake (it may dismiss existing approvals).\n")
 	case triage.BucketCIFailed:
-		b.WriteString("1. Inspect the failing CI diagnosis above.\n")
+		if hasDiagnoses {
+			b.WriteString("1. Inspect the failing CI diagnosis above.\n")
+		} else {
+			fmt.Fprintf(b, "1. Run `gh prloop ci %s#%d` to diagnose the failing check(s) above.\n", pr.Repo, pr.Number)
+		}
 		b.WriteString("2. If it is a PR regression, fix and verify locally; if it is a transient external flake, note or re-trigger CI.\n")
 	default:
 		b.WriteString("- No immediate blocking action detected; monitor for maintainer review or merge.\n")

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Include localized event kinds, UTC timestamps, and `N/M latest` (`最新`) markers in `gh prloop inbox --verbose` feedback headers so multi-comment threads clearly distinguish older requests from the latest status.
+- Normalize matrix check names (e.g. `Test Builds / macOS-latest`) consistently in single-PR `gh prloop ci` detail headers.
+- Tailor `gh prloop pack --ci=false` recommended next steps to suggest running `gh prloop ci <PR>` instead of referencing an omitted CI diagnosis section.
+
 ## [0.4.1] - 2026-12-21
 
 ### Changed

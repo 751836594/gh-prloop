@@ -354,7 +354,7 @@ func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.Tri
 
 	if hasFeedback {
 		if verbose {
-			a.renderVerboseFeedback(item.UnaddressedFeedback, st)
+			a.renderVerboseFeedback(item.UnaddressedFeedback, st, tr)
 		} else {
 			latest := item.UnaddressedFeedback[len(item.UnaddressedFeedback)-1]
 			a.outf("  %s  %s\n", st.Dim("│"), st.Dim("\""+render.TruncateWidth(latest.Body, render.DefaultRuleWidth-7)+"\""))
@@ -365,14 +365,10 @@ func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.Tri
 	}
 }
 
-func (a *app) renderVerboseFeedback(events []triage.HumanEvent, st render.Style) {
+func (a *app) renderVerboseFeedback(events []triage.HumanEvent, st render.Style, tr i18n.Bundle) {
 	wrapWidth := render.DefaultRuleWidth - 7 // "  │    "
-	for _, ev := range events {
-		loc := ""
-		if ev.Path != "" {
-			loc = " on " + ev.Path
-		}
-		a.outf("  %s  %s\n", st.Dim("│"), st.Cyan(fmt.Sprintf("[@%s %s%s]", ev.Author, ev.Kind, loc)))
+	for i, ev := range events {
+		a.outf("  %s  %s\n", st.Dim("│"), st.Cyan(tr.VerboseEventHeader(ev, i, len(events))))
 		for _, line := range formatVerboseLines(ev.Body, verboseFeedbackMaxLines, verboseFeedbackMaxRunes) {
 			for _, wrapped := range render.WrapText(line, wrapWidth) {
 				a.outf("  %s    %s\n", st.Dim("│"), wrapped)

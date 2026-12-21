@@ -227,7 +227,7 @@ func (a *app) renderCIDiagnosis(res ciPRResult, st render.Style, tr i18n.Bundle)
 
 	for i, d := range res.Diagnoses {
 		badge := formatCIClassification(st, d.Classification, tr)
-		a.outf("  %s  %s\n", st.Bold("● "+d.CheckName), st.Dim("[")+badge+st.Dim("]"))
+		a.outf("  %s  %s\n", st.Bold("● "+render.CleanCheckLabel(d.CheckName)), st.Dim("[")+badge+st.Dim("]"))
 
 		hasURL := d.DetailsURL != ""
 		hasErrLines := len(d.ErrorLines) > 0

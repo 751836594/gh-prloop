@@ -93,6 +93,9 @@ func TestRenderMarkdown(t *testing.T) {
 		if !strings.Contains(noDiag, "## Failing CI Checks\n- `build`") || !strings.Contains(noDiag, " at `README.md`") {
 			t.Fatalf("unexpected fallback markdown:\n%s", noDiag)
 		}
+		if !strings.Contains(noDiag, "Run `gh prloop ci o/r#1` to diagnose the failing check(s) above.") {
+			t.Fatalf("expected ci command next-step when diagnoses omitted:\n%s", noDiag)
+		}
 
 		emptyErrs := RenderMarkdown(triage.TriagedPR{
 			PR:     github.PullRequest{Repo: "o/r", Number: 2, Title: "t"},
