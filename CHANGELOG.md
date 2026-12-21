@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-21
+
 ### Added
 - Add zero-dependency `gh prloop completion zsh|bash|fish` shell completion script generator covering subcommands, flags, and enum values (`--bucket`, `--role`, `--lang`, `--format`) for both `gh prloop` and standalone `gh-prloop` (Bash 3.2+ compatible).
 - Upgrade every subcommand (`inbox`, `ci`, `pack`, `ack`, `watch`, `stats`, `completion`) to a unified bilingual English/Chinese `--help` panel with aligned flags and usage examples (also accessible via `gh prloop help <subcommand>`).
@@ -122,7 +124,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/751836594/gh-prloop/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/751836594/gh-prloop/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/751836594/gh-prloop/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/751836594/gh-prloop/compare/v0.4.1...v0.5.0
