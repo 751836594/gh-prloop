@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-21
+
 ### Fixed
 - Report `"No PRs matched the active filters."` / `"没有符合当前筛选条件的 PR。"` instead of `"No open pull requests found."` when `--stale`, `--exclude-repo`, or `--no-drafts` filters out all fetched open PRs.
 - Render compact star badges without an internal space (`★10.7k`) so `inbox --sort stars --format md` never splits the star symbol and count across wrapped lines.
@@ -153,7 +155,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/751836594/gh-prloop/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/751836594/gh-prloop/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/751836594/gh-prloop/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/751836594/gh-prloop/compare/v0.6.0...v0.6.1
