@@ -148,10 +148,12 @@ gh prloop watch --role reviewer --notify      # 持续守望请求你评审的�
 gh prloop watch --interval 5m --count 1 --json  # 以单行 NDJSON 输出增量事件，便于脚本集成
 ```
 
-### 6. 查看贡献统计与 Pull Shark 进度
+### 6. 贡献统计与环境一键自检（`stats` / `doctor`）
 ```bash
 gh prloop stats
 gh prloop stats --json
+gh prloop doctor --lang zh                  # 一键自检 Token 来源、GraphQL/REST 剩余配额与本地配置/缓存状态
+gh prloop doctor --json
 ```
 
 ### 7. Shell 自动补全（`zsh` / `bash` / `fish`）与全子命令双语 `--help`

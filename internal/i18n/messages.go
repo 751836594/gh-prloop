@@ -24,6 +24,7 @@ func (b Bundle) Usage() string {
   ack         本地确认非阻塞维护者留言，直到有新动态或到期时自动恢复提醒
   watch       持续只读轮询 PR 增量变更，仅在出现新动态时输出（支持桌面通知）
   stats       查看个人 PR 合并统计、高频仓库与 Pull Shark 成就进度
+  doctor      一键自检 Token 认证、GitHub API 配额与本地配置/缓存健康状态
   completion  生成 zsh / bash / fish 自动补全脚本
   version     查看当前版本信息
   help        查看顶层或指定子命令的帮助信息
@@ -57,6 +58,7 @@ Commands:
   ack         Acknowledge a PR locally until new human activity or --until expiry
   watch       Poll open PRs read-only and print only incremental changes (optional desktop notifications)
   stats       Show PR merge statistics and Pull Shark achievement progress
+  doctor      Check GitHub auth, API rate limits, and local config/state health
   completion  Generate zsh, bash, or fish shell completion scripts
   version     Print version information
   help        Show help for gh-prloop or a specific subcommand
@@ -1109,4 +1111,133 @@ func (b Bundle) PackCopied(ref, kind string, byteCount, estTokens int) string {
 		return fmt.Sprintf("已将 %s 的原始 %s 上下文复制到剪贴板（%s 字节 · 约 %s tokens）。", ref, kind, bytesFmt, tokensFmt)
 	}
 	return fmt.Sprintf("Copied %s raw %s bundle to clipboard (%s bytes · ~%s tokens).", ref, kind, bytesFmt, tokensFmt)
+}
+
+// DoctorLabels holds metric labels for `gh prloop doctor`.
+type DoctorLabels struct {
+	Pass string
+	Warn string
+	Fail string
+}
+
+// Doctor returns localized status counter labels for `gh prloop doctor`.
+func (b Bundle) Doctor() DoctorLabels {
+	if b.IsZH() {
+		return DoctorLabels{Pass: "通过", Warn: "警告", Fail: "失败"}
+	}
+	return DoctorLabels{Pass: "Pass", Warn: "Warn", Fail: "Fail"}
+}
+
+// DoctorAuthOK describes a resolved GitHub token source (without exposing any secret).
+func (b Bundle) DoctorAuthOK(source string) string {
+	if b.IsZH() {
+		return fmt.Sprintf("认证就绪（Token 来源: %s）", source)
+	}
+	return fmt.Sprintf("Authentication ready (token source: %s)", source)
+}
+
+// DoctorAuthMissing describes missing GitHub authentication.
+func (b Bundle) DoctorAuthMissing() string {
+	if b.IsZH() {
+		return "未检测到 GitHub 认证（请运行 gh auth login 或设置 GH_TOKEN）"
+	}
+	return "GitHub authentication missing (run `gh auth login` or set GH_TOKEN)"
+}
+
+// DoctorAPIOK describes a successful GitHub API connectivity check.
+func (b Bundle) DoctorAPIOK(viewer string) string {
+	if b.IsZH() {
+		return fmt.Sprintf("GitHub API 连接正常（已登录 @%s）", viewer)
+	}
+	return fmt.Sprintf("GitHub API reachable (authenticated as @%s)", viewer)
+}
+
+// DoctorAPIFailed describes a failed GitHub API probe.
+func (b Bundle) DoctorAPIFailed() string {
+	if b.IsZH() {
+		return "GitHub API 连通性检查失败"
+	}
+	return "GitHub API connectivity check failed"
+}
+
+// DoctorRateLimit formats a GraphQL or REST rate-limit status line.
+func (b Bundle) DoctorRateLimit(apiLabel string, remaining, limit int, resetIn string) string {
+	remFmt := render.FormatIntCommas(remaining)
+	limFmt := render.FormatIntCommas(limit)
+	if b.IsZH() {
+		if resetIn != "" {
+			return fmt.Sprintf("%s 配额: 剩余 %s / %s（约 %s 后重置）", apiLabel, remFmt, limFmt, resetIn)
+		}
+		return fmt.Sprintf("%s 配额: 剩余 %s / %s", apiLabel, remFmt, limFmt)
+	}
+	if resetIn != "" {
+		return fmt.Sprintf("%s rate limit: %s / %s remaining (resets in %s)", apiLabel, remFmt, limFmt, resetIn)
+	}
+	return fmt.Sprintf("%s rate limit: %s / %s remaining", apiLabel, remFmt, limFmt)
+}
+
+// DoctorConfigDefault describes using default settings when config.json does not exist.
+func (b Bundle) DoctorConfigDefault(path string) string {
+	if b.IsZH() {
+		return fmt.Sprintf("配置正常：未创建 %s（使用默认值）", path)
+	}
+	return fmt.Sprintf("Config OK: %s not present (using defaults)", path)
+}
+
+// DoctorConfigLoaded describes a valid config.json file.
+func (b Bundle) DoctorConfigLoaded(path string) string {
+	if b.IsZH() {
+		return fmt.Sprintf("配置已加载：%s", path)
+	}
+	return fmt.Sprintf("Config loaded: %s", path)
+}
+
+// DoctorConfigError describes an invalid config.json file.
+func (b Bundle) DoctorConfigError() string {
+	if b.IsZH() {
+		return "配置文件解析失败"
+	}
+	return "Configuration error"
+}
+
+// DoctorStateError describes an invalid state.json file.
+func (b Bundle) DoctorStateError() string {
+	if b.IsZH() {
+		return "本地状态文件 state.json 解析失败"
+	}
+	return "Local state.json parse error"
+}
+
+// DoctorStateSummary summarizes active/CI/expired acks and local storage size.
+func (b Bundle) DoctorStateSummary(active, ciAcks, expired int, totalBytes int64) string {
+	sizeFmt := formatBytesCompact(totalBytes)
+	if b.IsZH() {
+		s := fmt.Sprintf("本地状态正常：生效静默 %d 项", active)
+		if ciAcks > 0 {
+			s += fmt.Sprintf("（含 %d 项 CI 静默）", ciAcks)
+		}
+		if expired > 0 {
+			s += fmt.Sprintf(" · 已到期 %d 项", expired)
+		}
+		return s + fmt.Sprintf(" · 缓存与状态占用 %s", sizeFmt)
+	}
+	s := fmt.Sprintf("Local state OK: %d active ack(s)", active)
+	if ciAcks > 0 {
+		s += fmt.Sprintf(" (%d CI snooze)", ciAcks)
+	}
+	if expired > 0 {
+		s += fmt.Sprintf(" · %d expired", expired)
+	}
+	return s + fmt.Sprintf(" · local files %s", sizeFmt)
+}
+
+func formatBytesCompact(n int64) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(n)/float64(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(n)/float64(1<<10))
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
 }

@@ -43,12 +43,14 @@ type githubService interface {
 	RerunJob(ctx context.Context, owner, repo string, jobID int64) error
 	FetchPRDiff(ctx context.Context, owner, repo string, number int) (string, error)
 	GetUserStats(ctx context.Context) (github.UserStats, error)
+	CheckHealth(ctx context.Context) (github.APIHealth, error)
 }
 
 type app struct {
 	stdout        io.Writer
 	stderr        io.Writer
 	service       func(context.Context) (githubService, error)
+	tokenSource   func(context.Context) (string, error)
 	currentPR     func(context.Context, githubService) (github.PRRef, error)
 	configDir     func() (string, error)
 	now           func() time.Time
@@ -79,6 +81,10 @@ func defaultApp() *app {
 			}
 			github.UserAgent = "gh-prloop/" + buildVersion()
 			return github.NewClient(tok), nil
+		},
+		tokenSource: func(ctx context.Context) (string, error) {
+			_, src, err := github.ResolveTokenWithSource(ctx)
+			return src, err
 		},
 		currentPR: func(ctx context.Context, svc githubService) (github.PRRef, error) {
 			return github.ResolveCurrentPR(ctx, svc)
@@ -132,6 +138,8 @@ func (a *app) run(ctx context.Context, args []string) int {
 		return a.runWatch(ctx, args[1:])
 	case "stats":
 		return a.runStats(ctx, args[1:])
+	case "doctor":
+		return a.runDoctor(ctx, args[1:])
 	case "completion":
 		return a.runCompletion(args[1:])
 	case "version", "--version", "-v":

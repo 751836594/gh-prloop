@@ -12,7 +12,7 @@ import (
 
 func TestBilingualSubcommandHelpAndRouting(t *testing.T) {
 	h := newTestHarness(&fakeService{viewer: "me"}, nil)
-	commands := []string{"inbox", "ci", "pack", "ack", "watch", "stats", "completion"}
+	commands := []string{"inbox", "ci", "pack", "ack", "watch", "stats", "doctor", "completion"}
 
 	for _, cmd := range commands {
 		// Default EN help writes to stdout with Usage / Flags / Examples.

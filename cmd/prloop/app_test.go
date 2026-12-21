@@ -32,6 +32,8 @@ type fakeService struct {
 	diff          string
 	diffErr       error
 	stats         github.UserStats
+	health        github.APIHealth
+	healthErr     error
 	err           error
 }
 
@@ -103,6 +105,20 @@ func (f *fakeService) GetUserStats(_ context.Context) (github.UserStats, error) 
 	return f.stats, f.err
 }
 
+func (f *fakeService) CheckHealth(_ context.Context) (github.APIHealth, error) {
+	if f.healthErr != nil {
+		return github.APIHealth{}, f.healthErr
+	}
+	if f.err != nil {
+		return github.APIHealth{}, f.err
+	}
+	h := f.health
+	if h.Viewer == "" {
+		h.Viewer = f.viewer
+	}
+	return h, nil
+}
+
 type testHarness struct {
 	app    *app
 	stdout *bytes.Buffer
@@ -119,6 +135,12 @@ func newTestHarness(svc githubService, svcErr error) testHarness {
 				return nil, svcErr
 			}
 			return svc, nil
+		},
+		tokenSource: func(_ context.Context) (string, error) {
+			if svcErr != nil {
+				return "", svcErr
+			}
+			return "GH_TOKEN", nil
 		},
 		currentPR: func(_ context.Context, _ githubService) (github.PRRef, error) {
 			return github.PRRef{}, errors.New("no current branch PR configured in test")
