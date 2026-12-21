@@ -100,7 +100,7 @@ func (a *app) parseWatchOptions(args []string) (opts watchOptions, cfg config.Co
 	langFlag := fs.String("lang", "", "Output language (en, zh, auto)")
 	jsonOut := fs.Bool("json", false, "Emit one compact JSON delta object per baseline/change event (NDJSON)")
 	noColor := fs.Bool("no-color", false, "Disable ANSI color output")
-	if h, code := parseSubcommandFlags(fs, args, false); h {
+	if h, code := a.parseSubcommandFlags(fs, "watch", args, false); h {
 		return watchOptions{}, config.Config{}, true, code
 	}
 	if fs.NArg() > 0 {

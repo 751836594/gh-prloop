@@ -114,6 +114,8 @@ gh prloop ack --clear               # Clear all local acknowledgments
 gh prloop watch --interval 5m --notify        # Read-only polling monitor with optional desktop notifications (--count N for bounded runs, --json for NDJSON)
 gh prloop stats                     # Contributor merge rate & Pull Shark progress
 gh prloop stats --json
+gh prloop completion zsh            # Generate shell completions for zsh, bash, or fish (supports both gh prloop and gh-prloop)
+gh prloop help inbox --lang zh      # Show bilingual subcommand flags and examples
 ```
 
 Persistent defaults can be configured in `~/.config/gh-prloop/config.json` (or `$GH_PRLOOP_CONFIG_DIR/config.json`):

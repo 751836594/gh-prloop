@@ -1,0 +1,377 @@
+package i18n
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/751836594/gh-prloop/internal/render"
+)
+
+// FlagSpec describes a single CLI flag for bilingual help panels and shell completions.
+type FlagSpec struct {
+	Name        string
+	ValueHintEN string
+	ValueHintZH string
+	DescEN      string
+	DescZH      string
+	Values      []string
+	CSVValues   bool
+	IsBool      bool
+}
+
+// CommandSpec describes a CLI subcommand for bilingual help and shell completions.
+type CommandSpec struct {
+	Name       string
+	SummaryEN  string
+	SummaryZH  string
+	UsageEN    []string
+	UsageZH    []string
+	Flags      []FlagSpec
+	Positional []string
+	ExamplesEN []string
+	ExamplesZH []string
+}
+
+var (
+	allBucketValues     = []string{"ACTION_REQUIRED", "CONFLICTING", "CI_FAILED", "APPROVED_CI_FAIL", "APPROVED", "AWAITING_RE_REVIEW", "WAITING_REVIEW"}
+	failingBucketValues = []string{"CI_FAILED", "APPROVED_CI_FAIL"}
+	roleValues          = []string{"author", "reviewer"}
+	langValues          = []string{"en", "zh", "auto"}
+	inboxFormatValues   = []string{"text", "md", "markdown", "json"}
+	shellValues         = []string{"zsh", "bash", "fish"}
+)
+
+var commandSpecs = []CommandSpec{
+	{
+		Name:      "inbox",
+		SummaryEN: "Triage open PRs into actionable buckets with bot noise filtered",
+		SummaryZH: "按优先级分拣 Open PR 并自动过滤机器人噪音",
+		UsageEN: []string{
+			"gh prloop inbox [flags]",
+			"gh prloop [flags]",
+		},
+		UsageZH: []string{
+			"gh prloop inbox [参数]",
+			"gh prloop [参数]",
+		},
+		Flags: []FlagSpec{
+			{Name: "role", ValueHintEN: "author|reviewer", DescEN: "Triage perspective: author (default, your open PRs) or reviewer (review-requested:@me)", DescZH: "分拣视角：author（默认，本人 PR）或 reviewer（请求我评审的 PR）", Values: roleValues},
+			{Name: "repo", ValueHintEN: "owner/repo,...", DescEN: "Filter to one or more repositories (comma-separated owner/repo)", DescZH: "按仓库过滤，支持逗号分隔多个 owner/repo"},
+			{Name: "bucket", ValueHintEN: "LIST", DescEN: "Show only specific buckets (comma-separated, e.g. ACTION_REQUIRED,CI_FAILED)", DescZH: "仅显示指定分组（逗号分隔，如 ACTION_REQUIRED,CI_FAILED）", Values: allBucketValues, CSVValues: true},
+			{Name: "all", IsBool: true, DescEN: "Show all buckets including APPROVED, AWAITING_RE_REVIEW, and WAITING_REVIEW", DescZH: "显示全部分组（含已审批、待复审、待评审）"},
+			{Name: "verbose", IsBool: true, DescEN: "Show full unaddressed feedback bodies for ACTION_REQUIRED PRs", DescZH: "展开 ACTION_REQUIRED 的完整未处理评审意见正文"},
+			{Name: "changes", IsBool: true, DescEN: "Show changes since the previous --changes snapshot and update snapshot", DescZH: "对比上次快照展示增量变更（已合并/新反馈/冲突/CI），并更新快照"},
+			{Name: "format", ValueHintEN: "text|md|json", DescEN: "Output format: text (default), md/markdown, or json", DescZH: "输出格式：text（默认）、md/markdown 或 json", Values: inboxFormatValues},
+			{Name: "no-drafts", IsBool: true, DescEN: "Exclude draft PRs from inbox results", DescZH: "排除 Draft 草稿 PR"},
+			{Name: "no-acks", IsBool: true, DescEN: "Ignore local acknowledgments saved by gh prloop ack", DescZH: "临时忽略 gh prloop ack 保存的本地确认记录"},
+			{Name: "cache", ValueHintEN: "duration", ValueHintZH: "时长", DescEN: "Reuse cached inbox snapshot newer than this duration (e.g. 60s; 0 disables)", DescZH: "复用指定时长内的本地缓存快照（如 60s；0 表示禁用）"},
+			{Name: "limit", ValueHintEN: "n", DescEN: "Max open PRs to fetch (0 = all)", DescZH: "最多拉取的 Open PR 数量（0 表示全部）"},
+			{Name: "include-bots", IsBool: true, DescEN: "Do not filter out automated bot comments and reviews", DescZH: "关闭自动机器人评论与评审过滤"},
+			{Name: "ignore-bots", ValueHintEN: "logins", ValueHintZH: "账号列表", DescEN: "Comma-separated extra bot logins to ignore", DescZH: "额外忽略的机器人账号（逗号分隔）"},
+			{Name: "lang", ValueHintEN: "en|zh|auto", DescEN: "Output language (en, zh, auto)", DescZH: "输出语言（en、zh、auto）", Values: langValues},
+			{Name: "json", IsBool: true, DescEN: "Output machine-readable JSON (shorthand for --format json)", DescZH: "输出机器可读 JSON（等价于 --format json）"},
+			{Name: "no-color", IsBool: true, DescEN: "Disable ANSI color output", DescZH: "禁用 ANSI 彩色输出"},
+		},
+		ExamplesEN: []string{
+			"gh prloop inbox --verbose",
+			"gh prloop inbox --role reviewer --verbose",
+			"gh prloop inbox --changes --format md",
+			"gh prloop inbox --bucket ACTION_REQUIRED,CI_FAILED --cache 60s",
+		},
+		ExamplesZH: []string{
+			"gh prloop inbox --verbose --lang zh",
+			"gh prloop inbox --role reviewer --lang zh",
+			"gh prloop inbox --changes --format md --lang zh",
+			"gh prloop inbox --bucket ACTION_REQUIRED,CI_FAILED --cache 60s --lang zh",
+		},
+	},
+	{
+		Name:      "ci",
+		SummaryEN: "Diagnose failing CI checks, cluster root causes, and optionally re-run flaky Actions jobs",
+		SummaryZH: "诊断失败的 CI 检查、聚类根因，并支持显式授权重跑偶发失败的 Actions Job",
+		UsageEN: []string{
+			"gh prloop ci [owner/repo#number|PR-URL ...] [flags]",
+			"gh prloop ci --failed [flags]",
+		},
+		UsageZH: []string{
+			"gh prloop ci [owner/repo#编号|PR链接 ...] [参数]",
+			"gh prloop ci --failed [参数]",
+		},
+		Flags: []FlagSpec{
+			{Name: "failed", IsBool: true, DescEN: "Automatically scan open PRs with failing CI checks (CI_FAILED and APPROVED_CI_FAIL)", DescZH: "自动扫描所有红灯 Open PR（CI_FAILED 与 APPROVED_CI_FAIL）"},
+			{Name: "summary", IsBool: true, DescEN: "Show only root-cause summary groups (omit per-PR detail blocks)", DescZH: "仅显示根因聚类汇总（省略单 PR 详情卡片）"},
+			{Name: "rerun-flakes", IsBool: true, DescEN: "Explicitly re-run LIKELY_EXTERNAL_OR_FLAKE GitHub Actions jobs (write action)", DescZH: "显式授权仅重跑偶发波动（LIKELY_EXTERNAL_OR_FLAKE）的 Actions Job（写操作）"},
+			{Name: "dry-run", IsBool: true, DescEN: "Preview flaky jobs --rerun-flakes would re-run without calling GitHub write APIs", DescZH: "演练预览 --rerun-flakes 将重跑的 Job，不向 GitHub 发起写请求"},
+			{Name: "repo", ValueHintEN: "owner/repo,...", DescEN: "Filter repositories when --failed is set (comma-separated owner/repo)", DescZH: "配合 --failed 按仓库过滤（逗号分隔 owner/repo）"},
+			{Name: "bucket", ValueHintEN: "LIST", DescEN: "Filter failing buckets when --failed is set (CI_FAILED,APPROVED_CI_FAIL)", DescZH: "配合 --failed 过滤失败分组（CI_FAILED,APPROVED_CI_FAIL）", Values: failingBucketValues, CSVValues: true},
+			{Name: "limit", ValueHintEN: "n", DescEN: "Max open PRs to scan when --failed is set (0 = all)", DescZH: "配合 --failed 最多扫描的 Open PR 数量（0 表示全部）"},
+			{Name: "cache", ValueHintEN: "duration", ValueHintZH: "时长", DescEN: "Reuse cached inbox snapshot when --failed is set (e.g. 60s; 0 disables)", DescZH: "配合 --failed 复用本地收件箱缓存（如 60s；0 表示禁用）"},
+			{Name: "lang", ValueHintEN: "en|zh|auto", DescEN: "Output language (en, zh, auto)", DescZH: "输出语言（en、zh、auto）", Values: langValues},
+			{Name: "json", IsBool: true, DescEN: "Output machine-readable JSON", DescZH: "输出机器可读 JSON"},
+			{Name: "no-color", IsBool: true, DescEN: "Disable ANSI color output", DescZH: "禁用 ANSI 彩色输出"},
+		},
+		ExamplesEN: []string{
+			"gh prloop ci",
+			"gh prloop ci owner/repo#123 owner/repo#456",
+			"gh prloop ci --failed --summary",
+			"gh prloop ci --failed --rerun-flakes --dry-run",
+			"gh prloop ci owner/repo#123 --rerun-flakes",
+		},
+		ExamplesZH: []string{
+			"gh prloop ci --lang zh",
+			"gh prloop ci owner/repo#123 owner/repo#456 --lang zh",
+			"gh prloop ci --failed --summary --lang zh",
+			"gh prloop ci --failed --rerun-flakes --dry-run --lang zh",
+			"gh prloop ci owner/repo#123 --rerun-flakes --lang zh",
+		},
+	},
+	{
+		Name:      "pack",
+		SummaryEN: "Export a token-efficient Markdown prompt bundle for coding agents (Claude/Codex/Cursor)",
+		SummaryZH: "导出面向 Coding Agent（Claude/Codex/Cursor 等）的高信噪比 Markdown 上下文",
+		UsageEN: []string{
+			"gh prloop pack [owner/repo#number|PR-URL] [flags]",
+		},
+		UsageZH: []string{
+			"gh prloop pack [owner/repo#编号|PR链接] [参数]",
+		},
+		Flags: []FlagSpec{
+			{Name: "role", ValueHintEN: "author|reviewer", DescEN: "Pack perspective: author (follow-up bundle) or reviewer (AI code-review bundle)", DescZH: "打包视角：author（跟进修复上下文）或 reviewer（AI 代码评审上下文）", Values: roleValues},
+			{Name: "diff", IsBool: true, DescEN: "Include filtered unified PR diff (defaults to true with --role reviewer)", DescZH: "附带过滤锁文件后的 unified diff（--role reviewer 默认开启）"},
+			{Name: "file", ValueHintEN: "path,...", ValueHintZH: "文件路径,...", DescEN: "Comma-separated file paths or basenames to include in diff (implies --diff)", DescZH: "仅导出指定文件或文件名的 diff（逗号分隔，自动开启 --diff）"},
+			{Name: "max-diff-lines", ValueHintEN: "n", DescEN: "Max diff lines when --diff is set (default 400; 0 = unlimited)", DescZH: "开启 --diff 时的最大行数上限（默认 400；0 表示不截断）"},
+			{Name: "ci", IsBool: true, DescEN: "Include extracted error snippets for failing CI jobs (default true)", DescZH: "包含失败 CI 任务的报错日志摘要（默认 true）"},
+			{Name: "anchors", IsBool: true, DescEN: "Attach matching diff snippets for file:line comment references (default true)", DescZH: "自动提取评论中 file:line 锚点对应的 diff 代码片段（默认 true）"},
+			{Name: "include-bots", IsBool: true, DescEN: "Include automated bot comments and reviews", DescZH: "包含自动化机器人评论与评审"},
+			{Name: "ignore-bots", ValueHintEN: "logins", ValueHintZH: "账号列表", DescEN: "Comma-separated extra bot logins to ignore", DescZH: "额外忽略的机器人账号（逗号分隔）"},
+		},
+		ExamplesEN: []string{
+			"gh prloop pack | pbcopy",
+			"gh prloop pack owner/repo#123 --diff | claude -p -",
+			"gh prloop pack --role reviewer owner/repo#123 | claude -p -",
+			"gh prloop pack owner/repo#123 --file internal/server.go",
+		},
+		ExamplesZH: []string{
+			"gh prloop pack | pbcopy",
+			"gh prloop pack owner/repo#123 --diff | claude -p -",
+			"gh prloop pack --role reviewer owner/repo#123 | claude -p -",
+			"gh prloop pack owner/repo#123 --file internal/server.go",
+		},
+	},
+	{
+		Name:      "ack",
+		SummaryEN: "Acknowledge non-blocking maintainer notes locally until new activity or --until expiry",
+		SummaryZH: "本地静默确认非阻塞维护者留言，直到有新动态或 --until 到期时自动恢复提醒",
+		UsageEN: []string{
+			"gh prloop ack [owner/repo#number|PR-URL ...] [flags]",
+			"gh prloop ack --list [--json]",
+			"gh prloop ack --undo [owner/repo#number ...]",
+			"gh prloop ack --clear",
+		},
+		UsageZH: []string{
+			"gh prloop ack [owner/repo#编号|PR链接 ...] [参数]",
+			"gh prloop ack --list [--json]",
+			"gh prloop ack --undo [owner/repo#编号 ...]",
+			"gh prloop ack --clear",
+		},
+		Flags: []FlagSpec{
+			{Name: "note", ValueHintEN: "text", ValueHintZH: "备注文本", DescEN: "Optional local note explaining why this PR is acknowledged", DescZH: "附带本地备忘说明（仅存本地 state.json）"},
+			{Name: "until", ValueHintEN: "dur|date", ValueHintZH: "时长|日期", DescEN: "Auto-resurface after duration or date (e.g. 3d, 12h, 1w, 2026-12-27)", DescZH: "到期自动恢复提醒（如 3d、12h、1w、2026-12-27）"},
+			{Name: "undo", IsBool: true, DescEN: "Remove the local acknowledgment for the given PR(s)", DescZH: "撤销指定 PR 的本地确认记录"},
+			{Name: "list", IsBool: true, DescEN: "List all locally acknowledged PRs", DescZH: "列出全部本地已确认 PR"},
+			{Name: "clear", IsBool: true, DescEN: "Clear all locally acknowledged PRs", DescZH: "清空全部本地确认记录"},
+			{Name: "lang", ValueHintEN: "en|zh|auto", DescEN: "Output language (en, zh, auto)", DescZH: "输出语言（en、zh、auto）", Values: langValues},
+			{Name: "json", IsBool: true, DescEN: "Output machine-readable JSON (with --list)", DescZH: "输出机器可读 JSON（仅配合 --list 使用）"},
+			{Name: "no-color", IsBool: true, DescEN: "Disable ANSI color output", DescZH: "禁用 ANSI 彩色输出"},
+		},
+		ExamplesEN: []string{
+			`gh prloop ack owner/repo#123 --note "Saturday merge" --until 3d`,
+			"gh prloop ack owner/repo#123 owner/repo#456",
+			"gh prloop ack --list",
+			"gh prloop ack --undo owner/repo#123",
+		},
+		ExamplesZH: []string{
+			`gh prloop ack owner/repo#123 --note "周六合并" --until 3d --lang zh`,
+			"gh prloop ack owner/repo#123 owner/repo#456 --lang zh",
+			"gh prloop ack --list --lang zh",
+			"gh prloop ack --undo owner/repo#123 --lang zh",
+		},
+	},
+	{
+		Name:      "watch",
+		SummaryEN: "Poll open PRs read-only and emit only incremental changes (with optional desktop notifications)",
+		SummaryZH: "持续只读轮询 Open PR 增量变更，仅在出现新动态时输出（支持桌面通知）",
+		UsageEN: []string{
+			"gh prloop watch [flags]",
+		},
+		UsageZH: []string{
+			"gh prloop watch [参数]",
+		},
+		Flags: []FlagSpec{
+			{Name: "interval", ValueHintEN: "duration", ValueHintZH: "间隔", DescEN: "Polling interval (minimum 30s, default 5m)", DescZH: "轮询间隔（最小 30s，默认 5m）"},
+			{Name: "count", ValueHintEN: "n", DescEN: "Number of polling cycles before exiting (0 = run until Ctrl+C)", DescZH: "轮询次数上限（0 表示持续运行直到 Ctrl+C）"},
+			{Name: "notify", IsBool: true, DescEN: "Send a desktop notification when new PR changes are detected", DescZH: "检测到新变更时发送 macOS / Linux 桌面通知"},
+			{Name: "role", ValueHintEN: "author|reviewer", DescEN: "Triage perspective: author (default) or reviewer (review-requested:@me)", DescZH: "守望视角：author（默认）或 reviewer（请求我评审）", Values: roleValues},
+			{Name: "repo", ValueHintEN: "owner/repo,...", DescEN: "Filter to one or more repositories (comma-separated owner/repo)", DescZH: "按仓库过滤，支持逗号分隔多个 owner/repo"},
+			{Name: "bucket", ValueHintEN: "LIST", DescEN: "Comma-separated buckets to watch (e.g. ACTION_REQUIRED,CI_FAILED)", DescZH: "仅关注指定分组的变更（逗号分隔）", Values: allBucketValues, CSVValues: true},
+			{Name: "limit", ValueHintEN: "n", DescEN: "Max open PRs to fetch per poll (0 = all)", DescZH: "每次轮询最多拉取的 Open PR 数量（0 表示全部）"},
+			{Name: "no-drafts", IsBool: true, DescEN: "Exclude draft PRs from watch results", DescZH: "排除 Draft 草稿 PR"},
+			{Name: "no-acks", IsBool: true, DescEN: "Ignore local acknowledgments saved by gh prloop ack", DescZH: "忽略 gh prloop ack 保存的本地确认记录"},
+			{Name: "include-bots", IsBool: true, DescEN: "Do not filter out automated bot comments and reviews", DescZH: "关闭自动机器人评论与评审过滤"},
+			{Name: "ignore-bots", ValueHintEN: "logins", ValueHintZH: "账号列表", DescEN: "Comma-separated extra bot logins to ignore", DescZH: "额外忽略的机器人账号（逗号分隔）"},
+			{Name: "lang", ValueHintEN: "en|zh|auto", DescEN: "Output language (en, zh, auto)", DescZH: "输出语言（en、zh、auto）", Values: langValues},
+			{Name: "json", IsBool: true, DescEN: "Emit one compact JSON delta object per baseline/change event (NDJSON)", DescZH: "每条基线或变更事件输出一行紧凑 JSON（NDJSON）"},
+			{Name: "no-color", IsBool: true, DescEN: "Disable ANSI color output", DescZH: "禁用 ANSI 彩色输出"},
+		},
+		ExamplesEN: []string{
+			"gh prloop watch --interval 5m --notify",
+			"gh prloop watch --role reviewer --interval 2m --notify",
+			"gh prloop watch --interval 1m --count 1 --json",
+		},
+		ExamplesZH: []string{
+			"gh prloop watch --interval 5m --notify --lang zh",
+			"gh prloop watch --role reviewer --interval 2m --notify --lang zh",
+			"gh prloop watch --interval 1m --count 1 --json",
+		},
+	},
+	{
+		Name:      "stats",
+		SummaryEN: "Show personal PR merge statistics, top repositories, and Pull Shark progress",
+		SummaryZH: "查看个人 PR 合并统计、高频贡献仓库与 Pull Shark 成就进度",
+		UsageEN: []string{
+			"gh prloop stats [flags]",
+		},
+		UsageZH: []string{
+			"gh prloop stats [参数]",
+		},
+		Flags: []FlagSpec{
+			{Name: "lang", ValueHintEN: "en|zh|auto", DescEN: "Output language (en, zh, auto)", DescZH: "输出语言（en、zh、auto）", Values: langValues},
+			{Name: "json", IsBool: true, DescEN: "Output machine-readable JSON", DescZH: "输出机器可读 JSON"},
+			{Name: "no-color", IsBool: true, DescEN: "Disable ANSI color output", DescZH: "禁用 ANSI 彩色输出"},
+		},
+		ExamplesEN: []string{
+			"gh prloop stats",
+			"gh prloop stats --json",
+		},
+		ExamplesZH: []string{
+			"gh prloop stats --lang zh",
+			"gh prloop stats --json",
+		},
+	},
+	{
+		Name:       "completion",
+		SummaryEN:  "Generate shell completion scripts for zsh, bash, or fish (supports both gh prloop and gh-prloop)",
+		SummaryZH:  "生成 zsh、bash 或 fish 的 Shell 自动补全脚本（同时支持 gh prloop 与 gh-prloop）",
+		UsageEN:    []string{"gh prloop completion <zsh|bash|fish>"},
+		UsageZH:    []string{"gh prloop completion <zsh|bash|fish>"},
+		Positional: shellValues,
+		ExamplesEN: []string{
+			`eval "$(gh prloop completion zsh)"`,
+			`source <(gh prloop completion bash)`,
+			`gh prloop completion fish | source`,
+		},
+		ExamplesZH: []string{
+			`eval "$(gh prloop completion zsh)"   # 加入 ~/.zshrc 永久生效`,
+			`source <(gh prloop completion bash)  # 加入 ~/.bashrc 永久生效`,
+			`gh prloop completion fish | source   # 或输出到 ~/.config/fish/completions/gh-prloop.fish`,
+		},
+	},
+}
+
+// Commands returns a copy of all canonical subcommand specifications in display order.
+func Commands() []CommandSpec {
+	out := make([]CommandSpec, len(commandSpecs))
+	copy(out, commandSpecs)
+	return out
+}
+
+// CommandByName looks up a subcommand specification by its canonical name.
+func CommandByName(name string) (CommandSpec, bool) {
+	for _, spec := range commandSpecs {
+		if spec.Name == name {
+			return spec, true
+		}
+	}
+	return CommandSpec{}, false
+}
+
+// SubcommandHelp renders a formatted bilingual help panel with aligned flags and examples.
+func (b Bundle) SubcommandHelp(name string) (string, bool) {
+	spec, ok := CommandByName(name)
+	if !ok {
+		return "", false
+	}
+
+	var sb strings.Builder
+	summary := spec.SummaryEN
+	usages := spec.UsageEN
+	examples := spec.ExamplesEN
+	usageHdr, flagsHdr, examplesHdr := "Usage:", "Flags:", "Examples:"
+	helpDesc := "Show help for this command"
+	if b.IsZH() {
+		summary = spec.SummaryZH
+		usages = spec.UsageZH
+		examples = spec.ExamplesZH
+		usageHdr, flagsHdr, examplesHdr = "用法:", "参数:", "示例:"
+		helpDesc = "显示此子命令的帮助信息"
+	}
+
+	fmt.Fprintf(&sb, "gh prloop %s — %s\n\n%s\n", spec.Name, summary, usageHdr)
+	for _, u := range usages {
+		fmt.Fprintf(&sb, "  %s\n", u)
+	}
+
+	type flagRow struct {
+		left string
+		desc string
+	}
+	rows := make([]flagRow, 0, len(spec.Flags)+1)
+	maxW := 0
+	for _, f := range spec.Flags {
+		left := formatFlagLeft(f, b.IsZH())
+		desc := f.DescEN
+		if b.IsZH() {
+			desc = f.DescZH
+		}
+		rows = append(rows, flagRow{left: left, desc: desc})
+		maxW = max(maxW, render.DisplayWidth(left))
+	}
+	helpLeft := "-h, --help"
+	rows = append(rows, flagRow{left: helpLeft, desc: helpDesc})
+	maxW = max(maxW, render.DisplayWidth(helpLeft))
+
+	fmt.Fprintf(&sb, "\n%s\n", flagsHdr)
+	for _, r := range rows {
+		fmt.Fprintf(&sb, "  %s   %s\n", render.PadRight(r.left, maxW), r.desc)
+	}
+
+	if len(examples) > 0 {
+		fmt.Fprintf(&sb, "\n%s\n", examplesHdr)
+		for _, ex := range examples {
+			fmt.Fprintf(&sb, "  %s\n", ex)
+		}
+	}
+	return sb.String(), true
+}
+
+func formatFlagLeft(f FlagSpec, isZH bool) string {
+	if f.IsBool {
+		return "--" + f.Name
+	}
+	hint := f.ValueHintEN
+	if isZH && f.ValueHintZH != "" {
+		hint = f.ValueHintZH
+	}
+	if hint == "" {
+		return "--" + f.Name
+	}
+	return fmt.Sprintf("--%s <%s>", f.Name, hint)
+}
+
+// HelpHint returns a concise localized pointer to a subcommand's `--help` panel.
+func (b Bundle) HelpHint(cmd string) string {
+	if b.IsZH() {
+		return fmt.Sprintf("运行 'gh prloop %s --help' 查看完整用法。", cmd)
+	}
+	return fmt.Sprintf("Run 'gh prloop %s --help' for usage.", cmd)
+}

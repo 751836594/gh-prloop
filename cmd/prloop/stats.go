@@ -22,7 +22,7 @@ func (a *app) runStats(ctx context.Context, args []string) int {
 	langFlag := fs.String("lang", "", "Output language (en, zh, auto)")
 	jsonOut := fs.Bool("json", false, "Output machine-readable JSON")
 	noColor := fs.Bool("no-color", false, "Disable ANSI color output")
-	if handled, code := parseSubcommandFlags(fs, args, false); handled {
+	if handled, code := a.parseSubcommandFlags(fs, "stats", args, false); handled {
 		return code
 	}
 	if fs.NArg() > 0 {

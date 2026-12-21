@@ -1,0 +1,201 @@
+package prloop
+
+import (
+	"context"
+	"flag"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/751836594/gh-prloop/internal/i18n"
+)
+
+func TestBilingualSubcommandHelpAndRouting(t *testing.T) {
+	h := newTestHarness(&fakeService{viewer: "me"}, nil)
+	commands := []string{"inbox", "ci", "pack", "ack", "watch", "stats", "completion"}
+
+	for _, cmd := range commands {
+		// Default EN help writes to stdout with Usage / Flags / Examples.
+		h.stdout.Reset()
+		h.stderr.Reset()
+		if code := h.app.run(context.Background(), []string{cmd, "--help"}); code != 0 {
+			t.Fatalf("%s --help code=%d err=%q", cmd, code, h.stderr.String())
+		}
+		enOut := h.stdout.String()
+		for _, want := range []string{"gh prloop " + cmd, "Usage:", "Flags:", "Examples:"} {
+			if !strings.Contains(enOut, want) {
+				t.Fatalf("%s EN --help missing %q:\n%s", cmd, want, enOut)
+			}
+		}
+
+		// ZH help via trailing --lang zh AND leading --lang zh AND `help <cmd> --lang zh`.
+		for _, argv := range [][]string{
+			{cmd, "--help", "--lang", "zh"},
+			{"--lang", "zh", cmd, "--help"},
+			{"help", cmd, "--lang", "zh"},
+		} {
+			h.stdout.Reset()
+			h.stderr.Reset()
+			if code := h.app.run(context.Background(), argv); code != 0 {
+				t.Fatalf("%v code=%d err=%q", argv, code, h.stderr.String())
+			}
+			zhOut := h.stdout.String()
+			for _, want := range []string{"gh prloop " + cmd, "用法:", "参数:", "示例:"} {
+				if !strings.Contains(zhOut, want) {
+					t.Fatalf("%v ZH help missing %q:\n%s", argv, want, zhOut)
+				}
+			}
+		}
+	}
+
+	// `help unknown` returns exit code 2.
+	h.stdout.Reset()
+	h.stderr.Reset()
+	if code := h.app.run(context.Background(), []string{"help", "nonexistent"}); code != 2 {
+		t.Fatalf("help nonexistent code=%d, want 2", code)
+	}
+
+	// Unknown flag on a subcommand prints a concise localized help hint instead of raw Go usage.
+	h.stderr.Reset()
+	if code := h.app.run(context.Background(), []string{"--lang", "zh", "inbox", "--not-a-flag"}); code != 2 {
+		t.Fatalf("unknown flag code=%d, want 2", code)
+	}
+	if !strings.Contains(h.stderr.String(), "gh prloop inbox --help") {
+		t.Fatalf("expected localized help hint on stderr, got %q", h.stderr.String())
+	}
+
+	// Passing `--help` as the value of a string flag (e.g. `ack --note --help`) must NOT trigger help.
+	dir := t.TempDir()
+	h.app.configDir = func() (string, error) { return dir, nil }
+	h.stdout.Reset()
+	h.stderr.Reset()
+	if code := h.app.run(context.Background(), []string{"ack", "org/repo#1", "--note", "--help", "--no-color"}); code != 0 {
+		t.Fatalf("ack --note --help code=%d err=%q", code, h.stderr.String())
+	}
+	if strings.Contains(h.stdout.String(), "Usage:") || !strings.Contains(h.stdout.String(), `"--help"`) {
+		t.Fatalf("expected ack confirmation with note \"--help\", got %q", h.stdout.String())
+	}
+}
+
+func TestCompletionGenerationAndFlagParity(t *testing.T) {
+	h := newTestHarness(&fakeService{viewer: "me"}, nil)
+
+	// Capture every subcommand's real registered *flag.FlagSet to prevent drift forever.
+	captured := map[string]*flag.FlagSet{}
+	h.app.onFlagSet = func(cmd string, fs *flag.FlagSet) {
+		captured[cmd] = fs
+	}
+
+	specs := i18n.Commands()
+	for _, spec := range specs {
+		h.stdout.Reset()
+		if code := h.app.run(context.Background(), []string{spec.Name, "--help"}); code != 0 {
+			t.Fatalf("%s --help code=%d", spec.Name, code)
+		}
+	}
+
+	scripts := map[string]string{}
+	for _, shell := range []string{"zsh", "bash", "fish"} {
+		h.stdout.Reset()
+		h.stderr.Reset()
+		if code := h.app.run(context.Background(), []string{"completion", shell}); code != 0 {
+			t.Fatalf("completion %s code=%d err=%q", shell, code, h.stderr.String())
+		}
+		scripts[shell] = h.stdout.String()
+	}
+
+	// Invalid / missing shell arguments return exit code 2.
+	for _, bad := range [][]string{
+		{"completion"},
+		{"completion", "powershell"},
+		{"completion", "zsh", "extra"},
+	} {
+		h.stderr.Reset()
+		if code := h.app.run(context.Background(), bad); code != 2 {
+			t.Fatalf("%v code=%d, want 2", bad, code)
+		}
+	}
+
+	// Verify 1-to-1 flag parity between live FlagSets, bilingual help specs, and all 3 shell scripts.
+	for _, spec := range specs {
+		assertCommandFlagParity(t, spec, captured[spec.Name], scripts)
+	}
+
+	// Verify key enum values and `gh prloop` wrapper exist in all 3 shell scripts.
+	for shell, script := range scripts {
+		for _, want := range []string{"ACTION_REQUIRED", "APPROVED_CI_FAIL", "reviewer", "author", "markdown", "auto", "prloop"} {
+			if !strings.Contains(script, want) {
+				t.Errorf("%s completion script missing %q", shell, want)
+			}
+		}
+	}
+}
+
+func assertCommandFlagParity(t *testing.T, spec i18n.CommandSpec, fs *flag.FlagSet, scripts map[string]string) {
+	t.Helper()
+	if fs == nil {
+		t.Fatalf("did not capture FlagSet for %q", spec.Name)
+	}
+	specFlags := make(map[string]i18n.FlagSpec, len(spec.Flags))
+	for _, f := range spec.Flags {
+		specFlags[f.Name] = f
+	}
+	liveFlags := make(map[string]bool)
+	fs.VisitAll(func(f *flag.Flag) {
+		liveFlags[f.Name] = true
+		sf, ok := specFlags[f.Name]
+		if !ok {
+			t.Errorf("%s: registered flag --%s is missing from i18n.CommandSpec", spec.Name, f.Name)
+			return
+		}
+		bf, isBool := f.Value.(boolFlag)
+		actualBool := isBool && bf.IsBoolFlag()
+		if sf.IsBool != actualBool {
+			t.Errorf("%s: flag --%s IsBool=%v, live FlagSet bool=%v", spec.Name, f.Name, sf.IsBool, actualBool)
+		}
+		assertFlagInCompletionScripts(t, spec.Name, f.Name, scripts)
+	})
+	for name := range specFlags {
+		if !liveFlags[name] {
+			t.Errorf("%s: i18n.CommandSpec documents unknown flag --%s", spec.Name, name)
+		}
+	}
+}
+
+func assertFlagInCompletionScripts(t *testing.T, cmdName, flagName string, scripts map[string]string) {
+	t.Helper()
+	for shell, script := range scripts {
+		needle := "--" + flagName
+		if shell == "fish" {
+			needle = "-l " + flagName
+		}
+		if !strings.Contains(script, needle) {
+			t.Errorf("%s completion missing flag %q for %s", shell, needle, cmdName)
+		}
+	}
+}
+
+func TestCompletionScriptsPassShellSyntaxCheck(t *testing.T) {
+	for _, tc := range []struct {
+		shell string
+		bin   string
+	}{
+		{"zsh", "zsh"},
+		{"bash", "bash"},
+		{"fish", "fish"},
+	} {
+		path, err := exec.LookPath(tc.bin)
+		if err != nil {
+			continue
+		}
+		script, err := renderCompletionScript(tc.shell)
+		if err != nil {
+			t.Fatalf("renderCompletionScript(%q): %v", tc.shell, err)
+		}
+		cmd := exec.CommandContext(context.Background(), path, "-n")
+		cmd.Stdin = strings.NewReader(script)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s -n syntax check failed: %v\n%s", tc.shell, err, string(out))
+		}
+	}
+}

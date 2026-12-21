@@ -1528,12 +1528,13 @@ func TestAppWatchIncrementalPollingAndNotify(t *testing.T) {
 func TestAppHelpNoAcksAndJSONNoHTMLEscape(t *testing.T) {
 	h := newTestHarness(&fakeService{viewer: "me"}, nil)
 	for _, cmd := range []string{"inbox", "watch"} {
+		h.stdout.Reset()
 		h.stderr.Reset()
 		if code := h.app.run(context.Background(), []string{cmd, "--help"}); code != 0 {
 			t.Fatalf("%s --help code=%d", cmd, code)
 		}
-		if strings.Contains(h.stderr.String(), "-no-acks gh prloop ack") {
-			t.Fatalf("%s --help rendered backtick placeholder for -no-acks:\n%s", cmd, h.stderr.String())
+		if strings.Contains(h.stdout.String(), "-no-acks gh prloop ack") || !strings.Contains(h.stdout.String(), "--no-acks") {
+			t.Fatalf("%s --help unexpected --no-acks rendering:\n%s", cmd, h.stdout.String())
 		}
 	}
 

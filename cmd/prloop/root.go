@@ -54,6 +54,7 @@ type app struct {
 	getenv       func(string) string
 	sleep        func(context.Context, time.Duration) error
 	notify       func(context.Context, string, string) error
+	onFlagSet    func(cmd string, fs *flag.FlagSet)
 	langOverride string
 }
 
@@ -120,21 +121,13 @@ func (a *app) run(ctx context.Context, args []string) int {
 		return a.runWatch(ctx, args[1:])
 	case "stats":
 		return a.runStats(ctx, args[1:])
+	case "completion":
+		return a.runCompletion(args[1:])
 	case "version", "--version", "-v":
 		a.outf("gh-prloop %s\n", buildVersion())
 		return 0
 	case "help", "--help", "-h":
-		helpLang, _, err := extractLeadingLang(args[1:])
-		if err != nil {
-			a.errf("error: %v\n", err)
-			return 2
-		}
-		tr, code := a.resolveLang(helpLang, a.loadConfig())
-		if code != 0 {
-			return code
-		}
-		a.printUsage(tr)
-		return 0
+		return a.runHelp(args[1:])
 	default:
 		if args[0] != "" && args[0][0] == '-' {
 			return a.runInbox(ctx, args)
@@ -203,7 +196,64 @@ func (a *app) errln(args ...any) {
 	_, _ = fmt.Fprintln(a.stderr, args...)
 }
 
-func parseSubcommandFlags(fs *flag.FlagSet, args []string, interspersed bool) (handled bool, exitCode int) {
+func (a *app) runHelp(args []string) int {
+	helpLang, pos, err := extractLangAndPositionals(args)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 2
+	}
+	tr, code := a.resolveLang(helpLang, a.loadConfig())
+	if code != 0 {
+		return code
+	}
+	if len(pos) == 0 {
+		a.printUsage(tr)
+		return 0
+	}
+	if text, ok := tr.SubcommandHelp(pos[0]); ok {
+		a.outstr(text)
+		return 0
+	}
+	a.errf("unknown command %q\n\n", pos[0])
+	a.printUsage(tr)
+	return 2
+}
+
+func extractLangAndPositionals(args []string) (langVal string, positionals []string, err error) {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--":
+			positionals = append(positionals, args[i+1:]...)
+			return langVal, positionals, nil
+		case arg == "--lang" || arg == "-lang":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return "", nil, errors.New("--lang requires a value (en, zh, auto)")
+			}
+			i++
+			langVal = args[i]
+		case strings.HasPrefix(arg, "--lang="):
+			langVal = strings.TrimPrefix(arg, "--lang=")
+		case strings.HasPrefix(arg, "-lang="):
+			langVal = strings.TrimPrefix(arg, "-lang=")
+		case strings.HasPrefix(arg, "-"):
+			continue
+		default:
+			positionals = append(positionals, arg)
+		}
+	}
+	return langVal, positionals, nil
+}
+
+func (a *app) parseSubcommandFlags(fs *flag.FlagSet, cmdName string, args []string, interspersed bool) (handled bool, exitCode int) {
+	if a.onFlagSet != nil {
+		a.onFlagSet(cmdName, fs)
+	}
+	if hasHelpFlag(fs, args) {
+		return true, a.renderSubcommandHelp(cmdName, args)
+	}
+
+	fs.Usage = func() {}
 	var err error
 	if interspersed {
 		err = parseFlagsInterspersed(fs, args)
@@ -214,9 +264,52 @@ func parseSubcommandFlags(fs *flag.FlagSet, args []string, interspersed bool) (h
 		return false, 0
 	}
 	if errors.Is(err, flag.ErrHelp) {
-		return true, 0
+		return true, a.renderSubcommandHelp(cmdName, args)
 	}
+	tr, _ := a.resolveLang("", a.loadConfig())
+	a.errln(tr.HelpHint(cmdName))
 	return true, 2
+}
+
+func (a *app) renderSubcommandHelp(cmdName string, args []string) int {
+	helpLang, _, err := extractLangAndPositionals(args)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 2
+	}
+	tr, code := a.resolveLang(helpLang, a.loadConfig())
+	if code != 0 {
+		return code
+	}
+	if text, ok := tr.SubcommandHelp(cmdName); ok {
+		a.outstr(text)
+		return 0
+	}
+	a.printUsage(tr)
+	return 0
+}
+
+func hasHelpFlag(fs *flag.FlagSet, args []string) bool {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return false
+		}
+		if arg == "-h" || arg == "--help" || arg == "-help" {
+			return true
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" || strings.Contains(arg, "=") {
+			continue
+		}
+		name := strings.TrimLeft(arg, "-")
+		if f := fs.Lookup(name); f != nil {
+			if bf, ok := f.Value.(boolFlag); ok && bf.IsBoolFlag() {
+				continue
+			}
+			i++ // skip value argument belonging to this non-bool flag
+		}
+	}
+	return false
 }
 
 func (a *app) writeJSON(v any) int {

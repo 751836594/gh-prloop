@@ -23,7 +23,7 @@ func (a *app) runPack(ctx context.Context, args []string) int {
 	includeAnchors := fs.Bool("anchors", true, "Attach matching diff snippets for file:line references in unaddressed comments")
 	includeBots := fs.Bool("include-bots", false, "Include automated bot comments/reviews")
 	extraBots := fs.String("ignore-bots", "", "Comma-separated extra bot logins to ignore")
-	if handled, code := parseSubcommandFlags(fs, args, true); handled {
+	if handled, code := a.parseSubcommandFlags(fs, "pack", args, true); handled {
 		return code
 	}
 	if *maxDiffLines < 0 {

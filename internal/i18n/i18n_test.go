@@ -210,6 +210,23 @@ func TestBilingualMessagesAndFormatters(t *testing.T) {
 	}
 }
 
+func TestSubcommandHelpSpecs(t *testing.T) {
+	for _, b := range []Bundle{For(LangEN), For(LangZH)} {
+		if b.HelpHint("inbox") == "" {
+			t.Error("empty HelpHint")
+		}
+		for _, spec := range Commands() {
+			txt, ok := b.SubcommandHelp(spec.Name)
+			if !ok || !strings.Contains(txt, "gh prloop "+spec.Name) {
+				t.Errorf("SubcommandHelp(%q) missing header (ok=%v)", spec.Name, ok)
+			}
+		}
+		if _, ok := b.SubcommandHelp("nonexistent"); ok {
+			t.Error("expected SubcommandHelp(nonexistent) to return false")
+		}
+	}
+}
+
 func TestLocalizedReasons(t *testing.T) {
 	zh := For(LangZH)
 	en := For(LangEN)
