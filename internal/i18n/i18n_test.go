@@ -186,6 +186,12 @@ func TestBilingualMessagesAndFormatters(t *testing.T) {
 		_ = b.AckListHeader(2)
 		_ = b.AckListSubtitle()
 		_ = b.AckListTimestampLabel()
+		_ = b.WatchTitle(triage.RoleAuthor)
+		_ = b.WatchTitle(triage.RoleReviewer)
+		_ = b.WatchMeta(5*time.Minute, "o/r", true)
+		_ = b.WatchBaselineWaiting(10)
+		_ = b.WatchQuietStart(10)
+		_ = b.WatchNotifyTitle()
 	}
 }
 

@@ -125,13 +125,21 @@ gh prloop ack --clear                        # Clear all local acknowledgments
 ```
 Acknowledgments are stored locally in `~/.config/gh-prloop/state.json` (zero GitHub write side-effects) and never suppress merge conflicts or failing CI checks. Pass `gh prloop inbox --no-acks` to ignore them temporarily.
 
-### 5. Contributor & Pull Shark progress stats
+### 5. Watch for incremental PR changes (read-only background monitor)
+```bash
+gh prloop watch --interval 5m                 # Poll every 5m and print only new changes
+gh prloop watch --interval 2m --notify        # Send macOS/Linux desktop notifications on changes
+gh prloop watch --role reviewer --notify      # Monitor incoming review requests
+gh prloop watch --interval 5m --count 1 --json  # Emit compact NDJSON delta lines for scripting
+```
+
+### 6. Contributor & Pull Shark progress stats
 ```bash
 gh prloop stats
 gh prloop stats --json
 ```
 
-Run `gh prloop <command> --help` to see all flags (`--lang`, `--role`, `--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--anchors=false`, `--file`, `--max-diff-lines`, etc.).
+Run `gh prloop <command> --help` to see all flags (`--lang`, `--role`, `--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--anchors=false`, `--file`, `--max-diff-lines`, `--note`, `--until`, `--interval`, `--count`, `--notify`, etc.).
 
 ### Language selection (`en` / `zh` / `auto`)
 Switch terminal output between English (default) and Simplified Chinese using `--lang`, the `GH_PRLOOP_LANG` environment variable, or `"lang"` in `config.json` (priority: `--lang` > `GH_PRLOOP_LANG` > `config.json` > `en`):

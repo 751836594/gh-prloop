@@ -1418,3 +1418,79 @@ func TestAppAckNoteAndUntilExpiry(t *testing.T) {
 	}
 	assertContainsAll(t, h.stdout.String(), `"note": "Saturday merge"`, `"expired": true`)
 }
+
+func TestAppWatchIncrementalPollingAndNotify(t *testing.T) {
+	t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	now := t0
+	dir := t.TempDir()
+
+	svc := &fakeService{
+		viewer: "me",
+		openPRs: []github.PullRequest{
+			{
+				Repo: "org/app", Number: 10, Title: "fix: watch test", URL: "https://github.com/org/app/pull/10",
+				Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0.Add(-time.Hour),
+			},
+		},
+	}
+
+	var notifiedTitle, notifiedBody string
+	tick := 0
+	h := newTestHarness(svc, nil)
+	h.app.configDir = func() (string, error) { return dir, nil }
+	h.app.now = func() time.Time { return now }
+	h.app.notify = func(_ context.Context, title, body string) error {
+		notifiedTitle = title
+		notifiedBody = body
+		return nil
+	}
+	h.app.sleep = func(_ context.Context, _ time.Duration) error {
+		tick++
+		now = now.Add(5 * time.Minute)
+		if tick == 2 {
+			svc.openPRs[0].Comments = []github.Comment{
+				{Author: &github.Author{Login: "maint", TypeName: "User"}, CreatedAt: now.Add(-time.Minute), Body: "Please add a test."},
+			}
+		}
+		return nil
+	}
+
+	// Reject too-short --interval and negative --count.
+	for _, bad := range [][]string{
+		{"watch", "--interval", "5s"},
+		{"watch", "--count", "-1"},
+		{"watch", "extra-arg"},
+	} {
+		if code := h.app.run(context.Background(), bad); code != 2 {
+			t.Fatalf("args %v code=%d, want 2", bad, code)
+		}
+	}
+
+	// Run 3 ticks: tick 1 baseline, tick 2 quiet no-op, tick 3 new feedback -> renders delta & notifies.
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"watch", "--interval", "30s", "--count", "3", "--notify", "--no-color"}); code != 0 {
+		t.Fatalf("watch code=%d err=%q", code, h.stderr.String())
+	}
+	assertContainsAll(t, h.stdout.String(),
+		"gh-prloop watch",
+		"Saved baseline snapshot (1 open PRs)",
+		"NEW FEEDBACK (1)",
+		"org/app#10",
+	)
+	if notifiedTitle != "gh-prloop PR update" || !strings.Contains(notifiedBody, "NEW_FEEDBACK 1") {
+		t.Fatalf("unexpected notification: title=%q body=%q", notifiedTitle, notifiedBody)
+	}
+
+	// NDJSON mode emits one JSON line when a change occurs and stays silent when unchanged.
+	now = now.Add(5 * time.Minute)
+	svc.openPRs = nil
+	svc.prsByRef = map[string]github.PullRequest{"org/app#10": {Repo: "org/app", Number: 10, State: "MERGED"}}
+	h.stdout.Reset()
+	if code := h.app.run(context.Background(), []string{"watch", "--interval", "30s", "--count", "1", "--json"}); code != 0 {
+		t.Fatalf("watch json code=%d err=%q", code, h.stderr.String())
+	}
+	var delta triage.InboxDelta
+	if err := json.Unmarshal(h.stdout.Bytes(), &delta); err != nil || len(delta.Changes) != 1 || delta.Changes[0].Kind != triage.DeltaMerged {
+		t.Fatalf("unexpected NDJSON delta: err=%v out=%q", err, h.stdout.String())
+	}
+}

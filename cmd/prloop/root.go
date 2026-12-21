@@ -51,6 +51,8 @@ type app struct {
 	configDir    func() (string, error)
 	now          func() time.Time
 	getenv       func(string) string
+	sleep        func(context.Context, time.Duration) error
+	notify       func(context.Context, string, string) error
 	langOverride string
 }
 
@@ -72,6 +74,8 @@ func defaultApp() *app {
 		configDir: config.Dir,
 		now:       func() time.Time { return time.Now().UTC() },
 		getenv:    os.Getenv,
+		sleep:     sleepWithContext,
+		notify:    sendDesktopNotification,
 	}
 }
 
@@ -111,6 +115,8 @@ func (a *app) run(ctx context.Context, args []string) int {
 		return a.runPack(ctx, args[1:])
 	case "ack":
 		return a.runAck(ctx, args[1:])
+	case "watch":
+		return a.runWatch(ctx, args[1:])
 	case "stats":
 		return a.runStats(ctx, args[1:])
 	case "version", "--version", "-v":

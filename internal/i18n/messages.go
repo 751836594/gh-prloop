@@ -2,6 +2,7 @@ package i18n
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/751836594/gh-prloop/internal/triage"
@@ -19,7 +20,8 @@ func (b Bundle) Usage() string {
   inbox    按优先级分拣 Open PR 并自动过滤机器人噪音（默认）
   ci       诊断失败的 CI 检查（提取报错日志、区分偶发波动与真实回归）
   pack     导出面向 Coding Agent（Claude/Codex 等）的高信噪比 Markdown 上下文
-  ack      本地确认非阻塞维护者留言，直到有新动态时自动恢复提醒
+  ack      本地确认非阻塞维护者留言，直到有新动态或到期时自动恢复提醒
+  watch    持续只读轮询 PR 增量变更，仅在出现新动态时输出（支持桌面通知）
   stats    查看个人 PR 合并统计、高频仓库与 Pull Shark 成就进度
   version  查看当前版本信息
 
@@ -32,8 +34,9 @@ func (b Bundle) Usage() string {
   gh prloop ci owner/repo#123 owner/repo#456 # 并发诊断多个指定 PR
   gh prloop ci --failed --summary --lang zh  # 自动扫描所有失败 PR 并按根因聚类汇总
   gh prloop pack | pbcopy                    # 打包当前分支 PR 上下文到剪贴板
-  gh prloop pack owner/repo#123 --diff | claude -p -
-  gh prloop ack owner/repo#123               # 本地静默非阻塞留言直至新动态
+  gh prloop pack --role reviewer owner/repo#123 | claude -p -
+  gh prloop ack owner/repo#123 --note "周六合并" --until 3d
+  gh prloop watch --interval 5m --notify     # 后台静默守望增量变更并推送桌面通知
   gh prloop stats --lang zh                  # 查看个人合并统计
 
 语言配置:
@@ -49,7 +52,8 @@ Commands:
   inbox    Triage open PRs into actionable buckets with bot noise filtered (default)
   ci       Diagnose failing CI checks on a PR (extract errors + classify flake vs regression)
   pack     Export a token-efficient Markdown prompt bundle for coding agents (Claude/Codex/etc.)
-  ack      Acknowledge a PR locally until new human activity arrives
+  ack      Acknowledge a PR locally until new human activity or --until expiry
+  watch    Poll open PRs read-only and print only incremental changes (optional desktop notifications)
   stats    Show PR merge statistics and Pull Shark achievement progress
   version  Print version information
 
@@ -62,8 +66,9 @@ Examples:
   gh prloop ci owner/repo#123 owner/repo#456 # Diagnose one or more PRs concurrently
   gh prloop ci --failed --summary            # Auto-scan all failing PRs grouped by root cause
   gh prloop pack | pbcopy                    # Pack current branch's PR
-  gh prloop pack owner/repo#123 --diff | claude -p -
-  gh prloop ack owner/repo#123               # Silence non-blocking note until new activity
+  gh prloop pack --role reviewer owner/repo#123 | claude -p -
+  gh prloop ack owner/repo#123 --note "Saturday merge" --until 3d
+  gh prloop watch --interval 5m --notify     # Quietly monitor PR changes with desktop notifications
   gh prloop stats
 
 Language:
@@ -791,4 +796,65 @@ func (b Bundle) AckListTimestampLabel() string {
 		return "确认于"
 	}
 	return "acked"
+}
+
+// WatchTitle returns the header card title for `gh prloop watch`.
+func (b Bundle) WatchTitle(role triage.Role) string {
+	if role == triage.RoleReviewer {
+		if b.IsZH() {
+			return "gh-prloop watch · 审稿视图"
+		}
+		return "gh-prloop watch (reviewer)"
+	}
+	return "gh-prloop watch"
+}
+
+// WatchMeta formats the header metadata strip for `gh prloop watch`.
+func (b Bundle) WatchMeta(interval time.Duration, repoFilter string, notify bool) string {
+	every := b.FormatDuration(interval)
+	var parts []string
+	if b.IsZH() {
+		parts = append(parts, "每 "+every+"轮询")
+		if repoFilter != "" {
+			parts = append(parts, repoFilter)
+		}
+		if notify {
+			parts = append(parts, "桌面通知")
+		}
+		parts = append(parts, "Ctrl+C 退出")
+	} else {
+		parts = append(parts, "every "+every)
+		if repoFilter != "" {
+			parts = append(parts, repoFilter)
+		}
+		if notify {
+			parts = append(parts, "notify on")
+		}
+		parts = append(parts, "Ctrl+C to stop")
+	}
+	return strings.Join(parts, " · ")
+}
+
+// WatchBaselineWaiting returns the startup baseline confirmation line in watch mode.
+func (b Bundle) WatchBaselineWaiting(openCount int) string {
+	if b.IsZH() {
+		return fmt.Sprintf("已保存基线快照（%d 个 Open PR），正在静默守望后续变更...", openCount)
+	}
+	return fmt.Sprintf("Saved baseline snapshot (%d open PRs); watching quietly for changes...", openCount)
+}
+
+// WatchQuietStart returns the first-tick no-changes status line in watch mode.
+func (b Bundle) WatchQuietStart(openCount int) string {
+	if b.IsZH() {
+		return fmt.Sprintf("暂无变化（%d 个 Open PR），开始静默守望...", openCount)
+	}
+	return fmt.Sprintf("No changes yet (%d open PRs); watching quietly...", openCount)
+}
+
+// WatchNotifyTitle returns the desktop notification title for `watch --notify`.
+func (b Bundle) WatchNotifyTitle() string {
+	if b.IsZH() {
+		return "gh-prloop PR 动态提醒"
+	}
+	return "gh-prloop PR update"
 }

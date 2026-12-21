@@ -5,7 +5,7 @@ This repository welcomes AI-assisted development. Follow these project rules str
 ## Project Overview
 
 `gh-prloop` is a Go CLI & `gh` CLI extension for closing the post-PR follow-up loop:
-- `cmd/prloop/`: CLI subcommands (`inbox`, `ci`, `pack`, `stats`) and flag parsing.
+- `cmd/prloop/`: CLI subcommands (`inbox`, `ci`, `pack`, `ack`, `watch`, `stats`) and flag parsing.
 - `internal/github/`: Minimal HTTP GraphQL/REST client and token resolver (`GH_TOKEN` / `GITHUB_TOKEN` / `gh auth token`).
 - `internal/triage/`: Deterministic bot filtering, timeline-aware PR bucket classification, and CI log error extraction / flake classification.
 - `internal/pack/`: Token-efficient Markdown prompt generator for coding agents.

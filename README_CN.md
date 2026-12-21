@@ -125,13 +125,21 @@ gh prloop ack --clear                        # 清空全部本地已读记录
 ```
 已读记录仅保存在本地 `~/.config/gh-prloop/state.json`（不对 GitHub 执行任何写操作），且永远不会压制合并冲突或 CI 失败告警；运行 `gh prloop inbox --no-acks` 可临时忽略本地已读状态。
 
-### 5. 查看贡献统计与 Pull Shark 进度
+### 5. 只读后台守望 PR 增量变更（支持桌面通知）
+```bash
+gh prloop watch --interval 5m                 # 每 5 分钟静默轮询，仅在有新动态时输出增量卡片
+gh prloop watch --interval 2m --notify        # 检测到合并/新反馈/冲突/CI 变更时推送 macOS/Linux 桌面通知
+gh prloop watch --role reviewer --notify      # 持续守望请求你评审的新 PR 动态
+gh prloop watch --interval 5m --count 1 --json  # 以单行 NDJSON 输出增量事件，便于脚本集成
+```
+
+### 6. 查看贡献统计与 Pull Shark 进度
 ```bash
 gh prloop stats
 gh prloop stats --json
 ```
 
-运行 `gh prloop <command> --help` 可查看完整参数（`--lang`、`--role`、`--no-color`、`--verbose`、`--changes`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--anchors=false`、`--file`、`--max-diff-lines` 等）。
+运行 `gh prloop <command> --help` 可查看完整参数（`--lang`、`--role`、`--no-color`、`--verbose`、`--changes`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--anchors=false`、`--file`、`--max-diff-lines`、`--note`、`--until`、`--interval`、`--count`、`--notify` 等）。
 
 ### 界面语言切换（`en` / `zh` / `auto`）
 支持在英文（默认）与简体中文终端界面之间切换，优先级：`--lang` > 环境变量 `GH_PRLOOP_LANG` > `config.json` 中的 `"lang"` > 默认 `en`：
