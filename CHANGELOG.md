@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Add official Agent Skill ([skills/gh-prloop/SKILL.md](skills/gh-prloop/SKILL.md)) and installation docs so coding agents (`Claude Code`, `Codex`, `Antigravity`, `Cursor`, `OpenCode`) can run the post-PR workflow automatically.
+- Support batch PR arguments in `gh prloop ack PR1 PR2 ...` and `gh prloop ack --undo PR1 PR2 ...` with upfront validation and single atomic state writes.
 
 ### Changed
 - Include failing CI check names (up to 2 plus overflow count) directly in `CI_FAILED` and `APPROVED_CI_FAIL` inbox reasons.
