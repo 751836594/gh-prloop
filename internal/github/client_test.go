@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -143,4 +144,61 @@ func TestFetchPRDiffAndExtractJobID(t *testing.T) {
 	if _, err := cErr.FetchJobLog(context.Background(), "o", "r", 1); err == nil || !strings.Contains(err.Error(), "HTTP 410") {
 		t.Fatalf("expected HTTP 410 error, got %v", err)
 	}
+}
+
+func TestRerunJob(t *testing.T) {
+	t.Run("triggers rerun via POST with bearer auth", func(t *testing.T) {
+		var gotMethod, gotPath, gotAuth string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotMethod = r.Method
+			gotPath = r.URL.Path
+			gotAuth = r.Header.Get("Authorization")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{}`))
+		}))
+		defer srv.Close()
+
+		c := NewClientWithEndpoints("secret-tok", srv.URL, srv.URL, srv.Client())
+		if err := c.RerunJob(context.Background(), "owner", "repo", 12345); err != nil {
+			t.Fatalf("RerunJob error: %v", err)
+		}
+		if gotMethod != http.MethodPost || gotPath != "/repos/owner/repo/actions/jobs/12345/rerun" || gotAuth != "Bearer secret-tok" {
+			t.Fatalf("unexpected request: method=%q path=%q auth=%q", gotMethod, gotPath, gotAuth)
+		}
+	})
+
+	t.Run("returns typed HTTPError on 403 with JSON message", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"Must have admin rights to Repository."}`))
+		}))
+		defer srv.Close()
+
+		c := NewClientWithEndpoints("tok", srv.URL, srv.URL, srv.Client())
+		err := c.RerunJob(context.Background(), "ext", "repo", 42)
+		var httpErr *HTTPError
+		if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusForbidden {
+			t.Fatalf("expected 403 HTTPError, got %v", err)
+		}
+		if httpErr.Message != "Must have admin rights to Repository." {
+			t.Fatalf("unexpected message: %q", httpErr.Message)
+		}
+	})
+
+	t.Run("falls back to raw body and rejects non-positive job ID", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "run too old", http.StatusUnprocessableEntity)
+		}))
+		defer srv.Close()
+
+		c := NewClientWithEndpoints("tok", srv.URL, srv.URL, srv.Client())
+		err := c.RerunJob(context.Background(), "o", "r", 99)
+		var httpErr *HTTPError
+		if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(httpErr.Error(), "run too old") {
+			t.Fatalf("expected 422 HTTPError, got %v", err)
+		}
+		if err := c.RerunJob(context.Background(), "o", "r", 0); err == nil {
+			t.Fatal("expected error for zero job ID")
+		}
+	})
 }

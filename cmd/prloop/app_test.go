@@ -18,19 +18,21 @@ import (
 )
 
 type fakeService struct {
-	viewer      string
-	openPRs     []github.PullRequest
-	reviewPRs   []github.PullRequest
-	listCalls   int
-	reviewCalls int
-	pr          github.PullRequest
-	prsByRef    map[string]github.PullRequest
-	prErrByRef  map[string]error
-	jobLogs     map[int64]string
-	diff        string
-	diffErr     error
-	stats       github.UserStats
-	err         error
+	viewer        string
+	openPRs       []github.PullRequest
+	reviewPRs     []github.PullRequest
+	listCalls     int
+	reviewCalls   int
+	pr            github.PullRequest
+	prsByRef      map[string]github.PullRequest
+	prErrByRef    map[string]error
+	jobLogs       map[int64]string
+	onRerun       func(owner, repo string, jobID int64) error
+	rerunErrByJob map[int64]error
+	diff          string
+	diffErr       error
+	stats         github.UserStats
+	err           error
 }
 
 func (f *fakeService) ListOpenPRs(_ context.Context, _ string, _ int, onProgress func(int)) (string, []github.PullRequest, error) {
@@ -78,6 +80,16 @@ func (f *fakeService) FetchJobLog(_ context.Context, _, _ string, jobID int64) (
 		return log, nil
 	}
 	return "", errors.New("log not found")
+}
+
+func (f *fakeService) RerunJob(_ context.Context, owner, repo string, jobID int64) error {
+	if f.onRerun != nil {
+		return f.onRerun(owner, repo, jobID)
+	}
+	if err, ok := f.rerunErrByJob[jobID]; ok {
+		return err
+	}
+	return f.err
 }
 
 func (f *fakeService) FetchPRDiff(_ context.Context, _, _ string, _ int) (string, error) {

@@ -98,6 +98,8 @@ gh prloop ci                                # 自动推断当前 Git 分支对�
 gh prloop ci owner/repo#123
 gh prloop ci owner/repo#123 owner/repo#456  # 一次并发诊断多个 PR 的失败任务
 gh prloop ci --failed --summary             # 自动扫描所有红灯 PR 并按失败根因聚类汇总
+gh prloop ci --failed --rerun-flakes --dry-run  # 预览可重跑的偶发失败 Actions Job（只读不写入）
+gh prloop ci owner/repo#123 --rerun-flakes  # 显式授权仅重跑 LIKELY_EXTERNAL_OR_FLAKE 的 Actions Job
 gh prloop ci --failed --bucket APPROVED_CI_FAIL --json
 gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
@@ -141,7 +143,7 @@ gh prloop stats
 gh prloop stats --json
 ```
 
-运行 `gh prloop <command> --help` 可查看完整参数（`--lang`、`--role`、`--format`、`--no-color`、`--verbose`、`--changes`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--anchors=false`、`--file`、`--max-diff-lines`、`--note`、`--until`、`--interval`、`--count`、`--notify` 等）。
+运行 `gh prloop <command> --help` 可查看完整参数（`--lang`、`--role`、`--format`、`--no-color`、`--verbose`、`--changes`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--anchors=false`、`--file`、`--max-diff-lines`、`--rerun-flakes`、`--dry-run`、`--note`、`--until`、`--interval`、`--count`、`--notify` 等）。
 
 ### 界面语言切换（`en` / `zh` / `auto`）
 支持在英文（默认）与简体中文终端界面之间切换，优先级：`--lang` > 环境变量 `GH_PRLOOP_LANG` > `config.json` 中的 `"lang"` > 默认 `en`：
@@ -211,7 +213,7 @@ gh prloop pack owner/repo#123 --diff | pbcopy
 `pack` 默认会剔除 Bot 噪音、为每条未处理行内评论附带精简的 `diffHunk` 上下文，并抽取失败 CI 的核心报错行。开启 `--diff` 时会自动跳过 `go.sum`、`package-lock.json`、`*.pb.go` 等噪音文件，并通过 `--max-diff-lines` 控制长度（默认 `400`，`0` 表示不截断）。你也可以运行 `npx skills add 751836594/gh-prloop` 安装官方 Agent Skill，让 Agent 自动执行整套流程。
 
 ### `gh-prloop` 会对 GitHub 执行任何写操作吗？
-不会。`gh-prloop` 对 GitHub 严格保持只读——不会推送分支、合并或关闭 PR，也不会代发评论或 Review。仅在显式使用本地状态功能时写入 `~/.config/gh-prloop/`（`ack` 写 `state.json`、`--cache`/`cacheTTL` 写 `inbox-cache.json`、`--changes` 写 `snapshot.json`）。
+默认严格只读。`gh-prloop` 绝不会推送分支、合并或关闭 PR，也不会代发评论或 Review。唯一的 GitHub 写能力需要显式传入 `gh prloop ci --rerun-flakes` 授权，且仅重跑被分类为 `LIKELY_EXTERNAL_OR_FLAKE` 的 GitHub Actions Job（支持 `--dry-run` 预览；外部仓库无写权限返回 403 时会给出清晰提示与直达链接）。本地状态文件仅在显式使用时写入 `~/.config/gh-prloop/`（`ack` 写 `state.json`、`--cache`/`cacheTTL` 写 `inbox-cache.json`、`--changes` 写 `snapshot.json`）。
 
 ### 维护者发了无需修改的进度说明，怎样在不回复 GitHub 的情况下把它清出待办？
 运行 `gh prloop ack owner/repo#123`（也支持一次批量标记多个：`gh prloop ack owner/repo#123 owner/repo#456`）。被本地标记已读的 PR 会移出 `ACTION_REQUIRED`，一旦后续出现新的真人活动会自动重新浮出。本地已读永远不会压制 `CONFLICTING`、`CI_FAILED` 或 `APPROVED_CI_FAIL`，随时可用 `gh prloop ack --undo` 撤销或通过 `gh prloop inbox --no-acks` 临时忽略。

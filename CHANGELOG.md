@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Add explicit opt-in `--rerun-flakes` (with `--dry-run` preview) to `gh prloop ci` to re-run only `LIKELY_EXTERNAL_OR_FLAKE` GitHub Actions jobs while leaving `LIKELY_PR_REGRESSION` and `UNKNOWN` checks untouched, skipping external non-Actions checks cleanly, and surfacing direct job links with actionable permission hints on HTTP 403 responses.
 - Add `--format text|md|json` to `gh prloop inbox` (and `inbox --changes --format md`) to export paste-ready English or Chinese Markdown status and incremental progress summaries for standups, weekly reports, and retrospectives.
 
 ## [0.5.2] - 2026-12-21

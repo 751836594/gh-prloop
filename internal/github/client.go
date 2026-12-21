@@ -135,10 +135,67 @@ func (c *Client) FetchJobLog(ctx context.Context, owner, repo string, jobID int6
 	return c.doAuthenticatedGET(ctx, u, "application/vnd.github+json", maxLogBytes, fmt.Sprintf("job %d log", jobID))
 }
 
+// HTTPError represents a non-2xx HTTP status returned by a GitHub REST API endpoint.
+type HTTPError struct {
+	StatusCode int
+	Action     string
+	Message    string
+}
+
+func (e *HTTPError) Error() string {
+	if e.Message == "" {
+		return fmt.Sprintf("%s HTTP %d", e.Action, e.StatusCode)
+	}
+	return fmt.Sprintf("%s HTTP %d: %s", e.Action, e.StatusCode, e.Message)
+}
+
 func (c *Client) FetchPRDiff(ctx context.Context, owner, repo string, number int) (string, error) {
 	u := fmt.Sprintf("%s/repos/%s/%s/pulls/%d",
 		c.restBase, url.PathEscape(owner), url.PathEscape(repo), number)
 	return c.doAuthenticatedGET(ctx, u, "application/vnd.github.v3.diff", maxDiffBytes, "PR diff")
+}
+
+// RerunJob requests GitHub Actions to re-run a single failed job.
+func (c *Client) RerunJob(ctx context.Context, owner, repo string, jobID int64) error {
+	if jobID <= 0 {
+		return fmt.Errorf("invalid GitHub Actions job ID %d", jobID)
+	}
+	u := fmt.Sprintf("%s/repos/%s/%s/actions/jobs/%d/rerun",
+		c.restBase, url.PathEscape(owner), url.PathEscape(repo), jobID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader([]byte("{}")))
+	if err != nil {
+		return err
+	}
+	c.applyHeaders(req, "application/vnd.github+json")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxErrorBodyBytes))
+		return nil
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
+	return &HTTPError{
+		StatusCode: resp.StatusCode,
+		Action:     fmt.Sprintf("rerun job %d", jobID),
+		Message:    extractRESTErrorMessage(b),
+	}
+}
+
+func extractRESTErrorMessage(body []byte) string {
+	var parsed struct {
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(body, &parsed); err == nil && strings.TrimSpace(parsed.Message) != "" {
+		return strings.TrimSpace(parsed.Message)
+	}
+	return strings.TrimSpace(string(body))
 }
 
 func (c *Client) doAuthenticatedGET(ctx context.Context, rawURL, accept string, limit int64, label string) (string, error) {

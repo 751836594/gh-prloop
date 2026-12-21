@@ -85,11 +85,12 @@ Avoid running multiple uncached full-inbox fetches back-to-back on large queues:
      gh prloop ci owner/repo#123
      gh prloop ci owner/repo#123 owner/repo#456  # Diagnose multiple failing PRs concurrently
      gh prloop ci --failed --summary             # Auto-scan all failing PRs grouped by root cause
+     gh prloop ci --failed --rerun-flakes --dry-run  # Preview flaky Actions jobs eligible for re-run (read-only)
      # Or inside the PR branch checkout:
      gh prloop ci
      ```
    - `gh prloop ci` diagnoses both GitHub Actions failure logs and external `CheckRun` / `StatusContext` checks (CodeQL, Codecov, Vercel, SonarCloud, CircleCI, etc.) automatically when Actions logs are unavailable.
-   - If classified `LIKELY_EXTERNAL_OR_FLAKE`: report the failure lines and flake reason to the user and recommend re-running the failed CI job without modifying commits.
+   - If classified `LIKELY_EXTERNAL_OR_FLAKE`: report the failure lines and flake reason to the user and recommend re-running the failed CI job without modifying commits (preview safely with `gh prloop ci [PR] --rerun-flakes --dry-run`; only execute live `--rerun-flakes` with explicit user approval, especially on external repositories where HTTP 403 indicates maintainer action is needed).
    - Only propose code changes if classified `LIKELY_PR_REGRESSION` (or verified in extracted error lines) and get explicit user approval before pushing.
 
 3. **`CI_FAILED` (failing checks on unapproved PR)**
@@ -131,7 +132,7 @@ Pass `--lang zh` (or `en` / `auto`) on any command, or set `GH_PRLOOP_LANG` / `"
 
 ## 3. Safety Rules
 
-- `gh prloop` commands are strictly read-only on GitHub (local files under `~/.config/gh-prloop/` are written only on opt-in: `state.json` via `ack`, `inbox-cache.json` via `--cache`/`cacheTTL`, and `snapshot.json` via `--changes`).
+- `gh prloop` commands are read-only by default on GitHub; only `gh prloop ci --rerun-flakes` (without `--dry-run`) performs a GitHub Actions job re-run write action and must only be invoked with explicit user approval. Local files under `~/.config/gh-prloop/` are written only on opt-in (`state.json` via `ack`, `inbox-cache.json` via `--cache`/`cacheTTL`, and `snapshot.json` via `--changes`).
 - Never push commits, force-push, close PRs, merge PRs, or post GitHub comments without explicit user approval.
 - Before committing in any fresh or temporary clone of a PR repository, inspect the PR's existing commit author (`git log -1 --format='%an <%ae>'`) and set repo-local `user.name` / `user.email` to match so personal or corporate global Git emails are never accidentally leaked into public open-source PRs.
 - Never print, echo, or serialize GitHub tokens or `Authorization` headers.
