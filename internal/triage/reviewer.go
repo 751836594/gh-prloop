@@ -2,6 +2,7 @@ package triage
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -67,21 +68,41 @@ func ClassifyReviewerWithAck(pr review.Change, reviewerLogin string, filter *Bot
 
 // ClassifyReviewerWithAckInfo classifies a review-requested PR while honoring timestamp and CI flake acks.
 func ClassifyReviewerWithAckInfo(pr review.Change, reviewerLogin string, filter *BotFilter, ack AckInfo) TriagedPR {
-	if filter == nil {
-		filter = NewBotFilter(false, nil)
-	}
-
 	tl := collectTimeline(pr, reviewerLogin, filter, RoleReviewer)
-	selfReview := latestReviewerDecision(pr.Reviews, reviewerLogin)
+	return tl.classifyReviewer(pr, reviewerLogin, ack)
+}
+
+// ClassifyReviewerWithDiscussion keeps existing comments and open threads separate
+// from the author's replies that require the reviewer's attention.
+func ClassifyReviewerWithDiscussion(pr review.Change, reviewerLogin string, filter *BotFilter) (TriagedPR, []HumanEvent) {
+	tl := collectTimeline(pr, reviewerLogin, filter, RoleReviewer)
+	item := tl.classifyReviewer(pr, reviewerLogin, AckInfo{})
+	comments := slices.DeleteFunc(tl.allHumans, func(ev HumanEvent) bool {
+		return ev.Kind != "comment" && ev.Kind != "thread"
+	})
+	return item, comments
+}
+
+func (tl prTimeline) classifyReviewer(pr review.Change, reviewerLogin string, ack AckInfo) TriagedPR {
+	selfReview := tl.reviewerDecisions[strings.ToLower(strings.TrimSpace(reviewerLogin))]
 	selfApproved := selfReview.state == "APPROVED"
 	hasReviewed := !tl.lastSelf.IsZero() || (pr.Platform == review.GitLab && selfReview.state != "")
+	reviewStatus := effectiveReviewStatus(pr.ReviewDecision, selfApproved)
+	if pr.Platform == review.GitLab && pr.ReviewDecision == "APPROVED" {
+		reviewStatus, _ = tl.effectiveReview(&pr)
+	}
 	ackedLocally := !ack.At.IsZero() && ack.At.After(tl.lastSelf)
 	if !ack.At.IsZero() {
 		tl.bumpSelf(ack.At)
 	}
 
 	unaddressed := tl.unaddressed(&pr, RoleReviewer, tl.lastSelf)
-	authorUpdated := hasAuthorCommitAfter(pr, reviewerLogin, tl.lastSelf)
+	commitCutoff := tl.lastSelf
+	if pr.Platform == review.GitLab && selfApproved {
+		// Comments do not renew an approval. Without its date we cannot order a push against it.
+		commitCutoff = selfReview.at
+	}
+	authorUpdated := hasAuthorCommitAfter(pr, reviewerLogin, commitCutoff)
 	failing := FailingCheckNames(pr.Checks)
 	ciFailed := isCIFailed(pr, failing)
 	ciAcked := ciFailed && matchesCIAck(pr, failing, ack)
@@ -89,37 +110,21 @@ func ClassifyReviewerWithAckInfo(pr review.Change, reviewerLogin string, filter 
 	res := TriagedPR{
 		PR:                  pr,
 		Platform:            pr.Platform,
-		EffectiveReview:     effectiveReviewStatus(pr.ReviewDecision, selfApproved),
+		EffectiveReview:     reviewStatus,
 		UnaddressedFeedback: unaddressed,
 		FailingChecks:       failing,
 		LastSelfActionAt:    tl.lastSelf,
 	}
 	res.setLastHuman(tl.allHumans)
 
-	// GitLab can retain an approval after a push. A comment alone cannot date that approval.
-	if pr.Platform == review.GitLab && (len(unaddressed) > 0 || (authorUpdated && !selfReview.at.IsZero())) {
+	// GitLab can retain an approval after a push.
+	if pr.Platform == review.GitLab && (authorUpdated || len(unaddressed) > 0) {
 		selfApproved = false
 	}
 	res.Bucket, res.Reason = decideReviewerBucket(pr, selfApproved, hasReviewed, ackedLocally, authorUpdated, ciFailed, ciAcked, unaddressed, failing)
 	res.CIAckedLocally = ciAcked && (res.Bucket == BucketApproved || res.Bucket == BucketAwaitingReReview)
 	res.AckedLocally = (ackedLocally && res.Bucket == BucketAwaitingReReview) || res.CIAckedLocally
 	return res
-}
-
-func latestReviewerDecision(reviews []review.Review, reviewerLogin string) reviewerDecision {
-	var latest reviewerDecision
-	for _, r := range reviews {
-		if !isSameUser(r.Author, reviewerLogin) {
-			continue
-		}
-		if r.State != "APPROVED" && r.State != "CHANGES_REQUESTED" && r.State != "DISMISSED" {
-			continue
-		}
-		if !r.SubmittedAt.Before(latest.at) {
-			latest = reviewerDecision{state: r.State, at: r.SubmittedAt}
-		}
-	}
-	return latest
 }
 
 func hasAuthorCommitAfter(pr review.Change, reviewerLogin string, cutoff time.Time) bool {

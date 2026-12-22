@@ -713,6 +713,39 @@ func TestClassifyGitLabPipelineAndApproval(t *testing.T) {
 	}
 }
 
+func TestClassifyGitLabApprovalWithBotFilter(t *testing.T) {
+	bot := review.Review{Author: &review.Author{Login: "deploy-bot", TypeName: "User"}, State: "APPROVED"}
+	custom := review.Review{Author: &review.Author{Login: "auto-release", TypeName: "User"}, State: "APPROVED"}
+	human := review.Review{Author: &review.Author{Login: "dev", TypeName: "User"}, State: "APPROVED"}
+	ignore := []string{custom.Author.Login}
+	for _, tc := range []struct {
+		name, platform, decision, effective string
+		reviews                             []review.Review
+		filter                              *BotFilter
+		bucket                              Bucket
+	}{
+		{"bot login", review.GitLab, "APPROVED", "REVIEW_REQUIRED", []review.Review{bot}, nil, BucketWaitingReview},
+		{"ignored login", review.GitLab, "APPROVED", "REVIEW_REQUIRED", []review.Review{custom}, NewBotFilter(false, ignore), BucketWaitingReview},
+		{"include bots", review.GitLab, "APPROVED", "APPROVED", []review.Review{custom}, NewBotFilter(true, ignore), BucketApproved},
+		{"human and bot", review.GitLab, "APPROVED", "APPROVED", []review.Review{bot, human}, nil, BucketApproved},
+		{"remaining approvals", review.GitLab, "REVIEW_REQUIRED", "REVIEW_REQUIRED", []review.Review{human}, nil, BucketAwaitingReReview},
+		{"changes requested", review.GitLab, "CHANGES_REQUESTED", "CHANGES_REQUESTED", []review.Review{bot}, nil, BucketActionRequired},
+		{"GitHub aggregate approval", "", "APPROVED", "APPROVED", []review.Review{bot}, nil, BucketApproved},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := review.Change{
+				Platform: tc.platform, Author: "alice", Mergeable: "MERGEABLE", CIState: "SUCCESS",
+				ReviewDecision: tc.decision, Reviews: tc.reviews,
+			}
+			got := Classify(pr, "alice", tc.filter)
+			if got.Bucket != tc.bucket || got.EffectiveReview != tc.effective || got.PR.ReviewDecision != tc.decision {
+				t.Fatalf("got %s (%q), effective review %s, server decision %s, want %s, %s, %s",
+					got.Bucket, got.Reason, got.EffectiveReview, got.PR.ReviewDecision, tc.bucket, tc.effective, tc.decision)
+			}
+		})
+	}
+}
+
 func TestTriagePlatformJSON(t *testing.T) {
 	for _, role := range []Role{RoleAuthor, RoleReviewer} {
 		for _, platform := range []string{"", review.GitLab} {

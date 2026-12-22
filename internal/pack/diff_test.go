@@ -163,13 +163,13 @@ func TestParseDiffFileStatsAndFileFilters(t *testing.T) {
 	}
 
 	// Basename filter matches targeted file and excludes sibling files.
-	byBase := filterDiff(sections, 0, []string{"http_server.go"})
+	byBase := filterDiff(sections, 0, []string{"http_server.go"}, nil)
 	if !strings.Contains(byBase.content, "newLine1()") || strings.Contains(byBase.content, "http_server_test.go") {
 		t.Fatalf("unexpected basename filtered diff:\n%s", byBase.content)
 	}
 
 	// Explicit --file filter allows inspecting a lockfile when requested directly.
-	explicitLock := filterDiff(sections, 0, []string{"./go.sum"})
+	explicitLock := filterDiff(sections, 0, []string{"./go.sum"}, nil)
 	if !strings.Contains(explicitLock.content, "mod v1.0.0") || len(explicitLock.skippedNoisy) != 0 {
 		t.Fatalf("expected explicit go.sum filter to include go.sum:\n%+v", explicitLock)
 	}
@@ -222,12 +222,12 @@ func TestGitLabUnifiedDiffUsesPackFiltersAndStats(t *testing.T) {
 		t.Fatalf("unexpected GitLab diff stats: %+v", stats)
 	}
 	for _, filter := range []string{filePath, "new name.go"} {
-		result := filterDiff(sections, 0, []string{filter})
+		result := filterDiff(sections, 0, []string{filter}, nil)
 		if result.unmatchedFilter || len(splitDiffSections(result.content)) != 1 || extractDiffFilePath(result.content) != filePath {
 			t.Errorf("filter %q did not select %q: %+v", filter, filePath, result)
 		}
 	}
-	capped := filterDiff(sections, 6, nil)
+	capped := filterDiff(sections, 6, nil, nil)
 	if capped.truncatedLines != 2 || len(capped.omittedFiles) != 1 || capped.omittedFiles[0] != binary ||
 		len(capped.skippedNoisy) != 1 || capped.skippedNoisy[0] != lockfile {
 		t.Errorf("unexpected capped GitLab diff: %+v", capped)

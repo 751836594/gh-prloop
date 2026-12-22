@@ -17,10 +17,20 @@ type Options struct {
 	DiffText       string
 	MaxDiffLines   int
 	FileFilters    []string
+	GeneratedFiles map[string]bool
+	Discussion     []triage.HumanEvent
 	DisableAnchors bool
 	Diagnoses      []triage.JobDiagnosis
 	FileWarnings   []string
 	Warnings       []string
+}
+
+// Feedback selects the same comments for loading anchors and rendering the pack.
+func (o Options) Feedback(item *triage.TriagedPR) []triage.HumanEvent {
+	if o.Discussion != nil {
+		return o.Discussion
+	}
+	return item.UnaddressedFeedback
 }
 
 // RenderMarkdown produces a token-efficient, coding-agent-ready Markdown prompt bundle.
@@ -45,10 +55,11 @@ func RenderMarkdown(item triage.TriagedPR, opts Options) string {
 		writeDescription(&b, kind, item.PR.Body)
 	}
 	writeChangedFiles(&b, item.PR.ChangedFiles, buildFileStatsMap(item.PR.FileStats, sections), opts.Role)
-	writeFeedback(&b, item.UnaddressedFeedback, &item.PR, anchorDiff, opts.Role)
+	writeFeedback(&b, opts.Feedback(&item), &item.PR, anchorDiff, opts.Role)
 	writeCIDiagnosis(&b, opts.Diagnoses, item.FailingChecks)
 	if hasDiff {
-		writeDiff(&b, kind, sections, opts.MaxDiffLines, opts.FileFilters)
+		diff := filterDiff(sections, opts.MaxDiffLines, opts.FileFilters, opts.GeneratedFiles)
+		writeDiff(&b, kind, diff)
 	}
 	writeNextSteps(&b, item, opts, kind, hasDiff)
 	return b.String()
@@ -366,8 +377,7 @@ func writeCIDiagnosis(b *strings.Builder, diagnoses []triage.JobDiagnosis, faili
 	b.WriteString("\n")
 }
 
-func writeDiff(b *strings.Builder, kind string, sections []diffSection, maxDiffLines int, fileFilters []string) {
-	res := filterDiff(sections, maxDiffLines, fileFilters)
+func writeDiff(b *strings.Builder, kind string, res filteredDiff) {
 	fmt.Fprintf(b, "## Current %s Diff\n\n", kind)
 	if len(res.skippedNoisy) > 0 {
 		fmt.Fprintf(b, "- *Skipped lockfile/generated diff(s)*: %s\n\n", quoteFileList(res.skippedNoisy))

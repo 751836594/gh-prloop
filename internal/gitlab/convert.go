@@ -54,6 +54,7 @@ type mergeRequest struct {
 	ApprovedBy          connection[user]
 	Reviewers           connection[reviewer]
 	Notes               connection[note]
+	Activity            activityPage
 	DiffStats           []review.ChangedFile
 	Commits             struct {
 		Nodes []struct {
@@ -66,13 +67,24 @@ type mergeRequest struct {
 
 type pipeline struct{ SHA, Status, Path string }
 
+type activityPage struct {
+	Nodes []struct {
+		Author             user
+		CreatedAt          time.Time
+		SystemNoteMetadata struct{ Action string }
+	}
+	PageInfo struct {
+		HasPreviousPage bool
+		StartCursor     string
+	}
+}
+
 type note struct {
-	ID, Body, URL      string
-	Author             user
-	CreatedAt          time.Time
-	System             bool
-	SystemNoteMetadata struct{ Action string }
-	Discussion         struct {
+	ID, Body, URL string
+	Author        user
+	CreatedAt     time.Time
+	System        bool
+	Discussion    struct {
 		ID                   string
 		Resolved, Resolvable bool
 	}
@@ -143,49 +155,46 @@ func (mr *mergeRequest) applyReviews(pr *review.Change) {
 		pr.ReviewDecision = "CHANGES_REQUESTED"
 	}
 	// A current change request takes precedence over a retained approval by the same user.
-	byUser := make(map[string]int)
+	seen := make(map[string]bool)
 	for _, r := range mr.Reviewers.Nodes {
 		if r.MergeRequestInteraction.ReviewState != "REQUESTED_CHANGES" {
 			continue
 		}
-		byUser[strings.ToLower(r.Username)] = len(pr.Reviews)
+		seen[strings.ToLower(r.Username)] = true
 		pr.Reviews = append(pr.Reviews, review.Review{Author: r.author(), State: "CHANGES_REQUESTED"})
 		pr.ReviewDecision = "CHANGES_REQUESTED"
 	}
 	// GitLab can report approved=true when no approvals are required or given.
 	for _, u := range mr.ApprovedBy.Nodes {
 		key := strings.ToLower(u.Username)
-		if _, exists := byUser[key]; exists || key == "" {
+		if seen[key] || key == "" {
 			continue
 		}
-		byUser[key] = len(pr.Reviews)
+		seen[key] = true
 		pr.Reviews = append(pr.Reviews, review.Review{Author: u.author(), State: "APPROVED"})
-		if mr.Approved && !u.Bot && pr.ReviewDecision != "CHANGES_REQUESTED" {
+		if mr.Approved && pr.ReviewDecision != "CHANGES_REQUESTED" {
 			pr.ReviewDecision = "APPROVED"
 		}
-	}
-	if len(byUser) > 0 {
-		mr.setReviewTimes(pr.Reviews, byUser)
 	}
 }
 
 // Use the latest matching event only to date a decision that is still active.
-func (mr *mergeRequest) setReviewTimes(reviews []review.Review, byUser map[string]int) {
-	for i := range mr.Notes.Nodes {
-		n := &mr.Notes.Nodes[i]
-		if !n.System {
+func (page *activityPage) setReviewTimes(pending map[string]*review.Review) {
+	for _, n := range page.Nodes {
+		r := pending[strings.ToLower(n.Author.Username)]
+		if r == nil {
 			continue
 		}
-		index, ok := byUser[strings.ToLower(n.Author.Username)]
-		if !ok {
-			continue
-		}
-		r := &reviews[index]
 		action := n.SystemNoteMetadata.Action
 		matches := action == "approved" && r.State == "APPROVED" ||
 			action == "requested_changes" && r.State == "CHANGES_REQUESTED"
 		if matches && n.CreatedAt.After(r.SubmittedAt) {
 			r.SubmittedAt = n.CreatedAt
+		}
+	}
+	for login, r := range pending {
+		if !r.SubmittedAt.IsZero() {
+			delete(pending, login)
 		}
 	}
 }

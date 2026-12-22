@@ -134,7 +134,7 @@ func (a *app) parsePackFlags(args []string) (f packFlags, handled bool, exitCode
 }
 
 func (f *packFlags) needsDiff(item *triage.TriagedPR) bool {
-	return f.opts.IncludeDiff || (!f.opts.DisableAnchors && pack.HasCommentAnchors(item.UnaddressedFeedback, &item.PR))
+	return f.opts.IncludeDiff || (!f.opts.DisableAnchors && pack.HasCommentAnchors(f.opts.Feedback(item), &item.PR))
 }
 
 func (a *app) packGitHub(ctx context.Context, f packFlags) int {
@@ -147,7 +147,7 @@ func (a *app) packGitHub(ctx context.Context, f packFlags) int {
 		a.errf("error fetching %s: %v\n", ref, err)
 		return 1
 	}
-	item := classifyForPack(f.opts.Role, pr, viewer, f.filter)
+	item := f.classifyForPack(pr, viewer)
 	if f.includeCI && len(item.FailingChecks) > 0 {
 		f.opts.Diagnoses = diagnoseFailingChecks(ctx, svc, ref, pr)
 	}
@@ -228,11 +228,16 @@ func encodeJSONString(v any) (string, error) {
 	return buf.String(), nil
 }
 
-func classifyForPack(role triage.Role, pr review.Change, viewer string, botFilter *triage.BotFilter) triage.TriagedPR {
-	if role == triage.RoleReviewer {
-		return triage.ClassifyReviewer(pr, viewer, botFilter)
+func (f *packFlags) classifyForPack(pr review.Change, viewer string) triage.TriagedPR {
+	if f.opts.Role != triage.RoleReviewer {
+		return triage.Classify(pr, viewer, f.filter)
 	}
-	return triage.Classify(pr, viewer, botFilter)
+	if pr.Platform == review.GitLab {
+		item, discussion := triage.ClassifyReviewerWithDiscussion(pr, viewer, f.filter)
+		f.opts.Discussion = discussion
+		return item
+	}
+	return triage.ClassifyReviewer(pr, viewer, f.filter)
 }
 
 func cleanTrimmedCSV(raw string) []string {

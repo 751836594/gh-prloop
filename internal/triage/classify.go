@@ -117,6 +117,9 @@ func (tl *prTimeline) bumpSelf(t time.Time) {
 }
 
 func (tl *prTimeline) recordDecision(login, state string, at time.Time) {
+	if state != "APPROVED" && state != "CHANGES_REQUESTED" && state != "DISMISSED" {
+		return
+	}
 	key := strings.ToLower(strings.TrimSpace(login))
 	if key == "" {
 		return
@@ -130,7 +133,10 @@ func (tl *prTimeline) recordDecision(login, state string, at time.Time) {
 	tl.reviewerDecisions[key] = reviewerDecision{state: state, at: at}
 }
 
-func (tl prTimeline) effectiveApproval(reviewDecision string) (bool, time.Time) {
+func (tl prTimeline) effectiveReview(pr *review.Change) (string, time.Time) {
+	if pr.ReviewDecision != "" && pr.ReviewDecision != "APPROVED" {
+		return pr.ReviewDecision, time.Time{}
+	}
 	var (
 		lastApproval        time.Time
 		hasApproved         bool
@@ -147,17 +153,15 @@ func (tl prTimeline) effectiveApproval(reviewDecision string) (bool, time.Time) 
 			hasChangesRequested = true
 		}
 	}
-	if reviewDecision == "APPROVED" {
-		return true, lastApproval
+	// A GitLab aggregate approval needs a counted approver when review data is available.
+	if pr.Platform == review.GitLab && pr.ReviewDecision == "APPROVED" && len(pr.Reviews) > 0 && !hasApproved {
+		return "REVIEW_REQUIRED", time.Time{}
 	}
-	if reviewDecision != "" {
-		return false, time.Time{}
-	}
-	return hasApproved && !hasChangesRequested, lastApproval
+	return effectiveReviewStatus(pr.ReviewDecision, hasApproved && !hasChangesRequested), lastApproval
 }
 
 // EffectiveReviewDecision returns the effective review status for a PR, deriving
-// "APPROVED" from non-bot human APPROVED reviews when GitHub returns an empty reviewDecision.
+// approval when GitHub returns an empty reviewDecision and applying bot filters to GitLab approvals.
 func EffectiveReviewDecision(pr review.Change, selfLogin string, filter *BotFilter) string {
 	return Classify(pr, selfLogin, filter).EffectiveReview
 }
@@ -197,7 +201,8 @@ func ClassifyWithAckInfo(pr review.Change, selfLogin string, filter *BotFilter, 
 	if !ack.At.IsZero() {
 		tl.bumpSelf(ack.At)
 	}
-	approved, lastApproval := tl.effectiveApproval(pr.ReviewDecision)
+	reviewStatus, lastApproval := tl.effectiveReview(&pr)
+	approved := reviewStatus == "APPROVED"
 	cutoff := tl.lastSelf
 	if approved && !lastApproval.IsZero() && pr.Platform != review.GitLab {
 		if grace := lastApproval.Add(approvalGraceWindow); grace.After(cutoff) {
@@ -212,7 +217,7 @@ func ClassifyWithAckInfo(pr review.Change, selfLogin string, filter *BotFilter, 
 	res := TriagedPR{
 		PR:                  pr,
 		Platform:            pr.Platform,
-		EffectiveReview:     effectiveReviewStatus(pr.ReviewDecision, approved),
+		EffectiveReview:     reviewStatus,
 		UnaddressedFeedback: unaddressed,
 		FailingChecks:       failing,
 		LastSelfActionAt:    tl.lastSelf,
@@ -231,7 +236,7 @@ func collectTimeline(pr review.Change, selfLogin string, filter *BotFilter, role
 		tl.lastSelf = lastSelfCommitDate(pr, selfLogin)
 	}
 	collectCommentEvents(&tl, pr.Comments, selfLogin, filter)
-	collectReviewEvents(&tl, pr.Reviews, selfLogin, filter)
+	collectReviewEvents(&tl, &pr, selfLogin, filter, role)
 	collectThreadEvents(&tl, pr.ReviewThreads, selfLogin, filter, pr.Platform == review.GitLab && role == RoleReviewer)
 
 	sort.Slice(tl.allHumans, func(i, j int) bool { return tl.allHumans[i].Time.Before(tl.allHumans[j].Time) })
@@ -284,15 +289,23 @@ func collectCommentEvents(tl *prTimeline, comments []review.Comment, selfLogin s
 	}
 }
 
-func collectReviewEvents(tl *prTimeline, reviews []review.Review, selfLogin string, filter *BotFilter) {
-	for _, r := range reviews {
+func collectReviewEvents(tl *prTimeline, pr *review.Change, selfLogin string, filter *BotFilter, role Role) {
+	for _, r := range pr.Reviews {
 		if isSameUser(r.Author, selfLogin) {
 			tl.bumpSelf(r.SubmittedAt)
+			count := role == RoleReviewer
+			if pr.Platform == review.GitLab {
+				count = !filter.IsBot(r.Author)
+			}
+			if count {
+				tl.recordDecision(r.Author.Login, r.State, r.SubmittedAt)
+			}
 			continue
 		}
 		if filter.IsBot(r.Author) {
 			continue
 		}
+		tl.recordDecision(r.Author.Login, r.State, r.SubmittedAt)
 		ev := HumanEvent{
 			ID:     r.DatabaseID,
 			URL:    r.URL,
@@ -302,12 +315,8 @@ func collectReviewEvents(tl *prTimeline, reviews []review.Review, selfLogin stri
 			Body:   strings.TrimSpace(r.Body),
 		}
 		tl.allHumans = append(tl.allHumans, ev)
-		switch r.State {
-		case "APPROVED", "DISMISSED":
-			tl.recordDecision(r.Author.Login, r.State, r.SubmittedAt)
+		if r.State == "APPROVED" || r.State == "DISMISSED" {
 			continue
-		case "CHANGES_REQUESTED":
-			tl.recordDecision(r.Author.Login, r.State, r.SubmittedAt)
 		}
 		// Empty COMMENTED reviews are wrapper envelopes for inline threads.
 		if r.State == "CHANGES_REQUESTED" || ev.Body != "" {

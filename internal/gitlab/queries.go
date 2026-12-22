@@ -18,15 +18,18 @@ const (
   nodes { username bot mergeRequestInteraction { reviewState } }
   ` + pageFields + `
 }`
-	// System notes provide review timestamps on GitLab versions without approvedAt.
 	noteFields = `{
   nodes {
     id body url createdAt system author { username bot }
-    systemNoteMetadata { action }
     discussion { id resolved resolvable }
     position { newPath newLine oldPath oldLine diffRefs { headSha } }
   }
   ` + pageFields + `
+}`
+	// Recent activity dates current reviews on GitLab versions without approvedAt.
+	activityFields = `{
+  nodes { createdAt author { username } systemNoteMetadata { action } }
+  pageInfo { hasPreviousPage startCursor }
 }`
 	mrFields = `
   id iid title webUrl state draft updatedAt author { username }
@@ -35,7 +38,8 @@ const (
   conflicts detailedMergeStatus
   approved approvedBy(first: 20) ` + approverFields + `
   reviewers(first: 20) ` + reviewerFields + `
-  notes(first: 50) ` + noteFields
+  notes(filter: ONLY_COMMENTS, first: 50) ` + noteFields + `
+  activity: notes(filter: ONLY_ACTIVITY, last: 50) ` + activityFields
 
 	detailQuery = `query MergeRequest($project: ID!, $iid: String!) {
   currentUser { username }
@@ -224,10 +228,54 @@ func (c *Client) change(ctx context.Context, mr *mergeRequest) (review.Change, e
 	if err := mr.Reviewers.loadMore(ctx, c, mr.ID, "reviewers(first: 100, after: $after) "+reviewerFields); err != nil {
 		return review.Change{}, err
 	}
-	if err := mr.Notes.loadMore(ctx, c, mr.ID, "notes(first: 100, after: $after) "+noteFields); err != nil {
+	if err := mr.Notes.loadMore(ctx, c, mr.ID, "notes(filter: ONLY_COMMENTS, first: 100, after: $after) "+noteFields); err != nil {
 		return review.Change{}, err
 	}
-	return mr.toChange()
+	pr, err := mr.toChange()
+	if err != nil {
+		return review.Change{}, err
+	}
+	if err := c.dateReviews(ctx, mr, pr.Reviews); err != nil {
+		return review.Change{}, err
+	}
+	return pr, nil
+}
+
+// Walk backwards only while a current review still needs its timestamp.
+func (c *Client) dateReviews(ctx context.Context, mr *mergeRequest, reviews []review.Review) error {
+	const query = `query EarlierActivity($id: MergeRequestID!, $before: String!) {
+  mergeRequest(id: $id) { activity: notes(filter: ONLY_ACTIVITY, last: 100, before: $before) ` + activityFields + ` }
+}`
+	pending := make(map[string]*review.Review, len(reviews))
+	for i := range reviews {
+		if author := reviews[i].Author; author != nil {
+			pending[strings.ToLower(author.Login)] = &reviews[i]
+		}
+	}
+	page := &mr.Activity
+	var before string
+	for len(pending) > 0 {
+		page.setReviewTimes(pending)
+		if len(pending) == 0 || !page.PageInfo.HasPreviousPage {
+			return nil
+		}
+		cursor := page.PageInfo.StartCursor
+		if cursor == "" || cursor == before {
+			return errors.New("GitLab activity pagination did not advance")
+		}
+		before = cursor
+		var data struct {
+			MergeRequest struct{ Activity *activityPage }
+		}
+		if err := c.query(ctx, query, map[string]any{"id": mr.ID, "before": before}, &data); err != nil {
+			return err
+		}
+		page = data.MergeRequest.Activity
+		if page == nil {
+			return errors.New("incomplete GitLab activity page")
+		}
+	}
+	return nil
 }
 
 // loadMore fetches only the connection that overflowed the initial batch.

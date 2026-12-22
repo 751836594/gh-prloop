@@ -99,6 +99,42 @@ func TestGitLabPackMatchesInbox(t *testing.T) {
 	}
 }
 
+func TestGitLabPackInitialReviewDiscussion(t *testing.T) {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	author, dev := &review.Author{Login: "alice"}, &review.Author{Login: "dev"}
+	mr := review.Change{
+		Platform: review.GitLab, Author: author.Login, Repo: "g/p", Number: 1, ChangedFiles: []string{"main.go"},
+		Comments: []review.Comment{
+			{Author: author, CreatedAt: at, Body: "See main.go:1 for context"},
+			{Author: &review.Author{Login: "checks"}, CreatedAt: at, Body: "automated check"},
+		},
+		ReviewThreads: []review.Thread{
+			{Comments: []review.Comment{{Author: dev, CreatedAt: at.Add(time.Minute), Body: "still open"}}},
+			{IsResolved: true, Comments: []review.Comment{{Author: dev, CreatedAt: at, Body: "already resolved"}}},
+		},
+		Reviews: []review.Review{{Author: dev, State: "APPROVED"}},
+	}
+	s := &fakeGitLabPack{mr: mr, diffs: []gitlab.Diff{{NewPath: "main.go", Patch: "@@ -0,0 +1 @@\n+first line\n"}}}
+	h := gitLabPackHarness(s)
+	args := []string{"pack", "g/p!1", "--role=reviewer", "--ignore-bots=checks", "--diff=false", "--json"}
+	if code := h.app.run(context.Background(), args); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.stderr)
+	}
+	var got packJSONBundle
+	if err := json.Unmarshal(h.stdout.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Bucket != triage.BucketActionRequired || len(got.UnaddressedFeedback) != 0 || s.diffCalls != 1 {
+		t.Fatalf("initial review: bucket %s, %d pending replies, %d diff calls", got.Bucket, len(got.UnaddressedFeedback), s.diffCalls)
+	}
+	assertContainsAll(t, got.Markdown, "See main.go:1 for context", "still open", "Referenced diff context", "+first line")
+	for _, unexpected := range []string{"automated check", "already resolved", "0001-01-01", "## Current MR Diff"} {
+		if strings.Contains(got.Markdown, unexpected) {
+			t.Errorf("unexpected %q in reviewer pack", unexpected)
+		}
+	}
+}
+
 func TestGitLabPackDiffPolicy(t *testing.T) {
 	line := 1
 	for _, tc := range []struct {
@@ -114,6 +150,8 @@ func TestGitLabPackDiffPolicy(t *testing.T) {
 		{name: "file implies diff", flags: []string{"--file=main.go"}, calls: 1, full: true},
 		{name: "only position", position: true, calls: 1, snippet: true},
 		{name: "source branch link", link: "https://gitlab.com/g/p/-/blob/feature/test/main.go#L1", calls: 1, snippet: true},
+		{name: "other project link", link: "https://gitlab.com/other/p/-/blob/feature/test/main.go#L1"},
+		{name: "target branch link", link: "https://gitlab.com/g/p/-/blob/main/main.go#L1"},
 		{name: "old version", position: true, outdated: true},
 		{name: "anchors disabled", position: true, flags: []string{"--anchors=false"}},
 		{name: "same diff for both", position: true, flags: []string{"--diff"}, calls: 1, full: true, snippet: true},
@@ -124,7 +162,8 @@ func TestGitLabPackDiffPolicy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			mr := review.Change{Platform: review.GitLab, Author: "me", Repo: "g/p", Number: 1, Body: "Review description", ChangedFiles: []string{"main.go"}}
 			if tc.link != "" {
-				mr.HeadRef = "feature/test"
+				mr.URL = "https://gitlab.com/g/p/-/merge_requests/1"
+				mr.HeadRepo, mr.HeadRef, mr.BaseRef = mr.Repo, "feature/test", "main"
 				mr.Comments = []review.Comment{{Author: &review.Author{Login: "dev"}, CreatedAt: time.Unix(2, 0), Body: tc.link}}
 			}
 			if tc.position {
@@ -144,11 +183,50 @@ func TestGitLabPackDiffPolicy(t *testing.T) {
 				t.Fatalf("exit %d: %s", code, h.stderr)
 			}
 			got := h.stdout.String()
+			if tc.link != "" && !strings.Contains(got, tc.link) {
+				t.Errorf("missing original link %s", tc.link)
+			}
 			if s.diffCalls != tc.calls || strings.Contains(got, "## Current MR Diff") != tc.full || strings.Contains(got, "Referenced diff context") != tc.snippet ||
 				strings.Contains(got, "(outdated)") != tc.outdated || strings.Contains(got, "## MR Description") != tc.reviewer || strings.Contains(got, "GitHub") {
 				t.Fatalf("%d diff call(s), unexpected output:\n%s", s.diffCalls, got)
 			}
 		})
+	}
+}
+
+func TestGitLabPackGeneratedDiff(t *testing.T) {
+	const path = "api/client.ts"
+	line := 401
+	s := &fakeGitLabPack{
+		mr: review.Change{
+			Platform: review.GitLab, Repo: "g/p", Number: 5, Author: "alice",
+			ReviewThreads: []review.Thread{{Path: path, Line: &line, DiffSide: "new", Comments: []review.Comment{
+				{Author: &review.Author{Login: "dev"}, CreatedAt: time.Unix(1, 0), Body: "Check the generated client"},
+			}}},
+		},
+		diffs: []gitlab.Diff{
+			{NewPath: path, GeneratedFile: true, Patch: "@@ -0,0 +1,401 @@\n" + strings.Repeat("+generated line\n", 400) + "+anchored change\n"},
+			{NewPath: "app/client.ts", Patch: "@@ -1 +1 @@\n-old\n+business change\n"},
+		},
+	}
+	for _, tc := range []struct{ file, want, unwanted string }{
+		{"", "+business change", "+generated line"},
+		{path, "+generated line", "+business change"},
+	} {
+		h := gitLabPackHarness(s)
+		s.diffCalls = 0
+		args := []string{"pack", "g/p!5", "--role=reviewer", "--file=" + tc.file}
+		if code := h.app.run(context.Background(), args); code != 0 {
+			t.Fatalf("exit %d: %s", code, h.stderr)
+		}
+		beforeDiff, diff, ok := strings.Cut(h.stdout.String(), "## Current MR Diff\n")
+		if !ok || s.diffCalls != 1 || !strings.Contains(diff, tc.want) || strings.Contains(diff, tc.unwanted) {
+			t.Fatalf("--file=%q, %d diff calls, unexpected diff: %.400s", tc.file, s.diffCalls, diff)
+		}
+		if strings.Contains(diff, "Skipped lockfile/generated diff(s)*: `api/client.ts`") != (tc.file == "") {
+			t.Errorf("--file=%q: unexpected generated file notice", tc.file)
+		}
+		assertContainsAll(t, beforeDiff, "`api/client.ts` (+401/-0)", "`app/client.ts` (+1/-1)", "Referenced diff context", "+anchored change")
 	}
 }
 

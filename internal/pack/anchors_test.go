@@ -73,7 +73,7 @@ func TestExtractGitLabPositionAnchors(t *testing.T) {
 			name: "added line referenced again in the comment",
 			ev: triage.HumanEvent{
 				Path: "pkg/new.go", Line: 12, DiffSide: "new",
-				Body: "See new.go:11-13 and https://gitlab.com/group/repo/-/blob/main/pkg/new.go#L12",
+				Body: "See new.go:11-13 and https://gitlab.example.test/group/repo/-/blob/topic/pkg/new.go#L12",
 			},
 			want: []CodeAnchor{{Path: "pkg/new.go", StartLine: 12, EndLine: 12, diffSide: "new", matchExactPath: true}},
 		},
@@ -88,7 +88,10 @@ func TestExtractGitLabPositionAnchors(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			pr := &review.Change{Platform: review.GitLab, ChangedFiles: []string{"pkg/new.go"}}
+			pr := &review.Change{
+				Platform: review.GitLab, URL: "https://gitlab.example.test/group/repo/-/merge_requests/12",
+				Repo: "group/repo", HeadRepo: "group/repo", HeadRef: "topic", BaseRef: "main", ChangedFiles: []string{"pkg/new.go"},
+			}
 			if got := ExtractEventAnchors(tt.ev, pr); !slices.Equal(got, tt.want) {
 				t.Fatalf("anchors = %+v, want %+v", got, tt.want)
 			}
@@ -100,22 +103,60 @@ func TestExtractGitLabPositionAnchors(t *testing.T) {
 }
 
 func TestExtractGitLabBlobAnchors(t *testing.T) {
-	pr := &review.Change{Platform: review.GitLab, HeadRef: "feature/pack", ChangedFiles: []string{"pkg/new.go", "pkg/space here.go", "other/new.go"}}
-	ev := triage.HumanEvent{Body: strings.Join([]string{
-		"https://gitlab.example.test:8443/group/subgroup/repo/-/blob/main/pkg/space%20here.go?ref_type=heads#L5-8",
-		"https://gitlab.com/group/repo/-/blob/deadbeef/pkg/new.go#L10-L12",
-		"pkg/new.go:10-12 repeats the second link",
-		"https://gitlab.com/group/repo/-/blob/feature/pack/pkg/new.go#L13",
-		"https://gitlab.com/group/repo/-/blob/feature%2Fpack/pkg/new.go#L13",
-		"https://gitlab.com/group/repo/-/blob/main/new.go#L21 points to a different path",
-	}, "\n")}
-	want := []CodeAnchor{
-		{Path: "pkg/space here.go", StartLine: 5, EndLine: 8, diffSide: "new", matchExactPath: true},
-		{Path: "pkg/new.go", StartLine: 10, EndLine: 12, diffSide: "new", matchExactPath: true},
-		{Path: "pkg/new.go", StartLine: 13, EndLine: 13, diffSide: "new", matchExactPath: true},
+	const (
+		origin     = "https://gitlab.example.test:8443"
+		target     = "group/subgroup/repo"
+		source     = "dev/forks/repo"
+		head       = "0123456789abcdef0123456789abcdef01234567"
+		targetBlob = origin + "/" + target + "/-/blob/"
+		sourceBlob = origin + "/" + source + "/-/blob/"
+	)
+	mr := review.Change{
+		Platform: review.GitLab, URL: origin + "/" + target + "/-/merge_requests/12",
+		Repo: target, HeadRepo: source, HeadRef: "feature/pack", BaseRef: "main", HeadSHA: head,
+		ChangedFiles: []string{"pkg/new.go", "pkg/space here.go"},
 	}
-	if got := ExtractEventAnchors(ev, pr); !slices.Equal(got, want) {
-		t.Fatalf("anchors = %+v, want %+v", got, want)
+	sameProject, sameBranch, noOrigin := mr, mr, mr
+	sameProject.HeadRepo = target
+	sameBranch.BaseRef = mr.HeadRef
+	noOrigin.URL = ""
+	for _, tt := range []struct {
+		name, url, wantPath string
+		pr                  *review.Change
+	}{
+		{name: "same project branch", url: targetBlob + "feature/pack/pkg/new.go", wantPath: "pkg/new.go", pr: &sameProject},
+		{name: "matching branch names across fork", url: sourceBlob + "feature/pack/pkg/new.go", wantPath: "pkg/new.go", pr: &sameBranch},
+		{name: "encoded ref and file", url: origin + "/dev/forks/%72epo/-/blob/feature%2fpack/pkg/space%20here.go?ref_type=heads", wantPath: "pkg/space here.go"},
+		{name: "exact head commit on target project", url: targetBlob + head + "/pkg/new.go", wantPath: "pkg/new.go"},
+		{name: "target branch", url: targetBlob + "main/pkg/new.go", pr: &sameProject},
+		{name: "head branch on wrong side of fork", url: targetBlob + "feature/pack/pkg/new.go"},
+		{name: "other project with inline-looking query", url: origin + "/other/subgroup/repo/-/blob/feature/pack/pkg/new.go?path=pkg/new.go"},
+		{name: "other instance", url: "https://other.example.test:8443/" + source + "/-/blob/" + head + "/pkg/new.go"},
+		{name: "GitHub link on GitLab", url: "https://github.com/group/repo/blob/topic/pkg/new.go"},
+		{name: "other port", url: "https://gitlab.example.test:9443/" + source + "/-/blob/feature/pack/pkg/new.go"},
+		{name: "unknown instance", url: sourceBlob + "feature/pack/pkg/new.go", pr: &noOrigin},
+		{name: "historical commit", url: sourceBlob + "deadbeef/pkg/new.go"},
+		{name: "tag with head branch name", url: sourceBlob + "feature/pack/pkg/new.go?ref_type=tags"},
+		{name: "encoded slash within ref", url: sourceBlob + "feature%2Fpack%2Fpkg/new.go"},
+		{name: "basename alone does not match", url: sourceBlob + "feature/pack/new.go"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pr := tt.pr
+			if pr == nil {
+				pr = &mr
+			}
+			ev := triage.HumanEvent{Body: "See " + tt.url + "#L10-L12"}
+			var want []CodeAnchor
+			if tt.wantPath != "" {
+				want = []CodeAnchor{{Path: tt.wantPath, StartLine: 10, EndLine: 12, diffSide: newDiffSide, matchExactPath: true}}
+			}
+			if got := ExtractEventAnchors(ev, pr); !slices.Equal(got, want) {
+				t.Fatalf("anchors = %+v, want %+v", got, want)
+			}
+			if got := HasCommentAnchors([]triage.HumanEvent{ev}, pr); got != (len(want) > 0) {
+				t.Fatalf("HasCommentAnchors = %t", got)
+			}
+		})
 	}
 }
 

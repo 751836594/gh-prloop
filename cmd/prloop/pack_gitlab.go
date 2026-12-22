@@ -55,7 +55,7 @@ func (a *app) packGitLab(ctx context.Context, f packFlags, projects map[string]s
 	if !f.includeCI {
 		mr.PipelineURL = ""
 	}
-	item := classifyForPack(f.opts.Role, mr, viewer, f.filter)
+	item := f.classifyForPack(mr, viewer)
 	if f.needsDiff(&item) || (mr.FileStats == nil && mr.ChangedFiles == nil) {
 		f.loadMRDiff(ctx, svc, ref, &item)
 	}
@@ -69,14 +69,22 @@ func (f *packFlags) loadMRDiff(ctx context.Context, svc gitlabPackReader, ref gi
 		return
 	}
 	// Some instances return null for diffStats. Reuse this response for the file list.
-	if len(item.PR.ChangedFiles) == 0 {
-		for _, d := range diffs {
-			name := d.NewPath
-			if d.DeletedFile {
-				name = d.OldPath
-			}
+	fillFileList := len(item.PR.ChangedFiles) == 0
+	for _, d := range diffs {
+		name := d.NewPath
+		if d.DeletedFile || name == "" {
+			name = d.OldPath
+		}
+		if fillFileList {
 			item.PR.ChangedFiles = append(item.PR.ChangedFiles, name)
 		}
+		if !d.GeneratedFile {
+			continue
+		}
+		if f.opts.GeneratedFiles == nil {
+			f.opts.GeneratedFiles = make(map[string]bool)
+		}
+		f.opts.GeneratedFiles[name] = true
 	}
 	f.opts.DiffText, f.opts.FileWarnings = gitlab.UnifiedDiff(diffs)
 	if total := len(item.PR.ChangedFiles); len(diffs) < total {

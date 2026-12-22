@@ -111,7 +111,7 @@ For a self-managed instance, set the API host in `config.json` first, for exampl
 
 Merge requests appear as `group/subgroup/project!123`. The same filters, sorting, grouping, and language options apply. Use `--format md` for Markdown or `--json` for an array whose entries include `"platform": "gitlab"` and a `pr` field.
 
-Reviewer mode uses GitLab system events to detect commits after your approval. If the approval time is unavailable, check the latest commit before relying on the approval status.
+Reviewer mode compares the author's latest commit with your approval time, even if you commented later. If GitLab provides no approval time, check the latest commit before relying on the approval. Bot filters also apply to approvals. GitLab's review requirements still apply.
 
 The GitLab inbox bypasses GitHub's local state files and runs with implicit `--no-acks`. It ignores `cacheTTL` and returns an error if you pass `--cache` or `--changes`. The `ack`, `watch`, `ci`, `stats`, and `doctor` commands are GitHub-only.
 
@@ -155,7 +155,9 @@ An MR reference or HTTPS MR URL on `gitlabHost` or a configured alias selects Gi
 
 Omit the reference and select GitLab with `--platform gitlab` or `defaultPlatform` to find the current branch's open MR. Use `auto` to select the platform from Git fetch remotes. Branch lookup supports a fork as `origin` and its target project as `upstream`. If several MRs match, pass the full MR reference or URL.
 
-`--role reviewer` includes the MR description and filtered diff by default. Use `--diff=false` to skip the full diff. Diff filters, comment anchors, bot filters (`--include-bots` and `--ignore-bots`), and output flags work on both platforms.
+`--role reviewer` includes the MR description, existing comments, unresolved discussions, and filtered diff, even on your first review. In JSON, `unaddressedFeedback` only lists feedback awaiting your response. Use `--diff=false` to skip the full diff or `--file` to inspect a file GitLab marked as generated.
+
+For GitLab blob links, Pack attaches snippets only for the source branch in its own project or the exact head commit in the source or target project. Other links stay in the comment without a snippet.
 
 The GitLab CI section shows the pipeline status and link when available. Use `--ci=false` to skip pipeline details. If GitLab omits diffs, Markdown lists up to five affected files and summarizes the rest. GitLab JSON includes all `warnings` and adds `"platform": "gitlab"` alongside the `pr` field.
 

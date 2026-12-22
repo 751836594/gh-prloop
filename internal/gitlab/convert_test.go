@@ -1,6 +1,7 @@
 package gitlab
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"testing"
@@ -20,10 +21,9 @@ func TestApprovalDecision(t *testing.T) {
 		{"no approvals required", `"approved":true,"approvedBy":{"nodes":[]}`, "REVIEW_REQUIRED", 0},
 		{"no approver data", `"approved":true,"approvedBy":null`, "REVIEW_REQUIRED", 0},
 		{"hidden approver", `"approved":true,"approvedBy":{"nodes":[null]}`, "REVIEW_REQUIRED", 0},
-		{"bot only", `"approved":true,"approvedBy":{"nodes":[{"username":"ci","bot":true}]}`, "REVIEW_REQUIRED", 1},
 		{"approved", `"approved":true,"approvedBy":` + alice, "APPROVED", 1},
 		{"more approvals needed", `"approved":false,"approvedBy":` + alice, "REVIEW_REQUIRED", 1},
-		{"revoked approval", `"notes":{"nodes":[{"system":true,"author":{"username":"alice"},"systemNoteMetadata":{"action":"approved"}}]}`, "REVIEW_REQUIRED", 0},
+		{"revoked approval", `"activity":{"nodes":[{"author":{"username":"alice"},"systemNoteMetadata":{"action":"approved"}}]}`, "REVIEW_REQUIRED", 0},
 		{"changes requested", `"approved":true,"approvedBy":` + alice + `,"reviewers":` + requested, "CHANGES_REQUESTED", 2},
 		{"merge blocked by review", `"detailedMergeStatus":"REQUESTED_CHANGES"`, "CHANGES_REQUESTED", 0},
 	} {
@@ -40,12 +40,26 @@ func TestApprovalDecision(t *testing.T) {
 	}
 }
 
+func TestBotApprovalRespectsTriageFilter(t *testing.T) {
+	mr := mergeRequest{Approved: true, ApprovedBy: connection[user]{Nodes: []user{{Username: "ci", Bot: true}}}}
+	pr, err := mr.toChange()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := triage.Classify(pr, "owner", nil); got.EffectiveReview != "REVIEW_REQUIRED" || got.Bucket != triage.BucketWaitingReview {
+		t.Fatalf("bot-only approval counted by default: %s (%s)", got.Bucket, got.EffectiveReview)
+	}
+	if got := triage.Classify(pr, "owner", triage.NewBotFilter(true, nil)); got.Bucket != triage.BucketApproved {
+		t.Fatalf("explicitly included approval ignored: %s", got.Bucket)
+	}
+}
+
 func TestReviewerDecisionTimeline(t *testing.T) {
 	const raw = `{
-		"state":"opened","author":{"username":"owner"},"approved":true,
+		"iid":"1","targetProject":{"fullPath":"org/p"},"state":"opened","author":{"username":"owner"},"approved":true,
 		"approvedBy":{"nodes":[{"username":"Dev"}]},
 		"reviewers":{"nodes":[{"username":"dev","mergeRequestInteraction":{"reviewState":"APPROVED"}}]},
-		"notes":{"nodes":[
+		"activity":{"nodes":[
 			{"system":true,"author":{"username":"dev"},"createdAt":"2026-01-01T12:00:00Z","systemNoteMetadata":{"action":"approved"}},
 			{"system":true,"author":{"username":"dev"},"createdAt":"2026-01-01T11:00:00Z","systemNoteMetadata":{"action":"unapproved"}},
 			{"system":true,"author":{"username":"dev"},"createdAt":"2026-01-01T10:00:00Z","systemNoteMetadata":{"action":"approved"}},
@@ -67,7 +81,7 @@ func TestReviewerDecisionTimeline(t *testing.T) {
 		{"REQUESTED_CHANGES", "CHANGES_REQUESTED", 9, 13, triage.BucketActionRequired},
 	} {
 		mr.Reviewers.Nodes[0].MergeRequestInteraction.ReviewState = tc.state
-		pr, err := mr.toChange()
+		pr, err := (&Client{}).change(context.Background(), &mr)
 		if err != nil || len(pr.Reviews) != 1 || pr.Reviews[0].State != tc.decision ||
 			pr.Reviews[0].SubmittedAt.Hour() != tc.event || len(pr.Comments) != 0 {
 			t.Fatalf("%s: unexpected review data %+v, %v", tc.state, pr, err)

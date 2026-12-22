@@ -97,13 +97,13 @@ func countSectionStats(section string) diffFileStats {
 // filterAndCapDiff strips noisy lockfile/generated file sections from a unified diff
 // and optionally caps the remaining output to maxLines (0 = unlimited).
 func filterAndCapDiff(rawDiff string, maxLines int) (filtered string, skippedFiles []string, truncatedLines int) {
-	res := filterDiff(splitDiffSections(rawDiff), maxLines, nil)
+	res := filterDiff(splitDiffSections(rawDiff), maxLines, nil, nil)
 	return res.content, res.skippedNoisy, res.truncatedLines
 }
 
 // filterDiff filters a unified diff by optional file paths/basenames (or skips noisy
 // lockfile/generated files when no file filter is set) and caps remaining lines to maxLines.
-func filterDiff(sections []diffSection, maxLines int, fileFilters []string) filteredDiff {
+func filterDiff(sections []diffSection, maxLines int, fileFilters []string, generatedFiles map[string]bool) filteredDiff {
 	filters := normalizeFileFilters(fileFilters)
 
 	var (
@@ -118,7 +118,7 @@ func filterDiff(sections []diffSection, maxLines int, fileFilters []string) filt
 			}
 			continue
 		}
-		if filePath != "" && isNoisyDiffFile(filePath) {
+		if filePath != "" && (generatedFiles[filePath] || isNoisyDiffFile(filePath)) {
 			skipped = append(skipped, filePath)
 			continue
 		}

@@ -25,7 +25,7 @@ const (
 
 var (
 	blobAnchorRe       = regexp.MustCompile(`https?://github\.com/[^/\s]+/[^/\s]+/blob/[^/\s]+/([^\s#?]+)#L(\d+)(?:-L?(\d+))?`)
-	gitLabBlobAnchorRe = regexp.MustCompile(`https?://[^/\s?#]+/[^?#\s]+?/-/blob/([^/?#\s]+/[^?#\s]+)(?:\?[^#\s]*)?#L(\d+)(?:-L?(\d+))?`)
+	gitLabBlobAnchorRe = regexp.MustCompile(`(?i:https?)://[^/\s?#]+/[^?#\s]+?/-/blob/[^#\s]*#L(\d+)(?:-L?(\d+))?`)
 	inlineAnchorRe     = regexp.MustCompile(`([\w./-]+\.\w+)(?::L?|#L)(\d+)(?:-L?(\d+))?`)
 	hunkHeaderRe       = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
 )
@@ -105,16 +105,21 @@ func ExtractEventAnchors(ev triage.HumanEvent, pr *review.Change) []CodeAnchor {
 		out = append(out, anchor)
 	}
 
-	for _, m := range blobAnchorRe.FindAllStringSubmatch(ev.Body, -1) {
-		add(m[1], m[2], m[3], "", bodyFiles)
-	}
-	stripped := blobAnchorRe.ReplaceAllString(ev.Body, " ")
+	stripped := ev.Body
 	if pr.Platform == review.GitLab {
 		for _, m := range gitLabBlobAnchorRe.FindAllStringSubmatch(stripped, -1) {
-			add(gitLabBlobPath(m[1], pr), m[2], m[3], newDiffSide, pr.ChangedFiles)
+			if file := gitLabBlobPath(m[0], pr); file != "" {
+				add(file, m[1], m[2], newDiffSide, pr.ChangedFiles)
+			}
 		}
+		// Never reinterpret a rejected link as a plain file:line reference.
 		stripped = gitLabBlobAnchorRe.ReplaceAllString(stripped, " ")
+	} else {
+		for _, m := range blobAnchorRe.FindAllStringSubmatch(stripped, -1) {
+			add(m[1], m[2], m[3], "", bodyFiles)
+		}
 	}
+	stripped = blobAnchorRe.ReplaceAllString(stripped, " ")
 	for _, loc := range inlineAnchorRe.FindAllStringSubmatchIndex(stripped, -1) {
 		if loc[0] >= 3 && stripped[loc[0]-3:loc[0]] == "://" {
 			continue
@@ -130,20 +135,62 @@ func ExtractEventAnchors(ev triage.HumanEvent, pr *review.Change) []CodeAnchor {
 	return out
 }
 
-// GitLab blob URLs can include the full branch name, e.g. feature/test/pkg/main.go.
+// gitLabBlobPath resolves a blob link only if it refers to the MR's new side.
 func gitLabBlobPath(raw string, pr *review.Change) string {
-	_, file, _ := strings.Cut(raw, "/")
-	for _, branch := range []string{pr.HeadRef, pr.BaseRef} {
-		if name, ok := strings.CutPrefix(raw, branch+"/"); ok {
-			file = name
-			break
-		}
-	}
-	decoded, err := url.PathUnescape(file)
-	if err != nil {
+	link, err := url.Parse(raw)
+	if err != nil || link.User != nil {
 		return ""
 	}
-	return decoded
+	mrURL, err := url.Parse(pr.URL)
+	if err != nil || link.Scheme != mrURL.Scheme || !strings.EqualFold(link.Host, mrURL.Host) {
+		return ""
+	}
+
+	project, _, _ := strings.Cut(strings.TrimPrefix(link.Path, "/"), "/-/blob/")
+	_, refPath, _ := strings.Cut(link.EscapedPath(), "/-/blob/")
+	refType := link.Query().Get("ref_type")
+	fromSource := strings.EqualFold(project, pr.HeadRepo)
+	if !fromSource && !strings.EqualFold(project, pr.Repo) {
+		return ""
+	}
+	// A target branch may have moved since the merge base. Only trust the
+	// source branch in its own project or an exact head SHA in either project.
+	if refType == "" {
+		if file := gitLabFileAtRef(refPath, pr.HeadSHA); file != "" {
+			return file
+		}
+	}
+	if fromSource && (refType == "" || refType == "heads") {
+		return gitLabFileAtRef(refPath, pr.HeadRef)
+	}
+	return ""
+}
+
+// Split on literal separators before unescaping to preserve encoded slashes in refs.
+func gitLabFileAtRef(refPath, ref string) string {
+	for ref != "" {
+		part, rest, ok := strings.Cut(refPath, "/")
+		if !ok {
+			return ""
+		}
+		part, err := url.PathUnescape(part)
+		if err != nil {
+			return ""
+		}
+		if part == ref {
+			file, err := url.PathUnescape(rest)
+			if err != nil {
+				return ""
+			}
+			return file
+		}
+		ref, ok = strings.CutPrefix(ref, part+"/")
+		if !ok {
+			return ""
+		}
+		refPath = rest
+	}
+	return ""
 }
 
 func extractPositionAnchor(ev triage.HumanEvent) []CodeAnchor {

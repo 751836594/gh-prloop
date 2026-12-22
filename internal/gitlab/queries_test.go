@@ -44,12 +44,53 @@ func inboxPage(nodes, next string) string {
 	}}}}`, nodes, next != "", next)
 }
 
-func TestReviewQueriesUseSystemEvents(t *testing.T) {
+func TestReviewQueriesSeparateCommentsAndActivity(t *testing.T) {
 	for _, query := range []string{inboxQuery("authoredMergeRequests"), inboxQuery("reviewRequestedMergeRequests"), detailQuery} {
-		if strings.Contains(query, "approvedAt") || strings.Contains(query, "ONLY_COMMENTS") ||
+		if strings.Contains(query, "approvedAt") || !strings.Contains(query, "notes(filter: ONLY_COMMENTS, first:") ||
+			!strings.Contains(query, "activity: notes(filter: ONLY_ACTIVITY, last:") ||
 			!strings.Contains(query, "systemNoteMetadata { action }") {
-			t.Fatalf("expected a review query compatible with GitLab instances without approvedAt: %s", query)
+			t.Fatalf("expected separate comments and recent activity without approvedAt: %s", query)
 		}
+	}
+}
+
+func TestInboxOnlyPagesActivityForMissingReviewTimes(t *testing.T) {
+	const event = `{"author":{"username":"alice"},"createdAt":"2026-01-01T00:00:00Z","systemNoteMetadata":{"action":"approved"}}`
+	const active = `"approved":true,"approvedBy":{"nodes":[{"username":"alice"}]},`
+	const node = `{"id":"gid://gitlab/MergeRequest/%d","iid":"%d","targetProject":{"fullPath":"team/project"},
+		%s"activity":{"nodes":[%s],"pageInfo":{"hasPreviousPage":true,"startCursor":"older"}}}`
+	for _, tc := range []struct {
+		name, decision, recent string
+		calls                  int
+	}{
+		{"no active reviews", "", event, 1},
+		{"recent approvals", active, event, 1},
+		{"older approvals", active, "", 1 + mrPageSize},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := graphClient(t, tc.calls, func(req graphQLRequest) string {
+				if strings.Contains(req.Query, "query Inbox") {
+					var rows []string
+					for i := 1; i <= mrPageSize; i++ {
+						rows = append(rows, fmt.Sprintf(node, i, i, tc.decision, tc.recent))
+					}
+					return inboxPage(strings.Join(rows, ","), "")
+				}
+				if req.Variables["before"] != "older" || !strings.Contains(req.Query, "ONLY_ACTIVITY") || strings.Contains(req.Query, "body") {
+					t.Errorf("expected only earlier review events, got %s", req.Query)
+				}
+				return `{"data":{"mergeRequest":{"activity":{"nodes":[` + event + `],"pageInfo":{"hasPreviousPage":true,"startCursor":"unused"}}}}}`
+			})
+			_, changes, err := client.ListOpenPRs(context.Background(), "", 0, nil)
+			if err != nil || len(changes) != mrPageSize {
+				t.Fatalf("got %d changes: %v", len(changes), err)
+			}
+			for _, pr := range changes {
+				if tc.decision != "" && (len(pr.Reviews) != 1 || pr.Reviews[0].SubmittedAt.IsZero()) {
+					t.Fatalf("approval time missing for %s", pr.Ref())
+				}
+			}
+		})
 	}
 }
 
@@ -199,6 +240,7 @@ func TestInboxCompletesOnlyMissingConnections(t *testing.T) {
 	const node = `{"id":"gid://gitlab/MergeRequest/123","iid":"9","targetProject":{"fullPath":"org/project"},
 		"approved":true,"approvedBy":{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":"approvers"}},
 		"reviewers":{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":"reviewers"}},
+		"activity":{"nodes":[{"author":{"username":"alice"},"createdAt":"2026-01-01T00:00:00Z","systemNoteMetadata":{"action":"approved"}}]},
 		"notes":{"nodes":[{"id":"gid://gitlab/Note/1"}],"pageInfo":{"hasNextPage":true,"endCursor":"notes"}}}`
 	client := graphClient(t, 4, func(req graphQLRequest) string {
 		if req.Variables["after"] == nil {
@@ -217,11 +259,10 @@ func TestInboxCompletesOnlyMissingConnections(t *testing.T) {
 			}
 			row = `{"username":"alice","mergeRequestInteraction":{"reviewState":"APPROVED"}}`
 		case "notes":
-			if strings.Contains(req.Query, "ONLY_COMMENTS") || !strings.Contains(req.Query, "systemNoteMetadata") {
-				t.Error("notes pagination missed review events")
+			if !strings.Contains(req.Query, "ONLY_COMMENTS") || strings.Contains(req.Query, "systemNoteMetadata") {
+				t.Error("comment pagination should only request comments")
 			}
-			row = `{"id":"gid://gitlab/Note/2","body":"Please update"},
-				{"system":true,"author":{"username":"alice"},"createdAt":"2026-01-01T00:00:00Z","systemNoteMetadata":{"action":"approved"}}`
+			row = `{"id":"gid://gitlab/Note/2","body":"Please update"}`
 		default:
 			t.Errorf("unexpected page: %v", req.Variables)
 		}
@@ -240,6 +281,8 @@ func TestInboxCompletesOnlyMissingConnections(t *testing.T) {
 
 func TestIncompleteMergeRequests(t *testing.T) {
 	const node = `{"iid":"1","targetProject":{"fullPath":"g/p"},"notes":{"pageInfo":{"hasNextPage":true,"endCursor":"x"}}}`
+	const pending = `{"iid":"1","id":"gid://gitlab/MergeRequest/1","targetProject":{"fullPath":"g/p"},
+		"approvedBy":{"nodes":[{"username":"dev"}]},"activity":{"pageInfo":{"hasPreviousPage":true,"startCursor":"x"}}}`
 	for _, tc := range []struct {
 		name, response string
 		calls          int
@@ -247,6 +290,7 @@ func TestIncompleteMergeRequests(t *testing.T) {
 		{"missing user", `{"data":{"currentUser":null}}`, 1},
 		{"missing identity", inboxPage(`{}`, ""), 1},
 		{"missing nested page", inboxPage(node, ""), 2},
+		{"missing activity page", inboxPage(pending, ""), 2},
 		{"repeated cursor", inboxPage("", "same"), 2},
 		{"empty cursor", `{"data":{"currentUser":{"username":"me","requests":{"pageInfo":{"hasNextPage":true}}}}}`, 1},
 	} {
