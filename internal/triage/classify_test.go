@@ -723,8 +723,9 @@ func TestClassifyCIFlakeAck(t *testing.T) {
 	// New human comment after ack wakes up as ACTION_REQUIRED.
 	newComment := base
 	newComment.Comments = []github.Comment{{Author: &github.Author{Login: "maint", TypeName: "User"}, CreatedAt: t1.Add(time.Minute), Body: "please fix"}}
-	if res := ClassifyWithAckInfo(newComment, "me", nil, ciAck); res.Bucket != BucketActionRequired || res.CIAckedLocally {
-		t.Fatalf("expected new comment to wake ACTION_REQUIRED, got %s", res.Bucket)
+	res := ClassifyWithAckInfo(newComment, "me", nil, ciAck)
+	if res.Bucket != BucketActionRequired || res.CIAckedLocally || res.CISnoozed() || res.InboxAction(RoleAuthor) != "inspect_ci" {
+		t.Fatalf("new GitHub feedback should wake the CI failure: %+v", res)
 	}
 
 	// Reviewer perspective also honors CI ack when self-approved.

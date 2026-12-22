@@ -56,6 +56,9 @@ type HumanEvent struct {
 	Body         string    `json:"body"`
 	DiffHunk     string    `json:"diffHunk,omitempty"`
 	Resolved     bool      `json:"resolved,omitempty"`
+
+	// Legacy JSON only reports Outdated for threads with a known diff side.
+	rawOutdated bool
 }
 
 // AckInfo holds local acknowledgment state for a single PR: an optional timestamp
@@ -84,6 +87,7 @@ type TriagedPR struct {
 	ChangesRequestedAt time.Time `json:"-"`
 	AuthorCommentAt    time.Time `json:"-"`
 	lastApprovalAt     time.Time
+	ciAckMatched       bool
 }
 
 // IsActionable reports whether the user likely needs to act on this PR right now.
@@ -100,8 +104,15 @@ func (t *TriagedPR) finalize(acked, ciAcked bool) {
 	case "CLOSED":
 		t.Reason = "closed without merging"
 	}
+	t.ciAckMatched = ciAcked
 	t.CIAckedLocally = ciAcked && (t.Bucket == BucketApproved || t.Bucket == BucketAwaitingReReview)
 	t.AckedLocally = (acked && t.Bucket == BucketAwaitingReReview) || t.CIAckedLocally
+}
+
+// CISnoozed includes verified GitLab jobs even when feedback takes priority.
+// The legacy CIAckedLocally flag only records when the snooze changed the bucket.
+func (t *TriagedPR) CISnoozed() bool {
+	return t.CIAckedLocally || (t.PR.Platform == review.GitLab && t.ciAckMatched)
 }
 
 func (t *TriagedPR) setFeedback(tl *prTimeline, selfLogin string) {
@@ -487,6 +498,7 @@ func makeThreadEvent(th review.Thread, c review.Comment) HumanEvent {
 		DiscussionID: th.DiscussionID,
 		DiffSide:     th.DiffSide,
 		Outdated:     th.DiffSide != "" && th.IsOutdated,
+		rawOutdated:  th.IsOutdated,
 		Body:         strings.TrimSpace(c.Body),
 		DiffHunk:     c.DiffHunk,
 	}

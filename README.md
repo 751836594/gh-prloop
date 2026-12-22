@@ -144,10 +144,13 @@ gh prloop inbox --all --json --compact --match 'retry-backoff'
 On GitHub and GitLab, `--compact` with `--json` or `--format json` returns a single-line object. Plain `--json` keeps the full array.
 
 - `schemaVersion` is `1`. `platform`, `host`, and `viewer` identify the inbox.
-- `checkedScope` reports the role, filters, number fetched before local filtering (`fetched`), and number shown (`returned`).
+- `checkedScope` reports the role, filters, number fetched (`fetched`), number left after local scope filters (`matched`), and number shown (`returned`). `repoExclusions` and `customBotFilter` are true when their rules are active. The lists stay local.
 - `bucketCounts` counts all seven buckets after local filtering, before selecting which buckets to show.
-- `items` follows the text view. The default buckets are `ACTION_REQUIRED`, `CONFLICTING`, `CI_FAILED`, and `APPROVED_CI_FAIL`. Use `--all` or select buckets with `--bucket`. Entries include status, available failing check names, and the latest applicable feedback excerpt (`latestFeedback`).
+- `items` follows the text view. The default buckets are `ACTION_REQUIRED`, `CONFLICTING`, `CI_FAILED`, and `APPROVED_CI_FAIL`. Use `--all` or select buckets with `--bucket`. Entries include status and available failing check names.
+- `feedbackCount` counts unaddressed feedback and is omitted at zero. `latestFeedback` shows one excerpt. Its `truncated` flag applies only to the text. For multiple entries, use `status --timeline` or `pack` for context.
+- Inline feedback includes `outdated` and, when available, `diffSide` (`old` or `new`). Check the current diff before acting on an old or outdated line.
 - `limitations` describes coverage. The reviewer inbox only lists current review requests.
+- Check `warnings` for unreadable configuration (`config_unavailable`), unavailable local acknowledgments (`ack_state_unavailable`), or an unverified CI acknowledgment (`ci_ack_unverified`).
 
 Use `--match <text>` in any inbox format to match a substring of the project path, full reference, title, or source branch, ignoring case. It searches the entries fetched within `--limit`. Add `--all` to search across buckets. Neither `--match` nor `--compact` can be combined with `--changes`.
 

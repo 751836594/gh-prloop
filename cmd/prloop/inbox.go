@@ -21,6 +21,7 @@ import (
 const (
 	verboseFeedbackMaxLines = 10
 	verboseFeedbackMaxRunes = 1000
+	ackStateUnavailable     = "ack_state_unavailable"
 )
 
 var allBucketsOrdered = []triage.Bucket{
@@ -57,6 +58,7 @@ type inboxOptions struct {
 	cacheSet     bool
 	includeBots  bool
 	extraBots    string
+	customBots   bool
 	langFlag     string
 	format       inboxFormat
 	compact      bool
@@ -201,15 +203,17 @@ type inboxQuery struct {
 	login              string
 	dir, snapshotDir   string
 	cacheKey, scopeKey string
+	warnings           []string
 }
 
 func (a *app) prepareInbox(ctx context.Context, opts inboxOptions) (q inboxQuery, tr i18n.Bundle, code int) {
-	cfg, err := a.readConfig()
+	cfg, configErr := a.readConfig()
 	// Falling back to GitHub on a broken config could prune unrelated ACKs.
-	if err != nil && !strings.EqualFold(opts.platform, platformGitHub) {
+	if configErr != nil && !strings.EqualFold(opts.platform, platformGitHub) {
 		a.errln("error: cannot select a platform without a readable config")
 		return q, tr, 1
 	}
+	var err error
 	opts.platform, err = resolvePlatform(ctx, opts.platform, cfg)
 	if err != nil {
 		a.errf("error: %v\n", err)
@@ -221,6 +225,9 @@ func (a *app) prepareInbox(ctx context.Context, opts inboxOptions) (q inboxQuery
 	}
 	tr.GitLab = opts.platform == review.GitLab
 	q, code = a.buildInboxQuery(ctx, cfg, opts)
+	if configErr != nil {
+		q.warnings = append(q.warnings, "config_unavailable")
+	}
 	return q, tr, code
 }
 
@@ -235,11 +242,15 @@ func (a *app) buildInboxQuery(ctx context.Context, cfg config.Config, opts inbox
 	}
 	q.inboxOptions = opts
 	q.filter = triage.NewBotFilter(opts.includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(opts.extraBots)))
+	q.customBots = !q.includeBots && len(q.filter.ExtraBots) > 0
 	var err error
 	q.dir, err = a.resolveConfigDir()
 	if err != nil && (opts.changes || (gitLab && opts.cacheTTL > 0)) {
 		a.errf("error: %v\n", err)
 		return q, 1
+	}
+	if err != nil && !opts.noAcks {
+		q.warnings = append(q.warnings, ackStateUnavailable)
 	}
 	q.cacheKey = config.InboxCacheKeyForRole(string(opts.role), opts.repoFilter, opts.limit)
 	q.scopeKey = q.cacheKey
@@ -283,6 +294,7 @@ func (a *app) prepareGitLabInbox(ctx context.Context, q *inboxQuery) error {
 			return err
 		}
 		a.errf("warning: ignoring GitLab acknowledgments: %v\n", err)
+		q.warnings = append(q.warnings, ackStateUnavailable)
 		return nil
 	}
 
@@ -317,16 +329,21 @@ func (a *app) readInbox(ctx context.Context, q inboxQuery, tr i18n.Bundle) (resu
 	if code != 0 {
 		return fetched, code
 	}
+	fetched.warnings = q.warnings
 	prs := a.applyInboxPRFilters(fetched.prs, q.inboxOptions)
 	var acks map[string]triage.AckInfo
 	if !q.noAcks && q.dir != "" {
+		var ok bool
 		if q.gitlab != nil {
-			fetched.ackState = a.loadGitLabAckState(q.dir, false)
-			acks = a.gitlabInboxAcks(ctx, q, prs, &fetched.ackState)
+			fetched.ackState, ok = a.loadGitLabAckState(q.dir, false)
+			acks = a.gitlabInboxAcks(ctx, q, prs, &fetched)
 		} else {
-			fetched.ackState = a.loadAckState(q.dir)
+			fetched.ackState, ok = a.loadAckState(q.dir)
 			a.pruneStaleAcks(q, fetched)
 			acks = activeAckInfoMap(fetched.ackState, a.now().UTC())
+		}
+		if !ok {
+			fetched.warn(ackStateUnavailable)
 		}
 	}
 	fetched.triaged = triage.TriageAllForRoleWithAckInfo(q.role, prs, fetched.viewer, q.filter, acks)
@@ -383,6 +400,13 @@ type inboxFetchResult struct {
 	triaged   []triage.TriagedPR
 	ackState  config.State
 	delta     triage.InboxDelta
+	warnings  []string
+}
+
+func (r *inboxFetchResult) warn(code string) {
+	if !slices.Contains(r.warnings, code) {
+		r.warnings = append(r.warnings, code)
+	}
 }
 
 // GitHub CI and batch flake acknowledgments also read the raw author inbox.
@@ -461,13 +485,13 @@ func (a *app) listInbox(
 	return inboxFetchResult{viewer: viewer, prs: prs}, 0
 }
 
-func (a *app) loadAckState(dir string) config.State {
+func (a *app) loadAckState(dir string) (config.State, bool) {
 	st, err := config.LoadState(dir)
 	if err != nil {
 		a.errf("warning: could not load local ack state: %v\n", err)
-		return config.State{}
+		return config.State{}, false
 	}
-	return st
+	return st, true
 }
 
 func (a *app) pruneStaleAcks(q inboxQuery, fetched inboxFetchResult) {

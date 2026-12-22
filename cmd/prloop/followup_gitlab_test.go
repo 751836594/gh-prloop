@@ -105,6 +105,25 @@ func TestGitLabAccountAndHostIsolation(t *testing.T) {
 	assertContainsAll(t, h.followUp(t, "ack", "--list"), "private")
 }
 
+func TestGitLabCompactUnavailableAcks(t *testing.T) {
+	dir := t.TempDir()
+	h, svc := gitLabFollowUp(t, dir)
+	h.followUp(t, "ack", "g/p!1")
+	svc.identityErr = errors.New("identity unavailable")
+	h.checkCompactWarning(t, "ack_state_unavailable", "ignoring GitLab acknowledgments")
+	svc.identityErr = nil
+	ciDir := gitLabAckCITestDir(t, dir)
+	if err := os.MkdirAll(ciDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{ciDir, filepath.Dir(ciDir)} {
+		if err := os.WriteFile(filepath.Join(path, "state.json"), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		h.checkCompactWarning(t, "ack_state_unavailable", "could not load local ack state")
+	}
+}
+
 func TestGitLabAckBatchAndCurrentMR(t *testing.T) {
 	dir := testFetchRemotes(t,
 		[]string{"remote", "add", "origin", "git@alias.test:me/fork.git"},

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -44,7 +46,7 @@ func TestInboxCompactScope(t *testing.T) {
 	res := h.compactInbox(t, opts...)
 	wantScope := inboxScope{
 		Source: "authored_open", Role: "author", Match: "ORG/A", Fetched: 6, Limit: 6,
-		Returned: 2, NoDrafts: true, Buckets: allBucketsOrdered[:4],
+		Matched: 3, Returned: 2, NoDrafts: true, RepoExclusions: true, Buckets: allBucketsOrdered[:4],
 	}
 	if res.Platform != "github" || res.Host != "github.com" || res.Viewer != "me" || !reflect.DeepEqual(res.CheckedScope, wantScope) {
 		t.Fatalf("unexpected source or scope: %+v %+v", res.summarySource, res.CheckedScope)
@@ -58,15 +60,62 @@ func TestInboxCompactScope(t *testing.T) {
 		t.Fatalf("incorrect counts or default selection: %+v", res)
 	}
 	selected := h.compactInbox(t, append(opts, "--all", "--bucket=approved")...)
-	if !maps.Equal(selected.BucketCounts, want) || len(selected.Items) != 1 || selected.Items[0].Ref != "org/a#1" {
+	if selected.CheckedScope.Matched != wantScope.Matched || !maps.Equal(selected.BucketCounts, want) ||
+		len(selected.Items) != 1 || selected.Items[0].Ref != "org/a#1" {
 		t.Fatalf("bucket selection changed counts: %+v", selected)
 	}
 	if stale := h.compactInbox(t, append(opts, "--stale=1d")...); len(stale.Items) != 3 {
 		t.Errorf("--stale should show all buckets by default: %+v", stale.CheckedScope)
 	}
-	empty := h.compactInbox(t, "--match=missing")
-	if empty.CheckedScope.Returned != 0 || len(empty.BucketCounts) != 7 || empty.BucketCounts["APPROVED"] != 0 {
+}
+
+func TestInboxCompactEmptyMatch(t *testing.T) {
+	h := newTestHarness(&fakeService{viewer: "me", openPRs: []review.Change{{Repo: "org/a", Number: 1}}}, nil)
+	empty := h.compactInbox(t, "--match=missing", "--exclude-repo= , ", "--ignore-bots= , ")
+	out := h.stdout.String()
+	if empty.CheckedScope.Fetched != 1 || empty.CheckedScope.Returned != 0 || !strings.Contains(out, `"matched":0`) ||
+		len(empty.BucketCounts) != 7 || empty.BucketCounts["APPROVED"] != 0 {
 		t.Errorf("empty selection: %+v", empty)
+	}
+	if strings.Contains(out, `"repoExclusions"`) || strings.Contains(out, `"customBotFilter"`) {
+		t.Errorf("blank filters reported as active: %+v", empty.CheckedScope)
+	}
+}
+
+func TestInboxCompactCustomFilters(t *testing.T) {
+	at := time.Unix(100, 0).UTC()
+	dir := t.TempDir()
+	cfg := config.Config{IgnoreRepos: []string{"org/config-excluded"}, IgnoreBots: []string{"configured-reviewer"}}
+	if err := config.SaveConfig(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	svc := &fakeService{viewer: "me", openPRs: []review.Change{
+		{Repo: "org/config-excluded", Number: 1},
+		{Repo: "vendor/p", Number: 2},
+		{Repo: "org/p", Number: 3, Comments: []review.Comment{
+			{Author: &review.Author{Login: "configured-reviewer"}, CreatedAt: at, Body: "configured automation"},
+			{Author: &review.Author{Login: "flag-reviewer"}, CreatedAt: at.Add(time.Second), Body: "flag automation"},
+		}},
+	}}
+	h := newTestHarness(svc, nil)
+	h.app.configDir = func() (string, error) { return dir, nil }
+	opts := []string{"--all", "--exclude-repo=vendor/*", "--ignore-bots=flag-reviewer"}
+	res := h.compactInbox(t, opts...)
+	scope := res.CheckedScope
+	if scope.Fetched != 3 || scope.Matched != 1 || !scope.RepoExclusions || !scope.CustomBotFilter ||
+		len(res.Items) != 1 || res.Items[0].Ref != "org/p#3" || res.Items[0].LatestFeedback != nil {
+		t.Fatalf("config and CLI filters: %+v", res)
+	}
+	for _, ignored := range []string{"org/config-excluded", "vendor/", "configured-reviewer", "flag-reviewer"} {
+		if strings.Contains(h.stdout.String(), ignored) {
+			t.Errorf("compact JSON contains ignored value %q", ignored)
+		}
+	}
+	res = h.compactInbox(t, append(opts, "--include-bots")...)
+	scope = res.CheckedScope
+	if scope.Matched != 1 || !scope.RepoExclusions || !scope.IncludeBots ||
+		strings.Contains(h.stdout.String(), `"customBotFilter"`) || len(res.Items) != 1 || res.Items[0].FeedbackCount != 2 {
+		t.Fatalf("include-bots should disable custom bot filtering: %+v", res)
 	}
 }
 
@@ -100,10 +149,17 @@ func TestInboxCompactGitLabAuthor(t *testing.T) {
 	if svc.listCalls != 1 || svc.reviewCalls != 0 || svc.identityCalls != 0 {
 		t.Error("compact inbox used additional requests")
 	}
+	svc.openPRs[0].ReviewThreads = []review.Thread{{
+		Path: "test.go", DiffSide: "old", IsOutdated: true,
+		Comments: []review.Comment{{Author: &review.Author{Login: "dev"}, CreatedAt: time.Unix(100, 0), Body: "Check this"}},
+	}}
 	cached := h.compactInbox(t, "--cache=1h")
 	again := h.compactInbox(t, "--cache=1h", "--match=SUB/P!7")
 	if !again.CheckedScope.FromCache || svc.listCalls != 2 || len(again.Items) != 1 || again.Items[0].Ref != cached.Items[0].Ref {
-		t.Errorf("lost GitLab reference in cache: %+v", again)
+		t.Fatalf("lost GitLab reference in cache: %+v", again)
+	}
+	if e := again.Items[0].LatestFeedback; e == nil || e.DiffSide != "old" || e.Outdated == nil || !*e.Outdated {
+		t.Errorf("lost inline feedback position in cache: %+v", e)
 	}
 }
 
@@ -140,15 +196,26 @@ func TestInboxCompactReviewEvidence(t *testing.T) {
 	at := time.Unix(100, 0).UTC()
 	dev := &review.Author{Login: "dev"}
 	pr := review.Change{Repo: "org/p", Number: 1, Author: "me", State: "OPEN"}
-	pr.Reviews = []review.Review{{Author: dev, State: "CHANGES_REQUESTED", SubmittedAt: at, Body: "Please update"}}
-	reply := at.Add(time.Minute)
-	pr.Comments = []review.Comment{{Author: &review.Author{Login: "me"}, CreatedAt: reply, Body: "Updated"}}
+	pr.Reviews = []review.Review{{Author: dev, State: "CHANGES_REQUESTED", SubmittedAt: at, Body: strings.Repeat("x", 241)}}
 	svc := &fakeService{viewer: "me", openPRs: []review.Change{pr}}
 	h := newTestHarness(svc, nil)
 	got := h.compactInbox(t, "--all").Items[0]
+	if got.FeedbackCount != 1 || got.LatestFeedback == nil || !got.LatestFeedback.Truncated {
+		t.Fatalf("single long review should count as one: %+v", got)
+	}
+	pr.Comments = []review.Comment{{Author: &review.Author{Login: "qa"}, CreatedAt: at.Add(time.Second), Body: "Update the tests"}}
+	svc.openPRs[0] = pr
+	got = h.compactInbox(t, "--all").Items[0]
+	if got.FeedbackCount != 2 || got.LatestFeedback == nil || got.LatestFeedback.Truncated || got.LatestFeedback.Excerpt != "Update the tests" {
+		t.Fatalf("independent feedback should count separately: %+v", got)
+	}
+	reply := at.Add(time.Minute)
+	pr.Comments = append(pr.Comments, review.Comment{Author: &review.Author{Login: "me"}, CreatedAt: reply, Body: "Updated"})
+	svc.openPRs[0] = pr
+	got = h.compactInbox(t, "--all").Items[0]
 	if got.ChangesRequestedAt == nil || !got.ChangesRequestedAt.Equal(at) ||
 		got.AuthorCommentAt == nil || !got.AuthorCommentAt.Equal(reply) ||
-		got.NextAction != "wait_for_review" || got.LatestFeedback != nil {
+		got.NextAction != "wait_for_review" || got.LatestFeedback != nil || strings.Contains(h.stdout.String(), `"feedbackCount"`) {
 		t.Fatalf("wrong evidence after reply: %+v", got)
 	}
 	pr.Reviews = append(pr.Reviews, review.Review{Author: dev, State: "APPROVED", SubmittedAt: reply.Add(time.Minute)})
@@ -175,6 +242,45 @@ func TestInboxSummaryFlagErrors(t *testing.T) {
 			t.Errorf("%v: exit %d, stderr %q", flags, code, h.stderr.String())
 		}
 	}
+}
+
+func (h testHarness) checkCompactWarning(t *testing.T, warning, stderr string, flags ...string) inboxSummary {
+	t.Helper()
+	h.stdout.Reset()
+	h.stderr.Reset()
+	args := append([]string{"inbox", "--json", "--compact"}, flags...)
+	if code := h.app.run(context.Background(), args); code != 0 || !strings.Contains(h.stderr.String(), stderr) {
+		t.Fatalf("expected successful inbox with %q warning, got exit %d: %s", stderr, code, h.stderr)
+	}
+	var res inboxSummary
+	if err := json.Unmarshal(h.stdout.Bytes(), &res); err != nil || !slices.Equal(res.Warnings, []string{warning}) {
+		t.Fatalf("want warning %q, got %v: %v", warning, res.Warnings, err)
+	}
+	return res
+}
+
+func TestInboxCompactUnavailableState(t *testing.T) {
+	h := newTestHarness(&fakeService{viewer: "me", openPRs: []review.Change{{
+		Repo: "org/p", Number: 1, Comments: []review.Comment{{
+			Author: &review.Author{Login: "dev"}, CreatedAt: time.Unix(100, 0), Body: "check this",
+		}},
+	}}}, nil)
+	dir := t.TempDir()
+	h.app.configDir = func() (string, error) { return dir, nil }
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := h.checkCompactWarning(t, "ack_state_unavailable", "could not load local ack state")
+	if len(res.Items) != 1 || res.Items[0].LatestFeedback == nil {
+		t.Fatal("failed ACK read hid feedback")
+	}
+	if got := h.compactInbox(t, "--no-acks"); len(got.Warnings) != 0 {
+		t.Fatalf("explicit --no-acks reported a failed read: %v", got.Warnings)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.checkCompactWarning(t, "config_unavailable", "could not load config.json", "--platform=github", "--no-acks")
 }
 
 func inboxQueue135() []review.Change {

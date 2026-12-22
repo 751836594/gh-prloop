@@ -72,9 +72,11 @@ gh prloop inbox --no-acks                         # Temporarily ignore local ack
 gh prloop inbox --ignore-bots custom-ci-bot       # Ignore additional bot accounts (or --include-bots to disable bot filtering)
 ```
 
-For GitHub and GitLab, start with `--json --compact` (also `--format json --compact`). Check `platform`, `host`, `viewer`, `checkedScope`, `limitations`, and `warnings`. In schema version 1, `bucketCounts` covers all seven buckets after local filtering. Use it for totals without fetching the full array from plain `--json`.
+For GitHub and GitLab, start with `--json --compact` (also `--format json --compact`). Check `platform`, `host`, `viewer`, and `limitations`. In schema version 1, `checkedScope` counts entries fetched (`fetched`), kept after local scope filters (`matched`), and shown (`returned`). `repoExclusions` and `customBotFilter` are true when their rules are active. The lists stay local. Use `bucketCounts` for all seven totals before bucket selection.
 
-`items` defaults to `ACTION_REQUIRED`, `CONFLICTING`, `CI_FAILED`, and `APPROVED_CI_FAIL`. Use `--bucket` to narrow the list. Check `latestFeedback` and its `truncated` flag before inferring what a reviewer wants. Use `status --timeline` if you need more context.
+`items` defaults to `ACTION_REQUIRED`, `CONFLICTING`, `CI_FAILED`, and `APPROVED_CI_FAIL`. Use `--bucket` to narrow the list. `feedbackCount` counts unaddressed feedback and is omitted at zero. `latestFeedback` shows one excerpt. Its `truncated` flag applies only to the text. For multiple entries, check `status --timeline` or `pack` before judging whether all feedback is resolved.
+
+For inline feedback, check `outdated` and, when available, `diffSide` (`old` or `new`). Verify old or outdated lines against the current diff. Check `warnings` for unreadable configuration (`config_unavailable`), unavailable acknowledgments (`ack_state_unavailable`), or an unverified CI acknowledgment (`ci_ack_unverified`).
 
 To find an open change, add `--all --match <text>`. This matches project paths, references, titles, or source branches case-insensitively within the fetched `--limit`. Keep all plausible candidates. Neither `--compact` nor `--match` works with `--changes`.
 

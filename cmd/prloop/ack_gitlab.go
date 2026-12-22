@@ -86,11 +86,11 @@ func gitlabAckDir(account string, ci bool) (string, error) {
 	return dir, nil
 }
 
-func (a *app) loadGitLabAckState(account string, ci bool) config.State {
+func (a *app) loadGitLabAckState(account string, ci bool) (config.State, bool) {
 	dir, err := gitlabAckDir(account, ci)
 	if err != nil {
 		a.errf("warning: ignoring GitLab acknowledgments: %v\n", err)
-		return config.State{}
+		return config.State{}, false
 	}
 	return a.loadAckState(dir)
 }

@@ -15,7 +15,7 @@ func (t *TriagedPR) NextAction(timeline bool) string {
 		return "none"
 	case t.PR.Mergeable == "CONFLICTING":
 		return "resolve_conflicts"
-	case !t.CIAckedLocally && isCIFailed(t.PR, t.FailingChecks):
+	case !t.CISnoozed() && isCIFailed(t.PR, t.FailingChecks):
 		return "inspect_ci"
 	case timeline && t.Bucket == BucketAwaitingReReview && t.followedUpOnRequest():
 		return "wait_for_review"
@@ -75,6 +75,7 @@ type ProgressEvent struct {
 	URL       string    `json:"url,omitempty"`
 	Path      string    `json:"path,omitempty"`
 	Line      *int      `json:"line,omitempty"`
+	DiffSide  string    `json:"diffSide,omitempty"` // Set only by LatestFeedback.
 	Resolved  *bool     `json:"resolved,omitempty"`
 	Outdated  *bool     `json:"outdated,omitempty"`
 	Excerpt   string    `json:"excerpt,omitempty"`
@@ -202,6 +203,7 @@ func (t *TriagedPR) LatestFeedback() *ProgressEvent {
 	case "review:CHANGES_REQUESTED":
 		e.Kind, e.State = "review", "CHANGES_REQUESTED"
 	case "thread":
+		e.DiffSide, e.Outdated = f.DiffSide, &f.rawOutdated
 		if f.Line > 0 {
 			e.Line = &f.Line
 		}

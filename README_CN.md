@@ -144,10 +144,13 @@ gh prloop inbox --all --json --compact --match 'retry-backoff'
 在 GitHub 和 GitLab 上，`--compact` 搭配 `--json` 或 `--format json` 会输出单行 JSON 对象。单独使用 `--json` 仍返回完整的明细数组。
 
 - `schemaVersion` 为 `1`。`platform`、`host` 和 `viewer` 标识当前收件箱。
-- `checkedScope` 记录角色、筛选条件、本地筛选前获取的条目数（`fetched`）和实际展示的条目数（`returned`）。
+- `checkedScope` 记录角色、筛选条件、获取的条目数（`fetched`）、本地范围筛选后剩余的条目数（`matched`）和最终展示的条目数（`returned`）。`repoExclusions` 和 `customBotFilter` 为 `true` 时表示对应规则生效，具体名单留在本地。
 - `bucketCounts` 在本地筛选后、选择展示分组前统计全部七个分组。
-- `items` 沿用文本视图的规则，默认显示 `ACTION_REQUIRED`、`CONFLICTING`、`CI_FAILED` 和 `APPROVED_CI_FAIL`。可用 `--all` 展示全部分组，或用 `--bucket` 指定分组。每项包含关键状态，按需附上可用的失败检查名和最近一条相关反馈的原文摘录（`latestFeedback`）。
+- `items` 沿用文本视图的规则，默认显示 `ACTION_REQUIRED`、`CONFLICTING`、`CI_FAILED` 和 `APPROVED_CI_FAIL`。可用 `--all` 展示全部分组，或用 `--bucket` 指定分组。每项包含关键状态，并附上可用的失败检查名。
+- `feedbackCount` 统计仍未处理的反馈数，为零时省略。`latestFeedback` 只摘录最近一条，其中 `truncated` 只表示正文被截断。有多条反馈时，可用 `status --timeline` 或 `pack` 查看上下文。
+- 行内反馈包含 `outdated`，能确定所在侧时还会给出 `diffSide`（`old` 或 `new`）。处理旧侧或已过期的反馈前，先核对当前 diff。
 - `limitations` 说明查询范围的限制。评审人收件箱只覆盖当前收到的评审请求，无法列出所有历史评审。
+- `warnings` 提示配置读取失败（`config_unavailable`）、本地确认记录不可用（`ack_state_unavailable`）或 CI 确认记录未能核实（`ci_ack_unverified`）。
 
 所有收件箱格式都支持 `--match <text>`。它在 `--limit` 取回的条目中按项目路径、完整引用、标题或来源分支匹配子串，不区分大小写。加上 `--all` 可跨分组查找。`--match` 和 `--compact` 均不能与 `--changes` 同用。
 

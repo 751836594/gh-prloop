@@ -86,8 +86,10 @@ func (a *app) scanGitLabCI(ctx context.Context, q inboxQuery, buckets map[triage
 	var feedback, snoozed map[string]triage.AckInfo
 	if ciDir != "" {
 		now := a.now().UTC()
-		feedback = activeAckInfoMap(a.loadGitLabAckState(q.dir, false), now)
-		snoozed = activeAckInfoMap(a.loadAckState(ciDir), now)
+		state, _ := a.loadGitLabAckState(q.dir, false)
+		ci, _ := a.loadAckState(ciDir)
+		feedback = activeAckInfoMap(state, now)
+		snoozed = activeAckInfoMap(ci, now)
 	}
 	prs := a.applyInboxPRFilters(fetched.prs, q.inboxOptions)
 	items := triage.TriageAllForRoleWithAckInfo(q.role, prs, fetched.viewer, q.filter, feedback)
@@ -215,10 +217,15 @@ func gitlabCheckKeys(checks []review.Check) []string {
 
 // Only compare live job IDs for active snoozes on this commit. Never advance
 // the ordinary feedback cutoff when a user acknowledges a pipeline failure.
-func (a *app) gitlabInboxAcks(ctx context.Context, q inboxQuery, prs []review.Change, state *config.State) map[string]triage.AckInfo {
+func (a *app) gitlabInboxAcks(ctx context.Context, q inboxQuery, prs []review.Change, fetched *inboxFetchResult) map[string]triage.AckInfo {
 	now := a.now().UTC()
+	state := &fetched.ackState
 	feedback := activeAckInfoMap(*state, now)
-	ci := a.loadGitLabAckState(q.dir, true)
+	ci, ok := a.loadGitLabAckState(q.dir, true)
+	if !ok {
+		fetched.warn(ackStateUnavailable)
+		return feedback
+	}
 	snoozed := activeAckInfoMap(ci, now)
 	if len(snoozed) == 0 {
 		return feedback
@@ -236,6 +243,7 @@ func (a *app) gitlabInboxAcks(ctx context.Context, q inboxQuery, prs []review.Ch
 	for i, snap := range snaps {
 		if snap.err != nil {
 			a.errf("warning: cannot verify CI acknowledgment for %s: %v\n", snap.PR, snap.err)
+			fetched.warn("ci_ack_unverified")
 			continue
 		}
 		key := prs[i].Key()

@@ -302,6 +302,48 @@ func TestInboxLatestFeedback(t *testing.T) {
 	}
 }
 
+func TestInboxLatestFeedbackThreadPosition(t *testing.T) {
+	for _, tc := range []struct {
+		name, platform, side string
+		outdated             bool
+		fullOutdated         bool
+	}{
+		{name: "current new side", platform: review.GitLab, side: "new"},
+		{name: "current old side", platform: review.GitLab, side: "old"},
+		{name: "outdated new side", platform: review.GitLab, side: "new", outdated: true, fullOutdated: true},
+		{name: "current without side"},
+		{name: "outdated without side", outdated: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			line := 23
+			pr := review.Change{
+				Platform: tc.platform,
+				Author:   "alice",
+				ReviewThreads: []review.Thread{{
+					Path: "test.go", Line: &line, DiffSide: tc.side, IsOutdated: tc.outdated,
+					Comments: []review.Comment{{
+						Author: &review.Author{Login: "dev"}, CreatedAt: time.Unix(100, 0).UTC(), Body: "Check this line.",
+					}},
+				}},
+			}
+			got := Classify(pr, pr.Author, nil)
+			if pending := got.UnaddressedFeedback; len(pending) != 1 || pending[0].DiffSide != tc.side || pending[0].Outdated != tc.fullOutdated {
+				t.Fatalf("full feedback changed: %+v", pending)
+			}
+			events, _ := FeedbackTimeline(&got, nil)
+			if len(events) != 1 || events[0].DiffSide != "" || events[0].Outdated == nil || *events[0].Outdated != tc.outdated {
+				t.Fatalf("timeline feedback changed: %+v", events)
+			}
+			// The compact projection only needs the already-classified event.
+			got.PR.ReviewThreads = nil
+			e := got.LatestFeedback()
+			if e == nil || e.DiffSide != tc.side || e.Outdated == nil || *e.Outdated != tc.outdated {
+				t.Fatalf("wrong compact position: %+v", e)
+			}
+		})
+	}
+}
+
 func TestReviewerInboxAction(t *testing.T) {
 	for _, tc := range []struct {
 		bucket      Bucket
