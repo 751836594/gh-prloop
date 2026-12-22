@@ -3,11 +3,13 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/751836594/gh-prloop/internal/review"
 )
@@ -105,6 +107,7 @@ const prListFields = `
 const openPRsQuery = `
 query($cursor: String, $pageSize: Int!) {
   viewer {
+    databaseId
     login
     pullRequests(states: [OPEN], first: $pageSize, after: $cursor, orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
@@ -116,7 +119,7 @@ query($cursor: String, $pageSize: Int!) {
 
 const repoOpenPRsQuery = `
 query($q: String!, $cursor: String, $pageSize: Int!) {
-  viewer { login }
+  viewer { databaseId login }
   search(query: $q, type: ISSUE, first: $pageSize, after: $cursor) {
     pageInfo { hasNextPage endCursor }
     nodes {
@@ -583,10 +586,10 @@ func (c *Client) ListOpenPRs(
 	repoFilter string,
 	limit int,
 	onProgress func(loaded int),
-) (string, []review.Change, error) {
+) (review.Viewer, []review.Change, error) {
 	repos, err := parseRepoFilters(repoFilter)
 	if err != nil {
-		return "", nil, err
+		return review.Viewer{}, nil, err
 	}
 	pageSize := defaultOpenPRsPageSize
 	if limit > 0 && limit < pageSize {
@@ -605,10 +608,10 @@ func (c *Client) ListReviewRequestedPRs(
 	repoFilter string,
 	limit int,
 	onProgress func(loaded int),
-) (string, []review.Change, error) {
+) (review.Viewer, []review.Change, error) {
 	repos, err := parseRepoFilters(repoFilter)
 	if err != nil {
-		return "", nil, err
+		return review.Viewer{}, nil, err
 	}
 	pageSize := defaultOpenPRsPageSize
 	if limit > 0 && limit < pageSize {
@@ -649,11 +652,11 @@ func (c *Client) listAllOpenPRs(
 	ctx context.Context,
 	limit, pageSize int,
 	onProgress func(loaded int),
-) (string, []review.Change, error) {
+) (review.Viewer, []review.Change, error) {
 	var (
-		viewerLogin string
-		prs         []review.Change
-		cursor      *string
+		viewer review.Viewer
+		prs    []review.Change
+		cursor *string
 	)
 	for {
 		vars := map[string]any{"pageSize": pageSize}
@@ -662,7 +665,7 @@ func (c *Client) listAllOpenPRs(
 		}
 		var resp struct {
 			Viewer struct {
-				Login        string `json:"login"`
+				review.Viewer
 				PullRequests struct {
 					PageInfo struct {
 						HasNextPage bool   `json:"hasNextPage"`
@@ -673,14 +676,17 @@ func (c *Client) listAllOpenPRs(
 			} `json:"viewer"`
 		}
 		if err := c.DoGraphQL(ctx, openPRsQuery, vars, &resp); err != nil {
-			return "", nil, err
+			return review.Viewer{}, nil, err
 		}
-		viewerLogin = resp.Viewer.Login
+		if err := checkPRPageViewer(viewer, resp.Viewer.Viewer); err != nil {
+			return review.Viewer{}, nil, err
+		}
+		viewer = resp.Viewer.Viewer
 		for _, node := range resp.Viewer.PullRequests.Nodes {
-			prs = append(prs, convertPRNode(node, viewerLogin))
+			prs = append(prs, convertPRNode(node, viewer.Login))
 			if limit > 0 && len(prs) >= limit {
 				notifyProgress(onProgress, len(prs))
-				return viewerLogin, prs, nil
+				return viewer, prs, nil
 			}
 		}
 		notifyProgress(onProgress, len(prs))
@@ -690,7 +696,7 @@ func (c *Client) listAllOpenPRs(
 		end := resp.Viewer.PullRequests.PageInfo.EndCursor
 		cursor = &end
 	}
-	return viewerLogin, prs, nil
+	return viewer, prs, nil
 }
 
 func (c *Client) listRepoOpenPRs(
@@ -698,7 +704,7 @@ func (c *Client) listRepoOpenPRs(
 	repos []string,
 	limit, pageSize int,
 	onProgress func(loaded int),
-) (string, []review.Change, error) {
+) (review.Viewer, []review.Change, error) {
 	searchQuery := "is:pr is:open author:@me sort:updated-desc repo:" + strings.Join(repos, " repo:")
 	return c.listSearchOpenPRs(ctx, searchQuery, true, limit, pageSize, onProgress)
 }
@@ -709,11 +715,11 @@ func (c *Client) listSearchOpenPRs(
 	defaultViewerAsAuthor bool,
 	limit, pageSize int,
 	onProgress func(loaded int),
-) (string, []review.Change, error) {
+) (review.Viewer, []review.Change, error) {
 	var (
-		viewerLogin string
-		prs         []review.Change
-		cursor      *string
+		viewer review.Viewer
+		prs    []review.Change
+		cursor *string
 	)
 	for {
 		vars := map[string]any{"q": searchQuery, "pageSize": pageSize}
@@ -721,9 +727,7 @@ func (c *Client) listSearchOpenPRs(
 			vars["cursor"] = *cursor
 		}
 		var resp struct {
-			Viewer struct {
-				Login string `json:"login"`
-			} `json:"viewer"`
+			Viewer review.Viewer `json:"viewer"`
 			Search struct {
 				PageInfo struct {
 					HasNextPage bool   `json:"hasNextPage"`
@@ -733,12 +737,15 @@ func (c *Client) listSearchOpenPRs(
 			} `json:"search"`
 		}
 		if err := c.DoGraphQL(ctx, repoOpenPRsQuery, vars, &resp); err != nil {
-			return "", nil, err
+			return review.Viewer{}, nil, err
 		}
-		viewerLogin = resp.Viewer.Login
+		if err := checkPRPageViewer(viewer, resp.Viewer); err != nil {
+			return review.Viewer{}, nil, err
+		}
+		viewer = resp.Viewer
 		fallbackAuthor := ""
 		if defaultViewerAsAuthor {
-			fallbackAuthor = viewerLogin
+			fallbackAuthor = viewer.Login
 		}
 		for _, node := range resp.Search.Nodes {
 			if node.Number == 0 {
@@ -747,7 +754,7 @@ func (c *Client) listSearchOpenPRs(
 			prs = append(prs, convertPRNode(node, fallbackAuthor))
 			if limit > 0 && len(prs) >= limit {
 				notifyProgress(onProgress, len(prs))
-				return viewerLogin, prs, nil
+				return viewer, prs, nil
 			}
 		}
 		notifyProgress(onProgress, len(prs))
@@ -757,7 +764,17 @@ func (c *Client) listSearchOpenPRs(
 		end := resp.Search.PageInfo.EndCursor
 		cursor = &end
 	}
-	return viewerLogin, prs, nil
+	return viewer, prs, nil
+}
+
+func checkPRPageViewer(previous, page review.Viewer) error {
+	if err := validateViewer(page); err != nil {
+		return err
+	}
+	if previous.ID != 0 && previous != page {
+		return errors.New("GitHub viewer changed during pull request pagination")
+	}
+	return nil
 }
 
 func notifyProgress(fn func(loaded int), loaded int) {
@@ -882,9 +899,32 @@ func (c *Client) GetUserStats(ctx context.Context) (UserStats, error) {
 	}, nil
 }
 
+const currentUserQuery = `query { viewer { databaseId login } }`
+
+// CurrentUser returns the authenticated GitHub user's numeric ID and login.
+func (c *Client) CurrentUser(ctx context.Context) (id int64, login string, err error) {
+	var resp struct {
+		Viewer review.Viewer `json:"viewer"`
+	}
+	if err := c.DoGraphQL(ctx, currentUserQuery, nil, &resp); err != nil {
+		return 0, "", err
+	}
+	if err := validateViewer(resp.Viewer); err != nil {
+		return 0, "", err
+	}
+	return resp.Viewer.ID, resp.Viewer.Login, nil
+}
+
+func validateViewer(viewer review.Viewer) error {
+	if viewer.ID <= 0 || viewer.Login == "" || strings.ContainsFunc(viewer.Login, unicode.IsSpace) {
+		return errors.New("cannot identify the current GitHub user")
+	}
+	return nil
+}
+
 const doctorHealthQuery = `
 query {
-  viewer { login }
+  viewer { databaseId login }
   rateLimit {
     limit
     remaining
@@ -896,9 +936,7 @@ query {
 // CheckHealth verifies GitHub GraphQL connectivity and retrieves GraphQL and REST rate limits.
 func (c *Client) CheckHealth(ctx context.Context) (APIHealth, error) {
 	var gqlResp struct {
-		Viewer struct {
-			Login string `json:"login"`
-		} `json:"viewer"`
+		Viewer    review.Viewer `json:"viewer"`
 		RateLimit struct {
 			Limit     int       `json:"limit"`
 			Remaining int       `json:"remaining"`
@@ -908,8 +946,12 @@ func (c *Client) CheckHealth(ctx context.Context) (APIHealth, error) {
 	if err := c.DoGraphQL(ctx, doctorHealthQuery, nil, &gqlResp); err != nil {
 		return APIHealth{}, err
 	}
+	if err := validateViewer(gqlResp.Viewer); err != nil {
+		return APIHealth{}, err
+	}
 	health := APIHealth{
-		Viewer: gqlResp.Viewer.Login,
+		Viewer:   gqlResp.Viewer.Login,
+		ViewerID: gqlResp.Viewer.ID,
 		GraphQL: RateLimitBucket{
 			Limit:     gqlResp.RateLimit.Limit,
 			Remaining: gqlResp.RateLimit.Remaining,

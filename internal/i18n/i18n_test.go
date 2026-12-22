@@ -214,7 +214,7 @@ func TestSubcommandHelpSpecs(t *testing.T) {
 	wantByCommand := map[string][]string{
 		"inbox": {"--platform <github|gitlab|auto>", "gh prloop --platform gitlab", "inbox --platform gitlab --role reviewer", "inbox --platform github --changes", "inbox --platform gitlab --changes", "--no-acks"},
 		"pack":  {"--platform <github|gitlab|auto>", "pack --platform gitlab", "pack --role reviewer 'group/subgroup/project!123'"},
-		"ack":   {"--platform <github|gitlab|auto>", "ack --platform gitlab 'group/subgroup/project!123'", "--ci", "--all-flakes"},
+		"ack":   {"--platform <github|gitlab|auto>", "ack --platform gitlab 'group/subgroup/project!123'", "--ci", "--all-flakes", "\n  --import-legacy ", "ack --platform github --import-legacy --dry-run"},
 		"watch": {"--platform <github|gitlab|auto>", "watch --platform gitlab --repo group/subgroup/project"},
 	}
 	for _, b := range []Bundle{For(LangEN), For(LangZH)} {
@@ -250,6 +250,30 @@ func TestSubcommandHelpSpecs(t *testing.T) {
 		ack, _ := b.SubcommandHelp("ack")
 		if strings.Contains(ack, githubOnly) || !strings.Contains(ack, "ack --platform gitlab --ci --all-flakes") {
 			t.Errorf("%s ack help must describe GitLab CI snoozing", b.Lang)
+		}
+		for _, flag := range []string{"--dry-run", "--json"} {
+			_, desc, _ := strings.Cut(ack, "\n  "+flag+" ")
+			line, _, _ := strings.Cut(desc, "\n")
+			if !strings.Contains(line, "--all-flakes") || !strings.Contains(line, "--import-legacy") {
+				t.Errorf("%s ack %s help = %q, want --all-flakes and --import-legacy", b.Lang, flag, line)
+			}
+		}
+	}
+}
+
+func TestLegacyAckHint(t *testing.T) {
+	for _, tc := range []struct {
+		lang    Lang
+		confirm string
+	}{
+		{LangEN, "Confirm the old acknowledgments belong to the current GitHub account before removing --dry-run"},
+		{LangZH, "请先确认旧记录属于当前 GitHub 账号，再去掉 --dry-run"},
+	} {
+		hint := For(tc.lang).LegacyAckHint()
+		for _, want := range []string{"state.json", "gh prloop ack --platform github --import-legacy --dry-run", tc.confirm} {
+			if !strings.Contains(hint, want) {
+				t.Errorf("%s legacy ack hint = %q, missing %q", tc.lang, hint, want)
+			}
 		}
 	}
 }

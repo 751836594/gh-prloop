@@ -83,7 +83,7 @@ func TestAppInboxMarkdownExport(t *testing.T) {
 	dir := t.TempDir()
 	st := config.State{}
 	st.SetAckWithMeta(config.AckKey("org/acked", 8), t0.Add(2*time.Hour), "wait for weekend", time.Time{})
-	if err := config.SaveState(dir, st); err != nil {
+	if err := config.SaveState(testGitHubDir(t, dir), st); err != nil {
 		t.Fatalf("save state: %v", err)
 	}
 

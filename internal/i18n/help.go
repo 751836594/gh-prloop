@@ -261,8 +261,8 @@ var commandSpecs = []CommandSpec{
 	},
 	{
 		Name:      "ack",
-		SummaryEN: "Acknowledge non-blocking notes or snooze known CI flakes locally until new activity or expiry",
-		SummaryZH: "本地静默确认非阻塞维护者留言或已知 CI 波动，直到新动态/新提交/新失败或到期时自动唤醒",
+		SummaryEN: "Acknowledge non-blocking feedback or snooze CI flakes locally until new activity or expiry. GitHub requires online account verification",
+		SummaryZH: "本地确认非阻塞反馈或静默 CI 波动，直到有新动态或到期。使用 GitHub 时需在线核验当前账号",
 		UsageEN: []string{
 			"gh prloop ack [owner/repo#number|PR-URL ...] [flags]",
 			"gh prloop ack ['group/subgroup/project!number'|MR-URL ...] [flags]",
@@ -271,6 +271,7 @@ var commandSpecs = []CommandSpec{
 			"gh prloop ack --list [--json]",
 			"gh prloop ack --undo [PR-or-MR-reference ...]",
 			"gh prloop ack --clear",
+			"gh prloop ack --platform github --import-legacy [--dry-run] [--json]",
 		},
 		UsageZH: []string{
 			"gh prloop ack [owner/repo#编号|PR链接 ...] [参数]",
@@ -280,6 +281,7 @@ var commandSpecs = []CommandSpec{
 			"gh prloop ack --list [--json]",
 			"gh prloop ack --undo [PR 或 MR 引用 ...]",
 			"gh prloop ack --clear",
+			"gh prloop ack --platform github --import-legacy [--dry-run] [--json]",
 		},
 		Flags: []FlagSpec{
 			{
@@ -291,7 +293,8 @@ var commandSpecs = []CommandSpec{
 			},
 			{Name: "ci", IsBool: true, DescEN: "Snooze confirmed flakes for the current head. GitLab uses failed job IDs", DescZH: "静默当前提交已确认的偶发失败。GitLab 使用失败任务的 ID"},
 			{Name: "all-flakes", IsBool: true, DescEN: "Batch-snooze PRs or MRs whose failures are all LIKELY_EXTERNAL_OR_FLAKE (requires --ci)", DescZH: "批量静默所有失败项均为 LIKELY_EXTERNAL_OR_FLAKE 的 PR 或 MR（需配合 --ci）"},
-			{Name: "dry-run", IsBool: true, DescEN: "Preview which PRs or MRs --all-flakes would snooze", DescZH: "只读预览 --all-flakes 将静默的 PR 或 MR"},
+			{Name: "import-legacy", IsBool: true, DescEN: "Copy legacy state.json acknowledgments after confirming they belong to the current GitHub account", DescZH: "确认旧版 state.json 的记录属于当前 GitHub 账号后再导入"},
+			{Name: "dry-run", IsBool: true, DescEN: "Preview --all-flakes or --import-legacy without writing local state", DescZH: "预览 --all-flakes 或 --import-legacy，不写入本地状态"},
 			{Name: "repo", ValueHintEN: "path,...", DescEN: "Filter by repository or GitLab project path with --all-flakes (comma-separated)", DescZH: "配合 --all-flakes 按仓库或 GitLab 项目路径过滤，多个路径用逗号分隔"},
 			{Name: "limit", ValueHintEN: "n", DescEN: "Max open PRs or MRs to scan with --all-flakes (0 = all)", DescZH: "配合 --all-flakes 最多扫描的开放 PR 或 MR 数量（0 表示全部）"},
 			{Name: "note", ValueHintEN: "text", ValueHintZH: "备注文本", DescEN: "Optional local note explaining why this PR or MR is acknowledged", DescZH: "附带本地备忘说明（仅存本地）"},
@@ -300,7 +303,7 @@ var commandSpecs = []CommandSpec{
 			{Name: "list", IsBool: true, DescEN: "List local acknowledgments (with GitLab --ci, only CI records)", DescZH: "列出本地确认记录（在 GitLab 上加 --ci 仅列出 CI 记录）"},
 			{Name: "clear", IsBool: true, DescEN: "Clear local acknowledgments (with GitLab --ci, only CI records)", DescZH: "清空本地确认记录（在 GitLab 上加 --ci 仅清空 CI 记录）"},
 			{Name: "lang", ValueHintEN: "en|zh|auto", DescEN: "Output language (en, zh, auto)", DescZH: "输出语言（en、zh、auto）", Values: langValues},
-			{Name: "json", IsBool: true, DescEN: "Output machine-readable JSON (with --list or --all-flakes)", DescZH: "输出机器可读 JSON（配合 --list 或 --all-flakes 使用）"},
+			{Name: "json", IsBool: true, DescEN: "Output machine-readable JSON (with --list, --all-flakes, or --import-legacy)", DescZH: "输出机器可读 JSON（配合 --list、--all-flakes 或 --import-legacy 使用）"},
 			{Name: "no-color", IsBool: true, DescEN: "Disable ANSI color output", DescZH: "禁用 ANSI 彩色输出"},
 		},
 		ExamplesEN: []string{
@@ -309,6 +312,7 @@ var commandSpecs = []CommandSpec{
 			`gh prloop ack --ci --all-flakes --dry-run`,
 			"gh prloop ack --list",
 			"gh prloop ack --undo owner/repo#123",
+			legacyAckPreviewCommand,
 			"gh prloop ack --platform gitlab 'group/subgroup/project!123' --until 3d",
 			"gh prloop ack 'group/subgroup/project!123' --ci --until 7d",
 			"gh prloop ack --platform gitlab --ci --all-flakes --dry-run --json",
@@ -320,6 +324,7 @@ var commandSpecs = []CommandSpec{
 			`gh prloop ack --ci --all-flakes --dry-run --lang zh`,
 			"gh prloop ack --list --lang zh",
 			"gh prloop ack --undo owner/repo#123 --lang zh",
+			legacyAckPreviewCommand + " --lang zh",
 			"gh prloop ack --platform gitlab 'group/subgroup/project!123' --until 3d --lang zh",
 			"gh prloop ack 'group/subgroup/project!123' --ci --until 7d --lang zh",
 			"gh prloop ack --platform gitlab --ci --all-flakes --dry-run --json --lang zh",

@@ -157,7 +157,7 @@ func (a *app) runCI(ctx context.Context, args []string) int {
 }
 
 func (a *app) runGitHubCI(ctx context.Context, posArgs []string, opts ciOptions, botFilter *triage.BotFilter, tr i18n.Bundle) int {
-	svc, refs, code := a.resolveCIArgs(ctx, posArgs)
+	svc, refs, code := a.resolveGitHubRefs(ctx, posArgs, len(posArgs) == 0)
 	if code != 0 {
 		return code
 	}
@@ -177,32 +177,6 @@ func (a *app) runGitHubCI(ctx context.Context, posArgs []string, opts ciOptions,
 		return a.renderSingleCIResult(results[0], reruns, untouched, opts, tr)
 	}
 	return a.renderBatchCIResults(results, reruns, untouched, opts, tr)
-}
-
-func (a *app) resolveCIArgs(ctx context.Context, args []string) (svc githubService, refs []github.PRRef, exitCode int) {
-	if len(args) > 0 {
-		refs, code := a.parseUniquePRRefs(args)
-		if code != 0 {
-			return nil, nil, code
-		}
-		svc, err := a.service(ctx)
-		if err != nil {
-			a.errf("error: %v\n", err)
-			return nil, nil, 1
-		}
-		return svc, refs, 0
-	}
-	svc, err := a.service(ctx)
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return nil, nil, 1
-	}
-	ref, err := a.currentPR(ctx, svc)
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return nil, nil, 1
-	}
-	return svc, []github.PRRef{ref}, 0
 }
 
 // forEachCI bounds work across changes or jobs. Callers store results by index.

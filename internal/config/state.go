@@ -144,6 +144,9 @@ func SaveState(dir string, st State) error {
 	}
 	encoded = append(encoded, '\n')
 
+	if len(encoded) > maxStateFileSize {
+		return fmt.Errorf("state file exceeds %d bytes", maxStateFileSize)
+	}
 	return writeFileAtomic(filepath.Join(dir, stateFileName), encoded)
 }
 

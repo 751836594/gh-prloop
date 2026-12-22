@@ -13,6 +13,12 @@ import (
 // GitLab marks merge requests. The zero value preserves existing GitHub data.
 const GitLab = "gitlab"
 
+// Viewer identifies an inbox owner. GitLab resolves its numeric ID separately.
+type Viewer struct {
+	ID    int64  `json:"databaseId"`
+	Login string `json:"login"`
+}
+
 type Author struct {
 	Login    string `json:"login"`
 	TypeName string `json:"__typename"`

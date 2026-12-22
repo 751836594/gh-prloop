@@ -38,16 +38,16 @@ func buildVersion() string {
 
 // inboxReader is shared by the GitHub and GitLab inboxes.
 type inboxReader interface {
-	ListOpenPRs(ctx context.Context, repoFilter string, limit int, onProgress func(loaded int)) (string, []review.Change, error)
-	ListReviewRequestedPRs(ctx context.Context, repoFilter string, limit int, onProgress func(loaded int)) (string, []review.Change, error)
+	ListOpenPRs(ctx context.Context, repoFilter string, limit int, onProgress func(loaded int)) (review.Viewer, []review.Change, error)
+	ListReviewRequestedPRs(ctx context.Context, repoFilter string, limit int, onProgress func(loaded int)) (review.Viewer, []review.Change, error)
 }
 
-type gitlabUserReader interface {
+type userReader interface {
 	CurrentUser(context.Context) (int64, string, error)
 }
 
 type gitlabDoctorReader interface {
-	gitlabUserReader
+	userReader
 	AuthSource() string
 	CheckHealth(context.Context) error
 }
@@ -62,7 +62,7 @@ type gitlabCIReader interface {
 type gitlabInboxReader interface {
 	inboxReader
 	gitlabBranchFinder
-	gitlabUserReader
+	userReader
 	gitlabCIReader
 	CIChangedFiles(context.Context, gitlab.MRRef, string) ([]string, error)
 	MergeRequestState(context.Context, gitlab.MRRef) (string, error)
@@ -71,6 +71,8 @@ type gitlabInboxReader interface {
 // githubService is the consumer-side interface required by GitHub commands.
 type githubService interface {
 	inboxReader
+	userReader
+	Host() string
 	GetPullRequestStatus(context.Context, github.PRRef, bool) (string, github.PullRequest, error)
 	GetPullRequest(ctx context.Context, ref github.PRRef) (string, github.PullRequest, error)
 	FindOpenPRByBranch(ctx context.Context, owner, repo, branch, headRepo string) (github.PRRef, error)
@@ -469,6 +471,27 @@ func mergeBotLists(base, extra []string) []string {
 	out = append(out, base...)
 	out = append(out, extra...)
 	return out
+}
+
+func (a *app) resolveGitHubRefs(ctx context.Context, args []string, current bool) (svc githubService, refs []github.PRRef, exitCode int) {
+	refs, code := a.parseUniquePRRefs(args)
+	if code != 0 {
+		return nil, nil, code
+	}
+	svc, err := a.service(ctx)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return nil, nil, 1
+	}
+	if !current {
+		return svc, refs, 0
+	}
+	ref, err := a.currentPR(ctx, svc)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return nil, nil, 1
+	}
+	return svc, []github.PRRef{ref}, 0
 }
 
 func (a *app) parseUniquePRRefs(args []string) (refs []github.PRRef, exitCode int) {

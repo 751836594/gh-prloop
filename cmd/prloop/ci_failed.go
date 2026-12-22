@@ -52,12 +52,14 @@ func (a *app) runCIFailed(ctx context.Context, cfg config.Config, opts ciOptions
 		return 2
 	}
 
-	effectiveCacheTTL := cfg.CacheTTLDuration
-	if opts.cacheProvided {
-		effectiveCacheTTL = opts.cacheTTL
+	q, code := a.buildInboxQuery(ctx, cfg, inboxOptions{
+		platform: platformGitHub, role: triage.RoleAuthor, repoFilter: opts.repoFilter, limit: opts.limit,
+		cacheTTL: opts.cacheTTL, cacheSet: opts.cacheProvided, noAcks: true,
+	})
+	if code != 0 {
+		return code
 	}
-
-	fetched, code := a.fetchInboxPRs(ctx, triage.RoleAuthor, opts.repoFilter, opts.limit, effectiveCacheTTL, tr)
+	fetched, code := a.fetchInbox(ctx, &q, tr)
 	if code != 0 {
 		return code
 	}
@@ -66,7 +68,7 @@ func (a *app) runCIFailed(ctx context.Context, cfg config.Config, opts ciOptions
 	if cfg.ExcludeDrafts {
 		prs = filterNonDrafts(prs)
 	}
-	botFilter := triage.NewBotFilter(false, cfg.IgnoreBots)
+	botFilter := q.filter
 	fetched.triaged = triage.TriageAll(prs, fetched.viewer, botFilter)
 	refs := failingPRRefs(fetched.triaged, buckets)
 	if len(refs) == 0 && !opts.compact {
@@ -79,11 +81,7 @@ func (a *app) runCIFailed(ctx context.Context, cfg config.Config, opts ciOptions
 		untouched int
 	)
 	if len(refs) > 0 {
-		svc, err := a.service(ctx)
-		if err != nil {
-			a.errf("error: %v\n", err)
-			return 1
-		}
+		svc := q.github
 		results = diagnosePRs(ctx, svc, refs, botFilter, opts.compact)
 		if opts.rerunFlakes {
 			reruns, untouched = executeFlakeReruns(ctx, svc, results, opts.dryRun)

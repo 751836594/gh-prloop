@@ -2,8 +2,6 @@ package prloop
 
 import (
 	"context"
-	"errors"
-	"os"
 	"path/filepath"
 
 	"github.com/751836594/gh-prloop/internal/config"
@@ -54,8 +52,11 @@ func (a *app) runGitLabAck(ctx context.Context, root string, cfg config.Config, 
 		a.errf("error: %v\n", err)
 		return 1
 	}
-	ackDir, err := gitlabAckDir(dir, o.ackCI)
-	if err != nil {
+	ackDir := dir
+	if o.ackCI {
+		ackDir = gitlabCIDir(dir)
+	}
+	if err := checkStateFile(ackDir, "state.json"); err != nil {
 		a.errf("error: %v\n", err)
 		return 1
 	}
@@ -74,25 +75,8 @@ func (a *app) runGitLabAck(ctx context.Context, root string, cfg config.Config, 
 	return a.applyGitLabAck(ctx, svc, ackDir, refs, o, st, tr)
 }
 
-// Check the same directory and file as doctor before reading or replacing ACKs.
-func gitlabAckDir(account string, ci bool) (string, error) {
-	dir := account
-	if ci {
-		dir = filepath.Join(account, "ci")
-	}
-	if _, err := stateFileSize(dir, "state.json"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-	return dir, nil
-}
-
-func (a *app) loadGitLabAckState(account string, ci bool) (config.State, bool) {
-	dir, err := gitlabAckDir(account, ci)
-	if err != nil {
-		a.errf("warning: ignoring GitLab acknowledgments: %v\n", err)
-		return config.State{}, false
-	}
-	return a.loadAckState(dir)
+func gitlabCIDir(account string) string {
+	return filepath.Join(account, "ci")
 }
 
 func (a *app) applyGitLabAck(ctx context.Context, svc gitlabCIReader, dir string, refs []gitlab.MRRef, o ackOptions, st render.Style, tr i18n.Bundle) int {

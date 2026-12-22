@@ -32,19 +32,24 @@ type ackAllFlakesReport struct {
 	Skipped []ackFlakeSkipped `json:"skipped"`
 }
 
-func (a *app) runAckAllFlakes(ctx context.Context, dir string, cfg config.Config, opts ackOptions, style render.Style, tr i18n.Bundle) int {
-	fetched, code := a.fetchInboxPRs(ctx, triage.RoleAuthor, opts.repoFilter, opts.limit, 0, tr)
+func (a *app) runAckAllFlakes(ctx context.Context, svc githubService, root string, cfg config.Config, opts ackOptions, style render.Style, tr i18n.Bundle) int {
+	fetched, code := a.listInbox(ctx, svc, triage.RoleAuthor, opts.repoFilter, opts.limit, tr)
 	if code != 0 {
 		return code
 	}
 
+	dir, err := githubAccountDir(root, svc.Host(), fetched.userID)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 1
+	}
 	prs := fetched.prs
 	if cfg.ExcludeDrafts {
 		prs = filterNonDrafts(prs)
 	}
 	prs = filterExcludedRepos(prs, cfg.IgnoreRepos)
 
-	st, err := config.LoadState(dir)
+	st, err := loadLocalAckState(dir)
 	if err != nil {
 		a.errf("error loading state: %v\n", err)
 		return 1
@@ -60,11 +65,6 @@ func (a *app) runAckAllFlakes(ctx context.Context, dir string, cfg config.Config
 		return a.renderAckFlakesEmpty(opts.dryRun, opts.jsonOut, style, tr)
 	}
 
-	svc, err := a.service(ctx)
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return 1
-	}
 	results := diagnosePRs(ctx, svc, refs, botFilter, false)
 	return a.finishAckAllFlakes(dir, results, opts, style, tr)
 }
@@ -158,7 +158,7 @@ func nonFlakeReason(diags []triage.JobDiagnosis) string {
 
 // Reload after network calls so an intervening acknowledgment is retained.
 func persistFlakeAcks(dir string, entries []ackFlakeEntry, opts ackOptions) error {
-	st, err := config.LoadState(dir)
+	st, err := loadLocalAckState(dir)
 	if err != nil {
 		return err
 	}

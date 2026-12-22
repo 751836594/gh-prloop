@@ -43,7 +43,7 @@ func (a *app) loadSnapshot(q inboxQuery) config.InboxSnapshot {
 
 func (a *app) computeAndSaveDelta(ctx context.Context, q inboxQuery, prev config.InboxSnapshot, fetched inboxFetchResult) (delta triage.InboxDelta, exitCode int) {
 	at := a.now().UTC()
-	if q.gitlab != nil && !fetched.fetchedAt.IsZero() {
+	if !fetched.fetchedAt.IsZero() {
 		at = fetched.fetchedAt
 	}
 	next := config.InboxSnapshot{Viewer: fetched.viewer, SavedAt: at, PRs: triage.BuildSnapshotMap(fetched.triaged)}
@@ -53,7 +53,7 @@ func (a *app) computeAndSaveDelta(ctx context.Context, q inboxQuery, prev config
 		var states map[string]string
 		if q.limit == 0 {
 			keys := triage.DisappearedKeys(prev.PRs, next.PRs)
-			states = a.probeDisappearedPRStates(ctx, q.gitlab, keys, prev.PRs)
+			states = probeDisappearedPRStates(ctx, q, keys, prev.PRs)
 		}
 		delta = triage.ComputeDelta(prev.PRs, fetched.triaged, states, prev.SavedAt, at)
 		if len(q.bucketFilter) > 0 {
@@ -83,26 +83,22 @@ func (a *app) resolveConfigDir() (string, error) {
 	return a.configDir()
 }
 
-func (a *app) probeDisappearedPRStates(ctx context.Context, gl gitlabInboxReader, keys []string, prev map[string]triage.PRSnapshot) map[string]string {
+func probeDisappearedPRStates(ctx context.Context, q inboxQuery, keys []string, prev map[string]triage.PRSnapshot) map[string]string {
 	if len(keys) == 0 {
 		return nil
 	}
 	var lookup func(triage.PRSnapshot) (string, error)
-	if gl != nil {
+	if gl := q.gitlab; gl != nil {
 		lookup = func(s triage.PRSnapshot) (string, error) {
 			return gl.MergeRequestState(ctx, gitlab.MRRef{Project: s.Repo, IID: s.Number})
 		}
 	} else {
-		svc, err := a.service(ctx)
-		if err != nil {
-			return nil
-		}
 		lookup = func(s triage.PRSnapshot) (string, error) {
 			owner, repo, ok := strings.Cut(s.Repo, "/")
 			if !ok || owner == "" || repo == "" {
 				return "", nil
 			}
-			_, pr, err := svc.GetPullRequest(ctx, github.PRRef{Owner: owner, Repo: repo, Number: s.Number})
+			_, pr, err := q.github.GetPullRequest(ctx, github.PRRef{Owner: owner, Repo: repo, Number: s.Number})
 			return pr.State, err
 		}
 	}

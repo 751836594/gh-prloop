@@ -13,10 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Use `inbox --json --compact` for a single-line, versioned GitHub or GitLab summary with filter and bucket counts, recent feedback, and warnings. Plain `--json` returns the full array.
 - Use `inbox --match <substring>` to find a PR or MR by project path, full reference, title, or source branch within the fetched inbox.
 - Add single-line `--json --compact` output to `pack` for status, files, and feedback, and to `ci` for review progress and grouped CI diagnoses.
+- Preview legacy GitHub acknowledgments with `ack --platform github --import-legacy --dry-run`. Import missing records into the current account after confirming they belong to it.
 
 ### Changed
 
 - Organize the official Skill around everyday questions. Start with `status` or compact JSON and fetch discussions, diffs and logs only as needed.
+- Isolate GitHub.com acknowledgments, cache, and snapshots by numeric account ID. GitHub `ack` now verifies the account online, including for `--list`, `--undo`, and `--clear`. `watch` keeps a separate baseline from manual `inbox --changes`.
 
 ### Fixed
 

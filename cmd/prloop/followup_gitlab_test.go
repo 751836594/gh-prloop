@@ -458,7 +458,7 @@ func TestGitLabBrokenConfigCannotClearGitHub(t *testing.T) {
 			t.Errorf("%v returned %d", args, code)
 		}
 	}
-	state, err := config.LoadState(dir)
+	state, err := config.LoadState(testGitHubDir(t, dir))
 	if err != nil || state.AckNote("org/api#7") != "reviewer note" || gh.listCalls != 0 {
 		t.Fatalf("unexpected GitHub fallback: calls=%d, state=%+v, err=%v", gh.listCalls, state, err)
 	}

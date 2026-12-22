@@ -906,6 +906,32 @@ func (b Bundle) Stats() StatsLabels {
 	}
 }
 
+const legacyAckPreviewCommand = "gh prloop ack --platform github --import-legacy --dry-run"
+
+// LegacyAckHint explains how to preview and import legacy GitHub acknowledgments.
+func (b Bundle) LegacyAckHint() string {
+	if b.IsZH() {
+		return "在配置根目录中发现旧版 state.json。运行 `" + legacyAckPreviewCommand + "` 预览。请先确认旧记录属于当前 GitHub 账号，再去掉 --dry-run 导入。"
+	}
+	return "Found legacy state.json in the configuration root. Run `" + legacyAckPreviewCommand + "` to preview the import. Confirm the old acknowledgments belong to the current GitHub account before removing --dry-run to import them."
+}
+
+// LegacyAckImport identifies the target account without revealing any ACK contents.
+func (b Bundle) LegacyAckImport(host, login string, id int64, imported, skipped int, dryRun bool) string {
+	if b.IsZH() {
+		action := "已导入"
+		if dryRun {
+			action = "预计导入"
+		}
+		return fmt.Sprintf("%s @%s（ID %d）%s %d 条旧 GitHub ACK，跳过 %d 条。", host, login, id, action, imported, skipped)
+	}
+	action := "Imported"
+	if dryRun {
+		action = "Would import"
+	}
+	return fmt.Sprintf("%s %d legacy GitHub ACKs to %s @%s (ID %d). Skipped %d.", action, imported, host, login, id, skipped)
+}
+
 // AckEmpty returns the message when no PRs or MRs are locally acknowledged.
 func (b Bundle) AckEmpty() string {
 	item := b.inboxChangeAbbr()

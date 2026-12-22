@@ -39,7 +39,7 @@ func (s *countedGitHubCI) FetchJobLog(ctx context.Context, owner, repo string, i
 	return s.fakeService.FetchJobLog(ctx, owner, repo, id)
 }
 
-func (s *countedGitHubCI) ListOpenPRs(ctx context.Context, repo string, limit int, progress func(int)) (viewer string, prs []review.Change, err error) {
+func (s *countedGitHubCI) ListOpenPRs(ctx context.Context, repo string, limit int, progress func(int)) (viewer review.Viewer, prs []review.Change, err error) {
 	s.listedRepo, s.listedLimit = repo, limit
 	return s.fakeService.ListOpenPRs(ctx, repo, limit, progress)
 }
@@ -262,11 +262,11 @@ func TestCICompactRechecksGitHubCandidates(t *testing.T) {
 		})
 	}
 	svc.pr = pr
-	svc.viewer = "other"
-	h.stdout.Reset()
-	code := h.app.run(context.Background(), append([]string{"ci", "--json", "--compact"}, args...))
-	if code != 1 || h.stdout.Len() != 0 || !strings.Contains(h.stderr.String(), "--cache=0") || svc.listCalls != 1 {
-		t.Fatalf("mixed accounts: code=%d, stdout=%q, stderr=%q", code, h.stdout, h.stderr)
+	svc.viewer, svc.userID, svc.openPRs = "other", 23, nil
+	details := svc.detailCalls.Load()
+	r := h.compactCI(t, 0, args...)
+	if r.Viewer != "other" || r.CheckedScope.FromCache || len(r.Items) != 0 || svc.listCalls != 2 || svc.detailCalls.Load() != details {
+		t.Fatalf("used another account's CI candidates: %+v", r)
 	}
 }
 

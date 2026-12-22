@@ -111,13 +111,21 @@ func (a *app) buildDoctorReport(ctx context.Context, platform, host, dir string,
 	}
 
 	if platform == platformGitHub {
-		a.appendDoctorAuthAndAPI(ctx, &rep, tr)
+		host = a.appendDoctorAuthAndAPI(ctx, &rep, tr)
 	}
 	rep.Checks = append(rep.Checks, configCheck)
 	switch platform {
 	case platformGitHub:
-		if dir != "" {
-			rep.Checks = append(rep.Checks, inspectDoctorState(dir, a.now().UTC(), tr))
+		if dir != "" && rep.APIHealth != nil {
+			account, err := githubAccountDir(dir, host, rep.APIHealth.ViewerID)
+			if err != nil {
+				rep.Checks = append(rep.Checks, doctorLocalFileCheck("state", "github/", err, tr))
+				break
+			}
+			rep.Checks = append(rep.Checks, inspectDoctorState(account, a.now().UTC(), tr))
+			if legacyAcksPending(dir, account) {
+				rep.Checks = append(rep.Checks, doctorCheck{Name: "legacy_acks", Status: doctorWarn, Summary: tr.LegacyAckHint()})
+			}
 		}
 	case review.GitLab:
 		rep.Platform = review.GitLab
@@ -167,7 +175,7 @@ func gitLabDoctorAPICheck(name, label, viewer string, err error, tr i18n.Bundle)
 	return doctorCheck{Name: name, Status: doctorOK, Summary: tr.DoctorGitLabAPIOK(label, viewer)}
 }
 
-func (a *app) appendDoctorAuthAndAPI(ctx context.Context, rep *doctorReport, tr i18n.Bundle) {
+func (a *app) appendDoctorAuthAndAPI(ctx context.Context, rep *doctorReport, tr i18n.Bundle) string {
 	srcFn := a.tokenSource
 	if srcFn == nil {
 		srcFn = func(ctx context.Context) (string, error) {
@@ -183,7 +191,7 @@ func (a *app) appendDoctorAuthAndAPI(ctx context.Context, rep *doctorReport, tr 
 			Summary: tr.DoctorAuthMissing(),
 			Detail:  err.Error(),
 		})
-		return
+		return ""
 	}
 	rep.AuthSource = src
 	rep.Checks = append(rep.Checks, doctorCheck{
@@ -200,7 +208,7 @@ func (a *app) appendDoctorAuthAndAPI(ctx context.Context, rep *doctorReport, tr 
 			Summary: tr.DoctorAPIFailed(),
 			Detail:  err.Error(),
 		})
-		return
+		return ""
 	}
 	health, err := svc.CheckHealth(ctx)
 	if err != nil {
@@ -210,7 +218,7 @@ func (a *app) appendDoctorAuthAndAPI(ctx context.Context, rep *doctorReport, tr 
 			Summary: tr.DoctorAPIFailed(),
 			Detail:  err.Error(),
 		})
-		return
+		return ""
 	}
 	rep.Viewer = health.Viewer
 	rep.APIHealth = &health
@@ -225,6 +233,7 @@ func (a *app) appendDoctorAuthAndAPI(ctx context.Context, rep *doctorReport, tr 
 	if health.REST != nil {
 		rep.Checks = append(rep.Checks, makeRateLimitCheck("rest_rate_limit", "REST", *health.REST, now, tr))
 	}
+	return svc.Host()
 }
 
 func makeRateLimitCheck(name, apiLabel string, bucket github.RateLimitBucket, now time.Time, tr i18n.Bundle) doctorCheck {
@@ -340,7 +349,7 @@ func inspectDoctorConfig(dir string, cfg config.Config, present bool, err error,
 }
 
 func inspectDoctorState(dir string, now time.Time, tr i18n.Bundle) doctorCheck {
-	st, err := config.LoadState(dir)
+	st, err := loadLocalAckState(dir)
 	if err != nil {
 		return doctorCheck{
 			Name:    "state",
@@ -376,7 +385,7 @@ func summarizeDoctorState(name string, st config.State, now time.Time, totalByte
 }
 
 func inspectGitLabDoctorFiles(instance string, id int64, now time.Time, tr i18n.Bundle) []doctorCheck {
-	account, err := gitlabAccountPath(instance, id)
+	account, err := accountPath(instance, id)
 	if err != nil {
 		return []doctorCheck{doctorLocalFileCheck("state", "gitlab/", err, tr)}
 	}
@@ -455,8 +464,8 @@ func readDoctorFile(dir, name string, check func(string) error) (int64, error) {
 func localFilesSize(dir string, names ...string) int64 {
 	var total int64
 	for _, name := range names {
-		if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && !fi.IsDir() {
-			total += fi.Size()
+		if size, err := stateFileSize(dir, name); err == nil {
+			total += size
 		}
 	}
 	return total

@@ -29,7 +29,7 @@ func TestDoctorHealthyAndJSON(t *testing.T) {
 		CIHeadSHA:       "deadbeef",
 		CIFailingChecks: []string{"test"},
 	})
-	if err := config.SaveState(dir, st); err != nil {
+	if err := config.SaveState(testGitHubDir(t, dir), st); err != nil {
 		t.Fatalf("save state: %v", err)
 	}
 
@@ -75,7 +75,7 @@ func TestDoctorHealthyAndJSON(t *testing.T) {
 
 func TestDoctorGitHubIgnoresInactiveGitLabHost(t *testing.T) {
 	dir := t.TempDir()
-	writeDoctorTestFile(t, filepath.Join(dir, "config.json"), `{"defaultPlatform":"gitlab","gitlabHost":"https://lab.test"}`)
+	writeStateTestFile(t, filepath.Join(dir, "config.json"), `{"defaultPlatform":"gitlab","gitlabHost":"https://lab.test"}`)
 	h := newTestHarness(&fakeService{viewer: "me"}, nil)
 	h.app.configDir = func() (string, error) { return dir, nil }
 	rep := runDoctorJSON(t, h, 0, "--platform", "github")
@@ -127,7 +127,7 @@ func TestDoctorConfigDetails(t *testing.T) {
 				want.Summary = "Config OK (config.json not present; using defaults)"
 				want.Detail = path + tc.detail
 			} else {
-				writeDoctorTestFile(t, path, tc.raw)
+				writeStateTestFile(t, path, tc.raw)
 			}
 			h := newTestHarness(&fakeService{viewer: "me"}, nil)
 			h.app.configDir = func() (string, error) { return dir, nil }
@@ -148,7 +148,7 @@ func TestDoctorFailuresAndWarnings(t *testing.T) {
 	}
 	st := config.State{}
 	st.SetAckWithMeta("org/app#9", now.Add(-2*time.Hour), "old", now.Add(-time.Hour))
-	if err := config.SaveState(dir, st); err != nil {
+	if err := config.SaveState(testGitHubDir(t, dir), st); err != nil {
 		t.Fatalf("save state: %v", err)
 	}
 
@@ -281,7 +281,7 @@ func TestDoctorGitLabChecksOnlyCurrentAccount(t *testing.T) {
 	account := filepath.Join(instance, "42")
 	seedDoctorAccount(t, account, h.app.now())
 	for _, path := range []string{filepath.Join(dir, "state.json"), filepath.Join(instance, "43", "state.json")} {
-		writeDoctorTestFile(t, path, `{invalid`)
+		writeStateTestFile(t, path, `{invalid`)
 	}
 	statePath := filepath.Join(account, "state.json")
 	before, err := os.ReadFile(statePath)
@@ -351,7 +351,7 @@ func TestDoctorGitLabStateErrors(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			writeDoctorTestFile(t, filepath.Join(instance, "42", tc.path), tc.data)
+			writeStateTestFile(t, filepath.Join(instance, "42", tc.path), tc.data)
 			rep := runDoctorJSON(t, h, 1, "--platform", "gitlab")
 			if rep.Healthy || doctorStatusFor(t, rep, tc.name) != doctorError || strings.Contains(h.stdout.String()+h.stderr.String(), secret) {
 				t.Fatalf("expected a safe failure report for %s", tc.path)
@@ -381,7 +381,7 @@ func TestDoctorGitLabRejectsAccountSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := filepath.Join(instance, "43")
-	writeDoctorTestFile(t, filepath.Join(other, "state.json"), `{}`)
+	writeStateTestFile(t, filepath.Join(other, "state.json"), `{}`)
 	if err := os.Symlink(other, filepath.Join(instance, "42")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
@@ -406,7 +406,7 @@ func TestDoctorInvalidConfigDoesNotProbeAnotherPlatform(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			writeDoctorTestFile(t, filepath.Join(dir, "config.json"), tc.raw)
+			writeStateTestFile(t, filepath.Join(dir, "config.json"), tc.raw)
 			h := newDoctorTestHarness(dir, nil)
 			h.app.gitlabDoctor = func(context.Context, string) (gitlabDoctorReader, error) {
 				t.Fatal("doctor probed GitLab with invalid config")
@@ -454,7 +454,7 @@ func doctorStatusFor(t *testing.T, rep doctorReport, name string) doctorStatus {
 	return ""
 }
 
-func writeDoctorTestFile(t *testing.T, path, data string) {
+func writeStateTestFile(t *testing.T, path, data string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)

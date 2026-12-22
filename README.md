@@ -284,11 +284,24 @@ gh prloop ack --ci --all-flakes --dry-run    # Preview all failing PRs whose fai
 gh prloop ack --ci --all-flakes --note "runner flake" --until 7d  # Batch-snooze all pure-flake PRs locally (skips regressions/unknowns)
 gh prloop ack owner/repo#123 owner/repo#456  # Acknowledge multiple PRs in one command
 gh prloop ack                                # Acknowledge current git branch's PR
-gh prloop ack --list                         # List locally acknowledged PRs
+gh prloop ack --list                         # List acknowledgments for the current account
 gh prloop ack --undo owner/repo#123          # Restore one or more PRs to normal triage
-gh prloop ack --platform github --clear      # Clear GitHub acknowledgments
+gh prloop ack --platform github --clear      # Clear acknowledgments for the current GitHub account
 ```
-GitHub acknowledgments are stored locally in `~/.config/gh-prloop/state.json`. Merge conflicts stay visible. Plain `ack` leaves failing CI checks visible. On GitHub, `ack --ci` (including `--all-flakes`) binds to the current `headSHA` and failing check set and resurfaces on any new commit, new failing check, new human comment, or `--until` expiry.
+
+For GitHub.com, `gh-prloop` stores acknowledgments, inbox cache, and snapshots locally under `<configDir>/github/<sha256(host:port)>/<numeric-user-id>/`. The host-and-port hash uses `github.com:443`, following the same rule as GitLab. Accounts and platforms share `<configDir>/config.json`. The CLI verifies the GitHub account online before reading cached data or running `ack`, including `--list`, `--undo`, and `--clear`.
+
+Merge conflicts stay visible. Plain `ack` leaves failing CI checks visible. On GitHub, `ack --ci` (including `--all-flakes`) binds to the current `headSHA` and failing check set and resurfaces on any new commit, new failing check, new human comment, or `--until` expiry.
+
+#### Import legacy GitHub acknowledgments
+
+```bash
+gh prloop ack --platform github --import-legacy --dry-run
+```
+
+Records from the old `state.json` in the configuration root require an explicit import. The preview shows the destination GitHub account. Confirm the old records belong to that account before rerunning the command without `--dry-run`. Add `--json` for structured output.
+
+The import copies acknowledgment records with their notes, expiry times, and CI metadata. If the account already has a record for the same `owner/repo#number`, that record takes precedence. The original `state.json`, `inbox-cache.json`, and `snapshot.json` stay untouched. Later runs build fresh caches and baselines in the account directory.
 
 #### Acknowledge GitLab MRs
 
@@ -305,7 +318,7 @@ gh prloop ack --platform gitlab --clear        # Clear for the current GitLab ho
 
 New human feedback or `--until` expiry can bring an acknowledged MR back into the actionable queue. Plain `ack` handles non-blocking feedback. Formal change requests, re-review reminders after new commits, and merge conflicts stay visible. On either platform, use `--no-acks` with `inbox` or `watch` to ignore local acknowledgments.
 
-GitLab acknowledgments, inbox cache, and snapshots live under `gitlab/` in the configuration directory, scoped by the API host (including its port) and numeric GitLab user ID. The CLI confirms the account with GitLab before using acknowledgments or cached data. GitHub continues to use `state.json`, `inbox-cache.json`, and `snapshot.json` in the configuration root.
+GitLab acknowledgments, inbox cache, and snapshots live under `gitlab/` in the configuration directory, scoped by the API host (including its port) and numeric GitLab user ID. The CLI confirms the account with GitLab before using acknowledgments or cached data.
 
 #### Snooze known GitLab CI flakes
 
@@ -336,7 +349,7 @@ gh prloop watch --platform gitlab --role reviewer --notify
 gh prloop watch --platform gitlab --count 2 --json
 ```
 
-GitLab `watch` reads local acknowledgments and fetches live data on every poll. Watches with different roles, projects, or `--bucket` filters keep separate baselines, independent of manual `inbox --changes` snapshots. Use `--count` to bound the run or `--json` for newline-delimited baseline and change events.
+On both platforms, `watch` and manual `inbox --changes` use separate baselines. GitLab `watch` reads local acknowledgments and fetches live data on every poll. Watches with different roles, projects, or `--bucket` filters keep separate baselines. Use `--count` to bound the run or `--json` for newline-delimited baseline and change events.
 
 ### 6. Contributor stats, setup wizard & environment health check (`stats` / `init` / `doctor`)
 ```bash

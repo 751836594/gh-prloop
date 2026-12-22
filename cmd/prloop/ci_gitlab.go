@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/751836594/gh-prloop/internal/config"
 	"github.com/751836594/gh-prloop/internal/gitlab"
@@ -91,14 +90,14 @@ func (a *app) runGitLabCIFailed(ctx context.Context, cfg config.Config, opts ciO
 }
 
 func (a *app) scanGitLabCI(ctx context.Context, q inboxQuery, buckets map[triage.Bucket]struct{}, ciDir string, tr i18n.Bundle) (results []ciPRResult, fetched inboxFetchResult, exitCode int) {
-	fetched, code := a.fetchInbox(ctx, q, time.Time{}, tr)
+	fetched, code := a.fetchInbox(ctx, &q, tr)
 	if code != 0 {
 		return nil, fetched, code
 	}
 	var feedback, snoozed map[string]triage.AckInfo
 	if ciDir != "" {
 		now := a.now().UTC()
-		state, _ := a.loadGitLabAckState(q.dir, false)
+		state, _ := a.loadAckState(q.dir)
 		ci, _ := a.loadAckState(ciDir)
 		feedback = activeAckInfoMap(state, now)
 		snoozed = activeAckInfoMap(ci, now)
@@ -283,7 +282,7 @@ func (a *app) gitlabInboxAcks(ctx context.Context, q inboxQuery, prs []review.Ch
 	now := a.now().UTC()
 	state := &fetched.ackState
 	feedback := activeAckInfoMap(*state, now)
-	ci, ok := a.loadGitLabAckState(q.dir, true)
+	ci, ok := a.loadAckState(gitlabCIDir(q.dir))
 	if !ok {
 		fetched.warn(ackStateUnavailable)
 		return feedback

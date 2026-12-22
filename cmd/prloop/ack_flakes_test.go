@@ -72,7 +72,7 @@ func TestAckCIAllFlakesDryRun(t *testing.T) {
 			t.Fatalf("dry-run missing %q:\n%s", want, dryOut)
 		}
 	}
-	st, err := config.LoadState(cfgDir)
+	st, err := config.LoadState(testGitHubDir(t, cfgDir))
 	if err != nil || len(st.Acks) != 0 {
 		t.Fatalf("dry-run must not write acks, got st=%+v err=%v", st, err)
 	}
@@ -102,7 +102,7 @@ func TestAckCIAllFlakesApply(t *testing.T) {
 	if !strings.Contains(h.stdout.String(), "已本地静默 org/flaky#101") || !strings.Contains(h.stdout.String(), "org/real#202") {
 		t.Fatalf("unexpected apply ZH output:\n%s", h.stdout.String())
 	}
-	st, err := config.LoadState(cfgDir)
+	st, err := config.LoadState(testGitHubDir(t, cfgDir))
 	if err != nil {
 		t.Fatalf("LoadState: %v", err)
 	}

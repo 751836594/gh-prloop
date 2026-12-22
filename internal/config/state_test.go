@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -191,5 +192,22 @@ func TestAckMetaStatePersistence(t *testing.T) {
 	}
 	if _, ok := reloaded.AckMeta["owner/repo#4"]; ok {
 		t.Fatalf("expected empty-SHA CI metadata to be omitted, got %+v", reloaded.AckMeta["owner/repo#4"])
+	}
+}
+
+func TestSaveStateRejectsOversizeBeforeReplacingFile(t *testing.T) {
+	dir := t.TempDir()
+	var state State
+	state.SetAck("org/repo#1", time.Unix(10, 0))
+	if err := SaveState(dir, state); err != nil {
+		t.Fatal(err)
+	}
+	state.SetAckWithMeta("org/repo#2", time.Unix(20, 0), strings.Repeat("x", maxStateFileSize), time.Time{})
+	if err := SaveState(dir, state); err == nil {
+		t.Fatal("saved a file too large to reload")
+	}
+	got, err := LoadState(dir)
+	if err != nil || len(got.Acks) != 1 || got.Acks["org/repo#1"].IsZero() {
+		t.Fatalf("original state lost: %v, %v", got.Acks, err)
 	}
 }

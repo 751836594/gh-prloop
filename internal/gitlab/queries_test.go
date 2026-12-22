@@ -158,8 +158,8 @@ func TestInboxBatches(t *testing.T) {
 				return inboxPage(strings.Join(rows, ","), next)
 			})
 			viewer, changes, err := client.ListOpenPRs(context.Background(), "", 0, func(n int) { loaded = append(loaded, n) })
-			if err != nil || viewer != "me" || len(changes) != count || changes[count-1].Number != count || len(loaded) != count/20 {
-				t.Fatalf("viewer %q, %d changes, progress %v: %v", viewer, len(changes), loaded, err)
+			if err != nil || viewer.Login != "me" || len(changes) != count || changes[count-1].Number != count || len(loaded) != count/20 {
+				t.Fatalf("viewer %q, %d changes, progress %v: %v", viewer.Login, len(changes), loaded, err)
 			}
 		})
 	}

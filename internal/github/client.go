@@ -16,8 +16,9 @@ import (
 var UserAgent = "gh-prloop/0.1.0"
 
 const (
-	defaultGraphQLURL = "https://api.github.com/graphql"
-	defaultRESTBase   = "https://api.github.com"
+	defaultHost       = "github.com"
+	defaultRESTBase   = "https://api." + defaultHost
+	defaultGraphQLURL = defaultRESTBase + "/graphql"
 	maxGraphQLBytes   = 16 << 20 // 16 MiB safety cap for GraphQL responses
 	maxLogBytes       = 4 << 20  // 4 MiB safety cap for Actions job logs
 	maxDiffBytes      = 2 << 20  // 2 MiB safety cap for PR unified diffs
@@ -64,6 +65,22 @@ func NewClientWithEndpoints(token, graphqlURL, restBase string, hc *http.Client)
 		graphqlURL: strings.TrimRight(graphqlURL, "/"),
 		restBase:   strings.TrimRight(restBase, "/"),
 	}
+}
+
+// Host returns the web authority for the client's GraphQL endpoint.
+func (c *Client) Host() string {
+	u, err := url.Parse(c.graphqlURL)
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Host)
+	if port := u.Port(); (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+		host = strings.TrimSuffix(host, ":"+port)
+	}
+	if host == "api."+defaultHost {
+		return defaultHost
+	}
+	return host
 }
 
 type graphQLRequest struct {

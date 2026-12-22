@@ -171,7 +171,7 @@ func TestInboxCompactAndMatchPreserveState(t *testing.T) {
 	var st config.State
 	st.SetAckWithMetaEntry(pr.Key(), now.Add(time.Hour), config.AckMeta{CIHeadSHA: "abc", Note: "local only"})
 	st.SetAck("other/project#2", now)
-	if err := config.SaveState(dir, st); err != nil {
+	if err := config.SaveState(testGitHubDir(t, dir), st); err != nil {
 		t.Fatal(err)
 	}
 	h := newTestHarness(&fakeService{viewer: "me", openPRs: []review.Change{pr}}, nil)
@@ -186,7 +186,7 @@ func TestInboxCompactAndMatchPreserveState(t *testing.T) {
 		t.Fatalf("expected unacknowledged feedback: %+v", fresh)
 	}
 	h.followUp(t, "inbox", "--match=org/p", "--json")
-	got, err := config.LoadState(dir)
+	got, err := config.LoadState(testGitHubDir(t, dir))
 	if err != nil || !maps.Equal(got.Acks, st.Acks) || got.AckNote(pr.Key()) != "local only" {
 		t.Fatalf("inbox changed local acknowledgments: %+v, %v", got, err)
 	}
@@ -267,9 +267,7 @@ func TestInboxCompactUnavailableState(t *testing.T) {
 	}}}, nil)
 	dir := t.TempDir()
 	h.app.configDir = func() (string, error) { return dir, nil }
-	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeStateTestFile(t, filepath.Join(testGitHubDir(t, dir), "state.json"), "{")
 	res := h.checkCompactWarning(t, "ack_state_unavailable", "could not load local ack state")
 	if len(res.Items) != 1 || res.Items[0].LatestFeedback == nil {
 		t.Fatal("failed ACK read hid feedback")

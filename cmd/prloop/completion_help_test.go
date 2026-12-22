@@ -228,6 +228,8 @@ printf '%s\n' "${COMPREPLY[@]}"
 		{[]string{"gh", "prloop", "pack", "--platform", "gitl"}, "gitlab"},
 		{[]string{"gh", "prloop", "pack", "--platform", "=", "gitl"}, "gitlab"},
 		{[]string{"gh-prloop", "ack", "--platform", "="}, "github gitlab auto"},
+		{[]string{"gh-prloop", "ack", "--impo"}, "--import-legacy"},
+		{[]string{"gh", "prloop", "ack", "--platform", "github", "--impo"}, "--import-legacy"},
 		{[]string{"gh", "prloop", "watch", "--platform", "=", "aut"}, "auto"},
 		{[]string{"gh-prloop", "watch", "--platform=gitl"}, "--platform=gitlab"},
 		{[]string{"gh", "prloop", "ci", "--platform", "gitl"}, "gitlab"},
@@ -274,6 +276,9 @@ _gh_prloop
 		if (command == "pack" || command == "ci") && !strings.Contains(string(out), "\n--compact[") {
 			t.Errorf("zsh completion for %s did not pass --compact to _arguments:\n%s", command, out)
 		}
+		if command == "ack" && !strings.Contains(string(out), "\n--import-legacy[") {
+			t.Errorf("zsh completion for ack did not pass --import-legacy to _arguments:\n%s", out)
+		}
 	}
 }
 
@@ -301,6 +306,8 @@ for subcmd in pack ci
     complete -C "gh prloop $subcmd --json --com"
     complete -C "gh-prloop $subcmd --json --com"
 end
+complete -C "gh prloop ack --platform github --impo"
+complete -C "gh-prloop ack --impo"
 `
 	cmd := exec.CommandContext(context.Background(), path, "--no-config", "--private", "-c", script, dir)
 	cmd.Env = []string{"PATH=" + dir}
@@ -310,7 +317,8 @@ end
 		value, _, _ := strings.Cut(line, "\t")
 		choices = append(choices, value)
 	}
-	want := "existing-command " + strings.Repeat("gitlab --platform=auto ", 9) + "--compact --compact --compact --compact"
+	want := "existing-command " + strings.Repeat("gitlab --platform=auto ", 9) +
+		"--compact --compact --compact --compact --import-legacy --import-legacy"
 	if err != nil || strings.Join(choices, " ") != want {
 		t.Fatalf("fish flag completion got %q, want %q (err=%v)", out, want, err)
 	}

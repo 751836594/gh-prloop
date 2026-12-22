@@ -124,22 +124,22 @@ func (c *Client) CheckHealth(ctx context.Context) error {
 // ListOpenPRs lists open merge requests authored by the authenticated user.
 func (c *Client) ListOpenPRs(
 	ctx context.Context, repoFilter string, limit int, onProgress func(int),
-) (string, []review.Change, error) {
+) (review.Viewer, []review.Change, error) {
 	return c.list(ctx, "authoredMergeRequests", repoFilter, limit, onProgress)
 }
 
 // ListReviewRequestedPRs lists open merge requests assigned to the user for review.
 func (c *Client) ListReviewRequestedPRs(
 	ctx context.Context, repoFilter string, limit int, onProgress func(int),
-) (string, []review.Change, error) {
+) (review.Viewer, []review.Change, error) {
 	return c.list(ctx, "reviewRequestedMergeRequests", repoFilter, limit, onProgress)
 }
 
-func (c *Client) list(ctx context.Context, field, filter string, limit int, progress func(int)) (string, []review.Change, error) {
+func (c *Client) list(ctx context.Context, field, filter string, limit int, progress func(int)) (review.Viewer, []review.Change, error) {
 	query := inboxQuery(field)
 	projects, err := projectFilter(filter)
 	if err != nil {
-		return "", nil, err
+		return review.Viewer{}, nil, err
 	}
 	vars := map[string]any{"stars": c.IncludeStars}
 	// GitLab accepts one projectPath. For several, preserve global order and limit after filtering.
@@ -167,24 +167,24 @@ func (c *Client) list(ctx context.Context, field, filter string, limit int, prog
 			continue
 		}
 		if err != nil {
-			return "", nil, err
+			return review.Viewer{}, nil, err
 		}
 		user := data.CurrentUser
 		if user.Username == "" || user.Requests == nil {
-			return "", nil, errors.New("cannot read GitLab merge requests for the current user")
+			return review.Viewer{}, nil, errors.New("cannot read GitLab merge requests for the current user")
 		}
 		changes, err = c.appendChanges(ctx, changes, user.Requests.Nodes, projects, limit)
 		if err != nil {
-			return "", nil, err
+			return review.Viewer{}, nil, err
 		}
 		if progress != nil {
 			progress(len(changes))
 		}
 		if !user.Requests.PageInfo.HasNextPage || (limit > 0 && len(changes) >= limit) {
-			return user.Username, changes, nil
+			return review.Viewer{Login: user.Username}, changes, nil
 		}
 		if err := user.Requests.PageInfo.advance(vars); err != nil {
-			return "", nil, err
+			return review.Viewer{}, nil, err
 		}
 	}
 }

@@ -284,11 +284,24 @@ gh prloop ack --ci --all-flakes --dry-run    # 演练预览所有纯偶发红灯
 gh prloop ack --ci --all-flakes --note "上游偶发波动" --until 7d  # 一键批量静默所有纯偶发红灯 PR
 gh prloop ack owner/repo#123 owner/repo#456  # 一次批量标记多个 PR
 gh prloop ack                                # 标记当前 Git 分支对应的 PR
-gh prloop ack --list                         # 查看所有本地已读 PR
+gh prloop ack --list                         # 查看当前账号的本地已读记录
 gh prloop ack --undo owner/repo#123          # 撤销一个或多个 PR 的已读状态
-gh prloop ack --platform github --clear      # 清空 GitHub 已读记录
+gh prloop ack --platform github --clear      # 清空当前 GitHub 账号的已读记录
 ```
-GitHub 的已读记录保存在本地 `~/.config/gh-prloop/state.json`。合并冲突始终会显示。普通 `ack` 保留 CI 失败提醒。在 GitHub 上，`ack --ci`（含 `--all-flakes`）按当前 `headSHA` 和失败检查静默提醒，如有新提交、新失败项、新真人评论或 `--until` 到期，提醒会重新显示。
+
+GitHub.com 的已读记录、收件箱缓存和快照保存在本地 `<configDir>/github/<sha256(host:port)>/<numeric-user-id>/`。主机和端口使用 `github.com:443`，哈希规则与 GitLab 相同。两个平台的各账号共用 `<configDir>/config.json`。读取 GitHub 缓存或运行 `ack`（包括 `--list`、`--undo`、`--clear`）时，CLI 会在线核验当前账号。
+
+合并冲突始终会显示。普通 `ack` 保留 CI 失败提醒。在 GitHub 上，`ack --ci`（含 `--all-flakes`）按当前 `headSHA` 和失败检查静默提醒，如有新提交、新失败项、新真人评论或 `--until` 到期，提醒会重新显示。
+
+#### 导入旧版 GitHub 已读记录
+
+```bash
+gh prloop ack --platform github --import-legacy --dry-run
+```
+
+配置根目录中的旧版 `state.json` 需要手动导入。预览会显示目标 GitHub 账号。请先确认旧记录属于该账号，再去掉 `--dry-run` 执行导入。加 `--json` 可查看结构化输出。
+
+导入时会一并复制备注、到期时间和 CI 元数据。如果当前账号已有相同 `owner/repo#number` 的记录，就保留已有的记录。旧的 `state.json`、`inbox-cache.json` 和 `snapshot.json` 保持原样。后续运行时，CLI 会在账号目录中重建缓存和基线。
 
 #### 标记 GitLab MR 已读
 
@@ -305,7 +318,7 @@ gh prloop ack --platform gitlab --clear        # 清空当前 GitLab 主机和�
 
 有新的真人反馈或 `--until` 到期时，已读 MR 可以重新进入待处理队列。普通 `ack` 用于确认非阻塞反馈。正式的修改要求、新提交后的复审提醒和合并冲突仍会显示。两个平台都可用 `inbox --no-acks` 或 `watch --no-acks` 临时忽略本地确认记录。
 
-GitLab 将已读记录、收件箱缓存和快照放在配置目录下的 `gitlab/` 子目录，按 API 主机（含端口）和 GitLab 数字用户 ID 隔离。使用已读记录或缓存前，CLI 会向 GitLab 确认当前账号。GitHub 继续使用配置目录根下的 `state.json`、`inbox-cache.json` 和 `snapshot.json`。
+GitLab 将已读记录、收件箱缓存和快照放在配置目录下的 `gitlab/` 子目录，按 API 主机（含端口）和 GitLab 数字用户 ID 隔离。使用已读记录或缓存前，CLI 会向 GitLab 确认当前账号。
 
 #### 静默 GitLab 已知偶发 CI 失败
 
@@ -336,7 +349,7 @@ gh prloop watch --platform gitlab --role reviewer --notify
 gh prloop watch --platform gitlab --count 2 --json
 ```
 
-GitLab `watch` 读取本地已读记录，每轮都实时拉取数据。不同角色、项目和 `--bucket` 筛选组合各自保存基线，互不覆盖，也不影响手动运行 `inbox --changes` 生成的快照。用 `--count` 限定轮询次数，用 `--json` 逐行输出基线和变化事件。
+在两个平台上，`watch` 和手动运行的 `inbox --changes` 各用自己的基线。GitLab `watch` 读取本地已读记录，每轮都实时拉取数据。不同角色、项目和 `--bucket` 筛选组合各自保存基线。用 `--count` 限定轮询次数，用 `--json` 逐行输出基线和变化事件。
 
 ### 6. 贡献统计、配置向导与环境一键自检（`stats` / `init` / `doctor`）
 ```bash

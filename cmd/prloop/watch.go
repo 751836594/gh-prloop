@@ -3,9 +3,11 @@ package prloop
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"flag"
 	"fmt"
 	"maps"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -41,11 +43,7 @@ func (a *app) runWatch(ctx context.Context, args []string) int {
 	if code != 0 {
 		return code
 	}
-	if q.gitlab != nil {
-		// The snapshot store is rewritten as a whole, so give each watch scope its own file.
-		key := fmt.Sprintf("%s|buckets=%q", q.scopeKey, slices.Sorted(maps.Keys(q.bucketFilter)))
-		q.snapshotDir = filepath.Join(q.dir, "watch", fmt.Sprintf("%x", sha256.Sum256([]byte(key))))
-	}
+	q.watch = true
 
 	st := render.NewStyleFor(a.stdout, opts.noColor)
 	if !opts.jsonOut {
@@ -63,17 +61,31 @@ func (a *app) runWatch(ctx context.Context, args []string) int {
 				return 0
 			}
 		}
-		if code := a.runWatchTick(ctx, q, tick, opts, st, tr); code != 0 {
+		if code := a.runWatchTick(ctx, &q, tick, opts, st, tr); code != 0 {
 			if ctx.Err() != nil {
 				return 0
 			}
-			if opts.count == 1 || (q.gitlab != nil && tick == opts.count) {
+			if tick == opts.count {
 				return code
 			}
 			a.errf("[%s] warning: poll failed; will retry next interval\n", a.now().Local().Format("15:04:05"))
 		}
 	}
 	return 0
+}
+
+func (q *inboxQuery) prepareSnapshot() error {
+	q.snapshotDir = q.dir
+	if q.watch {
+		// Each watch owns a file so concurrent scopes never rewrite each other's snapshots.
+		key := fmt.Sprintf("%s|buckets=%q", q.scopeKey, slices.Sorted(maps.Keys(q.bucketFilter)))
+		base := filepath.Join(q.dir, "watch")
+		if err := checkStateDirectory(base); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		q.snapshotDir = filepath.Join(base, fmt.Sprintf("%x", sha256.Sum256([]byte(key))))
+	}
+	return checkStateFile(q.snapshotDir, "snapshot.json")
 }
 
 func (a *app) parseWatchOptions(args []string) (opts watchOptions, handled bool, exitCode int) {
@@ -136,7 +148,7 @@ func (a *app) parseWatchOptions(args []string) (opts watchOptions, handled bool,
 	return opts, false, 0
 }
 
-func (a *app) runWatchTick(ctx context.Context, q inboxQuery, tick int, opts watchOptions, st render.Style, tr i18n.Bundle) int {
+func (a *app) runWatchTick(ctx context.Context, q *inboxQuery, tick int, opts watchOptions, st render.Style, tr i18n.Bundle) int {
 	fetched, code := a.readInbox(ctx, q, tr)
 	if code != 0 {
 		return code
