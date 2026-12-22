@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/review"
 )
 
 func TestComputeDeltaTransitionsAndPriority(t *testing.T) {
@@ -128,5 +129,62 @@ func TestComputeDeltaRemovedAndNoChanges(t *testing.T) {
 	removed := ComputeDelta(prev, nil, nil, t0, t0.Add(time.Minute))
 	if len(removed.Changes) != 1 || removed.Changes[0].Kind != DeltaRemoved {
 		t.Fatalf("expected REMOVED delta when state unknown, got %+v", removed.Changes)
+	}
+}
+
+func TestComputeDeltaGitLabReviewerReplyWithBlocker(t *testing.T) {
+	reviewedAt := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
+	oldReplyAt := reviewedAt.Add(time.Minute)
+	previousAt := reviewedAt.Add(2 * time.Minute)
+	expiredAt := reviewedAt.Add(3 * time.Minute)
+	currentAt := reviewedAt.Add(4 * time.Minute)
+	author := &review.Author{Login: "alice"}
+	reviewer := &review.Author{Login: "dev"}
+	for _, tc := range []struct {
+		bucket             Bucket
+		ciState, mergeable string
+	}{
+		{BucketCIFailed, "FAILURE", "MERGEABLE"},
+		{BucketConflicting, "SUCCESS", "CONFLICTING"},
+	} {
+		t.Run(string(tc.bucket), func(t *testing.T) {
+			mr := review.Change{
+				Platform: review.GitLab, Repo: "org/a", Number: 1, Author: author.Login, BaseRef: "main",
+				CIState: tc.ciState, Mergeable: tc.mergeable,
+				Reviews:  []review.Review{{Author: reviewer, State: "CHANGES_REQUESTED", SubmittedAt: reviewedAt}},
+				Comments: []review.Comment{{Author: author, CreatedAt: oldReplyAt, Body: "First reply"}},
+			}
+			previous := ClassifyReviewerWithAck(mr, reviewer.Login, nil, previousAt)
+			if previous.Bucket != tc.bucket || len(previous.UnaddressedFeedback) != 0 {
+				t.Fatalf("expected %s with acknowledged feedback, got %s and %+v", tc.bucket, previous.Bucket, previous.UnaddressedFeedback)
+			}
+			baseline := BuildSnapshotMap([]TriagedPR{previous})
+
+			mr.Comments = append(mr.Comments, review.Comment{
+				Author: &review.Author{Login: "bob"}, CreatedAt: expiredAt, Body: "Following this MR",
+			})
+			expired := ClassifyReviewer(mr, reviewer.Login, nil)
+			if expired.Bucket != tc.bucket || len(expired.UnaddressedFeedback) != 1 {
+				t.Fatalf("expected %s with old feedback after ACK expiry, got %s and %+v", tc.bucket, expired.Bucket, expired.UnaddressedFeedback)
+			}
+			if got := ComputeDelta(baseline, []TriagedPR{expired}, nil, previousAt, expiredAt); len(got.Changes) != 0 {
+				t.Fatalf("ACK expiry and third-party comment reported changes: %+v", got.Changes)
+			}
+
+			baseline = BuildSnapshotMap([]TriagedPR{expired})
+			mr.Comments = append(mr.Comments, review.Comment{Author: author, CreatedAt: currentAt, Body: "Second reply"})
+			current := ClassifyReviewer(mr, reviewer.Login, nil)
+			got := ComputeDelta(baseline, []TriagedPR{current}, nil, expiredAt, currentAt)
+			if len(got.Changes) != 1 {
+				t.Fatalf("got %+v, want one NEW_FEEDBACK change", got.Changes)
+			}
+			change := got.Changes[0]
+			if change.Kind != DeltaNewFeedback || change.PrevBucket != tc.bucket || change.CurrBucket != tc.bucket {
+				t.Errorf("got %+v, want NEW_FEEDBACK with unchanged %s bucket", change, tc.bucket)
+			}
+			if change.Summary != "new comment from @alice" {
+				t.Errorf("summary = %q, want new comment from @alice", change.Summary)
+			}
+		})
 	}
 }

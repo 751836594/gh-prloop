@@ -221,6 +221,22 @@ func TestGitLabChangesAndCacheAge(t *testing.T) {
 	}
 }
 
+func TestGitLabCachedChangesUseSnapshotTime(t *testing.T) {
+	h, _ := gitLabFollowUp(t, t.TempDir())
+	fetchedAt := h.app.now()
+	now := fetchedAt
+	h.app.now = func() time.Time { return now }
+	h.followUp(t, "inbox", "--cache", "1h")
+	now = now.Add(30 * time.Minute)
+	baseline := h.changes(t, "--cache", "1h")
+	cached := h.changes(t, "--cache", "1h")
+	fresh := h.changes(t)
+	if !baseline.CurrentAt.Equal(fetchedAt) || !cached.PreviousAt.Equal(baseline.CurrentAt) ||
+		!cached.CurrentAt.Equal(fetchedAt) || !fresh.PreviousAt.Equal(cached.CurrentAt) || !fresh.CurrentAt.Equal(now) {
+		t.Fatalf("inconsistent comparison windows: %+v, %+v, %+v", baseline, cached, fresh)
+	}
+}
+
 func TestGitLabDisappearedMRs(t *testing.T) {
 	h, svc := gitLabFollowUp(t, t.TempDir())
 	for i := 1; i <= 4; i++ {
@@ -286,6 +302,53 @@ func TestGitLabWatchIsolationAndRetry(t *testing.T) {
 	}
 }
 
+func TestGitLabWatchBucketIsolation(t *testing.T) {
+	h, svc := gitLabFollowUp(t, t.TempDir())
+	svc.openPRs = []review.Change{{Platform: review.GitLab, Repo: "g/p", Number: 1, CIState: "SUCCESS"}}
+	poll := func(buckets string) string {
+		return h.followUp(t, "watch", "--count", "1", "--bucket", buckets, "--json")
+	}
+	assertContainsAll(t, poll("CI_FAILED"), `"baseline":true`)
+	assertContainsAll(t, poll("ACTION_REQUIRED,CONFLICTING"), `"baseline":true`)
+	svc.openPRs[0].CIState = "FAILURE"
+	if out := poll("conflicting,action_required"); out != "" {
+		t.Fatalf("equivalent filters should share a quiet baseline: %s", out)
+	}
+	assertContainsAll(t, poll("CI_FAILED"), `"key":"g/p!1"`, `"currBucket":"CI_FAILED"`)
+}
+
+func TestGitLabWatchSnapshotFailure(t *testing.T) {
+	dir := t.TempDir()
+	h, _ := gitLabFollowUp(t, dir)
+	instance, err := gitlabInstanceDir(dir, "lab.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A directory instead of a file makes the save fail even when running as root.
+	path := filepath.Join(instance, "42", "watch", "snapshot.json")
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.app.sleep = func(context.Context, time.Duration) error { return nil }
+	for _, count := range []string{"1", "2"} {
+		h.stderr.Reset()
+		code := h.app.run(context.Background(), []string{"watch", "--count", count, "--json"})
+		if code != 1 || h.stdout.Len() != 0 {
+			t.Fatalf("failed save reported success: count %s, exit %d, stdout %q", count, code, h.stdout)
+		}
+		assertContainsAll(t, h.stderr.String(), "could not save inbox snapshot")
+	}
+	h.stderr.Reset()
+	h.app.sleep = func(context.Context, time.Duration) error { return os.Remove(path) }
+	if code := h.app.run(context.Background(), []string{"watch", "--count", "2", "--json"}); code != 0 {
+		t.Fatalf("retry failed: %s", h.stderr)
+	}
+	assertContainsAll(t, h.stderr.String(), "will retry")
+	if strings.Count(h.stdout.String(), `"baseline":true`) != 1 {
+		t.Fatalf("only the successful poll should report a baseline: %s", h.stdout)
+	}
+}
+
 func TestGitLabWatchReadsAckEachTick(t *testing.T) {
 	dir := t.TempDir()
 	h, svc := gitLabFollowUp(t, dir)
@@ -308,15 +371,29 @@ func TestGitLabWatchReadsAckEachTick(t *testing.T) {
 func TestGitLabBrokenConfigCannotClearGitHub(t *testing.T) {
 	dir := t.TempDir()
 	h, _ := gitLabFollowUp(t, dir)
-	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte("{"), 0o600); err != nil {
+	gh := &fakeService{viewer: "me"}
+	h.app.service = func(context.Context) (githubService, error) { return gh, nil }
+	h.followUp(t, "ack", "org/api#7", "--note", "reviewer note")
+	bad := `{"defaultPlatform":"gitlab","gitlabHost":"lab.test","cacheTTL":"invalid"}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(bad), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"ack", "--clear"}, {"ack", "g/p!3"}, {"watch", "--platform", "gitlab", "--count", "1"}} {
+	for _, args := range [][]string{
+		{"ack", "--clear"}, {"ack", "g/p!3"}, {"watch", "--platform", "gitlab", "--count", "1"},
+		{"inbox", "--changes"}, {"watch", "--count", "1"},
+	} {
 		if code := h.app.run(context.Background(), args); code != 1 {
-			t.Fatalf("%v returned %d", args, code)
+			t.Errorf("%v returned %d", args, code)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "state.json")); !os.IsNotExist(err) {
-		t.Fatal("unexpected root ACK file")
+	state, err := config.LoadState(dir)
+	if err != nil || state.AckNote("org/api#7") != "reviewer note" || gh.listCalls != 0 {
+		t.Fatalf("unexpected GitHub fallback: calls=%d, state=%+v, err=%v", gh.listCalls, state, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "snapshot.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unexpected root snapshot")
+	}
+	if code := h.app.run(context.Background(), []string{"inbox", "--platform", "github", "--no-acks"}); code != 0 || gh.listCalls != 1 {
+		t.Fatal("explicit GitHub selection should still work")
 	}
 }

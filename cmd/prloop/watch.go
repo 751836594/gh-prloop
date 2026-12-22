@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,9 +40,14 @@ func (a *app) runWatch(ctx context.Context, args []string) int {
 	if code != 0 {
 		return code
 	}
-	if tr.GitLab {
-		// Polling must not consume the user's manual --changes baseline.
-		q.snapshotDir = filepath.Join(q.dir, "watch")
+	if q.gitlab != nil {
+		// Separate watches must not consume each other's events or manual --changes.
+		buckets := make([]string, 0, len(q.bucketFilter))
+		for b := range q.bucketFilter {
+			buckets = append(buckets, string(b))
+		}
+		slices.Sort(buckets)
+		q.snapshotDir = filepath.Join(q.dir, "watch", strings.Join(buckets, ","))
 	}
 
 	st := render.NewStyleFor(a.stdout, opts.noColor)
@@ -64,7 +70,7 @@ func (a *app) runWatch(ctx context.Context, args []string) int {
 			if ctx.Err() != nil {
 				return 0
 			}
-			if opts.count == 1 {
+			if opts.count == 1 || (q.gitlab != nil && tick == opts.count) {
 				return code
 			}
 			a.errf("[%s] warning: poll failed; will retry next interval\n", a.now().Local().Format("15:04:05"))

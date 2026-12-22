@@ -160,10 +160,7 @@ func decideReviewerBucket(
 	failing []string,
 ) (bucket Bucket, reason string) {
 	effectiveCIFailed := ciFailed && !ciAcked
-	author := pr.Author
-	if author == "" {
-		author = "author"
-	}
+	author := cmp.Or(pr.Author, "author")
 
 	switch {
 	case pr.IsDraft:
@@ -171,6 +168,8 @@ func decideReviewerBucket(
 			return BucketWaitingReview, fmt.Sprintf("draft MR by @%s", author)
 		}
 		return BucketWaitingReview, fmt.Sprintf("draft PR by @%s", author)
+	case pr.Platform == review.GitLab && pr.Mergeable == "CONFLICTING":
+		return BucketConflicting, fmt.Sprintf("merge conflicts against %s (author needs to resolve)", pr.BaseRef)
 	case selfApproved:
 		if effectiveCIFailed {
 			return failedCIBucket(pr.Platform, true, RoleReviewer, failing)
@@ -180,9 +179,6 @@ func decideReviewerBucket(
 		}
 		return BucketApproved, approvalReason(&pr, RoleReviewer)
 	case pr.Mergeable == "CONFLICTING":
-		if pr.Platform == review.GitLab {
-			return BucketConflicting, fmt.Sprintf("merge conflicts against %s (author needs to resolve)", pr.BaseRef)
-		}
 		return BucketConflicting, fmt.Sprintf("merge conflicts against %s (author needs to rebase)", pr.BaseRef)
 	case effectiveCIFailed:
 		return failedCIBucket(pr.Platform, false, RoleReviewer, failing)

@@ -41,22 +41,21 @@ func (a *app) loadSnapshot(q inboxQuery) config.InboxSnapshot {
 	return prev
 }
 
-func (a *app) computeAndSaveDelta(ctx context.Context, q inboxQuery, prev config.InboxSnapshot, fetched inboxFetchResult) triage.InboxDelta {
-	now := a.now().UTC()
-	next := config.InboxSnapshot{Viewer: fetched.viewer, SavedAt: now, PRs: triage.BuildSnapshotMap(fetched.triaged)}
+func (a *app) computeAndSaveDelta(ctx context.Context, q inboxQuery, prev config.InboxSnapshot, fetched inboxFetchResult) (delta triage.InboxDelta, exitCode int) {
+	at := a.now().UTC()
 	if q.gitlab != nil && !fetched.fetchedAt.IsZero() {
-		next.SavedAt = fetched.fetchedAt
+		at = fetched.fetchedAt
 	}
-	var delta triage.InboxDelta
+	next := config.InboxSnapshot{Viewer: fetched.viewer, SavedAt: at, PRs: triage.BuildSnapshotMap(fetched.triaged)}
 	if prev.SavedAt.IsZero() {
-		delta = triage.InboxDelta{Baseline: true, CurrentAt: now, CurrentOpen: len(fetched.triaged)}
+		delta = triage.InboxDelta{Baseline: true, CurrentAt: at, CurrentOpen: len(fetched.triaged)}
 	} else {
 		var states map[string]string
 		if q.limit == 0 {
 			keys := triage.DisappearedKeys(prev.PRs, next.PRs)
 			states = a.probeDisappearedPRStates(ctx, q.gitlab, keys, prev.PRs)
 		}
-		delta = triage.ComputeDelta(prev.PRs, fetched.triaged, states, prev.SavedAt, now)
+		delta = triage.ComputeDelta(prev.PRs, fetched.triaged, states, prev.SavedAt, at)
 		if len(q.bucketFilter) > 0 {
 			delta.Changes = filterDeltasByBuckets(delta.Changes, q.bucketFilter)
 		}
@@ -68,9 +67,13 @@ func (a *app) computeAndSaveDelta(ctx context.Context, q inboxQuery, prev config
 		delta.Changes = []triage.PRDelta{}
 	}
 	if err := config.SaveInboxSnapshot(q.snapshotDir, q.scopeKey, next); err != nil {
+		if q.gitlab != nil {
+			a.errf("error: could not save inbox snapshot: %v\n", err)
+			return triage.InboxDelta{}, 1
+		}
 		a.errf("warning: could not save inbox snapshot: %v\n", err)
 	}
-	return delta
+	return delta, 0
 }
 
 func (a *app) resolveConfigDir() (string, error) {

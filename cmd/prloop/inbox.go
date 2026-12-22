@@ -2,6 +2,7 @@ package prloop
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"maps"
@@ -186,7 +187,8 @@ type inboxQuery struct {
 
 func (a *app) prepareInbox(ctx context.Context, opts inboxOptions) (q inboxQuery, tr i18n.Bundle, code int) {
 	cfg, err := a.readConfig()
-	if err != nil && opts.platform != "" && !strings.EqualFold(opts.platform, platformGitHub) {
+	// Falling back to GitHub on a broken config could prune unrelated ACKs.
+	if err != nil && !strings.EqualFold(opts.platform, platformGitHub) {
 		a.errln("error: cannot select a platform without a readable config")
 		return q, tr, 1
 	}
@@ -245,7 +247,7 @@ func (a *app) prepareGitLabInbox(ctx context.Context, q *inboxQuery, host string
 	}
 	if !needsState {
 		// The first ordinary inbox needs no extra request until there is local state.
-		if _, err := os.Stat(instance); os.IsNotExist(err) {
+		if _, err := os.Stat(instance); errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 	}
@@ -300,9 +302,9 @@ func (a *app) readInbox(ctx context.Context, q inboxQuery, tr i18n.Bundle) (resu
 	}
 	fetched.triaged = triage.TriageAllForRoleWithAckInfo(q.role, prs, fetched.viewer, q.filter, acks)
 	if q.changes {
-		fetched.delta = a.computeAndSaveDelta(ctx, q, prev, fetched)
+		fetched.delta, code = a.computeAndSaveDelta(ctx, q, prev, fetched)
 	}
-	return fetched, 0
+	return fetched, code
 }
 
 func (a *app) outputInbox(opts inboxOptions, fetched inboxFetchResult, tr i18n.Bundle) int {

@@ -302,6 +302,42 @@ func TestClassifyGitLabReviewerAckPreservesFormalReview(t *testing.T) {
 	}
 }
 
+func TestClassifyReviewerApprovedWithConflicts(t *testing.T) {
+	reviewedAt := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	ackAt := reviewedAt.Add(2 * time.Minute)
+	author := &review.Author{Login: "alice"}
+	dev := &review.Author{Login: "dev"}
+	const conflictReason = "merge conflicts against main (author needs to resolve)"
+	for _, tc := range []struct {
+		name, platform string
+		ackAt          time.Time
+		bucket         Bucket
+		pending        int
+		reason         string
+	}{
+		{"GitLab before ack", review.GitLab, time.Time{}, BucketConflicting, 1, conflictReason},
+		{"GitLab after ack", review.GitLab, ackAt, BucketConflicting, 0, conflictReason},
+		{"GitHub after ack", "", ackAt, BucketApproved, 0, "approved by you; ready to merge"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := review.Change{
+				Platform: tc.platform, Author: author.Login, BaseRef: "main", Mergeable: "CONFLICTING",
+				ReviewDecision: "APPROVED", CIState: "SUCCESS",
+				Reviews:  []review.Review{{Author: dev, State: "APPROVED", SubmittedAt: reviewedAt}},
+				Comments: []review.Comment{{Author: author, CreatedAt: reviewedAt.Add(time.Minute), Body: "Thanks for reviewing."}},
+			}
+			got := ClassifyReviewerWithAck(pr, dev.Login, nil, tc.ackAt)
+			if got.Bucket != tc.bucket || got.Reason != tc.reason {
+				t.Errorf("got %s (%q), want %s (%q)", got.Bucket, got.Reason, tc.bucket, tc.reason)
+			}
+			if got.EffectiveReview != "APPROVED" || got.AckedLocally || len(got.UnaddressedFeedback) != tc.pending {
+				t.Errorf("review = %s, acked = %v, pending = %d, want APPROVED, false, %d",
+					got.EffectiveReview, got.AckedLocally, len(got.UnaddressedFeedback), tc.pending)
+			}
+		})
+	}
+}
+
 func TestGitLabReviewerFollowUpWithoutDecision(t *testing.T) {
 	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
 	author := &review.Author{Login: "alice"}

@@ -177,9 +177,13 @@ func diffExistingPR(key string, prev PRSnapshot, item TriagedPR) (PRDelta, bool)
 
 	if hasNewerFeedback(prev, item) {
 		base.Kind = DeltaNewFeedback
-		if prev.Bucket != item.Bucket {
+		switch {
+		case prev.Bucket != item.Bucket:
 			base.Summary = fmt.Sprintf("%s -> %s (%s)", prev.Bucket, item.Bucket, item.Reason)
-		} else {
+		case item.Bucket != BucketActionRequired:
+			events := item.UnaddressedFeedback
+			base.Summary = feedbackReason(item.PR.Platform, events[len(events)-1])
+		default:
 			base.Summary = item.Reason
 		}
 		return base, true
@@ -205,13 +209,17 @@ func diffExistingPR(key string, prev PRSnapshot, item TriagedPR) (PRDelta, bool)
 }
 
 func hasNewerFeedback(prev PRSnapshot, item TriagedPR) bool {
-	if item.Bucket != BucketActionRequired {
-		return false
-	}
 	if item.PR.Platform == review.GitLab {
+		sameActionableBucket := item.Bucket == prev.Bucket && item.IsActionable()
+		if item.Bucket != BucketActionRequired && !sameActionableBucket {
+			return false
+		}
 		// Undoing or expiring an ACK can expose old feedback again.
 		events := item.UnaddressedFeedback
 		return len(events) > 0 && (prev.LastHumanAt == nil || events[len(events)-1].Time.After(*prev.LastHumanAt))
+	}
+	if item.Bucket != BucketActionRequired {
+		return false
 	}
 	if prev.Bucket != BucketActionRequired {
 		return true

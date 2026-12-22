@@ -126,16 +126,32 @@ func (c ackOptions) validateFlakeOptions() error {
 	return nil
 }
 
+func ackReferencePlatform(args []string) (string, error) {
+	var inferred string
+	for _, arg := range args {
+		platform := referencePlatform(arg)
+		if platform == "" {
+			continue
+		}
+		if inferred != "" && inferred != platform {
+			return "", errors.New("cannot mix GitHub and GitLab references in one ack command")
+		}
+		inferred = platform
+	}
+	return inferred, nil
+}
+
 func (a *app) runAck(ctx context.Context, args []string) int {
 	o, handled, code := a.parseAckOptions(args)
 	if handled {
 		return code
 	}
-	cfg, cfgErr := a.readConfig()
-	inferred := ""
-	if len(o.args) > 0 {
-		inferred = referencePlatform(o.args[0])
+	inferred, err := ackReferencePlatform(o.args)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 2
 	}
+	cfg, cfgErr := a.readConfig()
 	platform, err := selectPlatform(o.platform, inferred, cfg.DefaultPlatform)
 	if err != nil {
 		a.errf("error: %v\n", err)

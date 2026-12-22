@@ -136,7 +136,7 @@ gh prloop inbox --platform gitlab --changes --json  # 与上次快照对比
 
 工具根据 GitLab 账户类型、机器人后缀（`[bot]`、`-bot`、`_bot`）以及 `--ignore-bots` 或 `ignoreBots` 指定的名单过滤机器人，审批记录也适用。用 `--include-bots` 可以包含这些账号。GitLab 的审批要求仍然有效。
 
-GitLab 收件箱需要显式传入 `--cache` 和时长才会启用缓存。`cacheTTL` 设置适用于 GitHub。第一次运行 `--changes` 会建立基线，后续默认实时拉取数据，与上次快照对比。显式传入 `--cache` 时，增量模式可以复用仍在有效期内且不早于上次快照的数据。
+GitLab 收件箱需要显式传入 `--cache` 和时长才会启用缓存。`cacheTTL` 设置适用于 GitHub。第一次运行 `--changes` 会建立基线，后续默认实时拉取数据。传入 `--cache` 时，可以复用仍在有效期内且不早于上次快照的数据。增量对比的时间以实际拉取数据的时间为准。
 
 GitLab 的 `inbox --changes` 和 `watch` 增量 JSON 顶层包含 `"platform": "gitlab"`，每条变化的 `key` 形如 `group/subgroup/project!123`。新进入队列的 MR 仍使用 `NEW_PR`。`REMOVED` 表示 MR 离开了本次查询的开放队列，最终状态尚未确认。
 
@@ -230,7 +230,7 @@ gh prloop watch --platform gitlab --role reviewer --notify
 gh prloop watch --platform gitlab --count 2 --json
 ```
 
-GitLab `watch` 读取本地已读记录，每轮都实时拉取数据。它使用独立的比较基线，与手动运行 `inbox --changes` 生成的快照互不影响。用 `--count` 限定轮询次数，用 `--json` 逐行输出基线和变化事件。
+GitLab `watch` 读取本地已读记录，每轮都实时拉取数据。不同的 `--bucket` 组合各自保存比较基线，与手动运行 `inbox --changes` 生成的快照互不影响。用 `--count` 限定轮询次数，用 `--json` 逐行输出基线和变化事件。
 
 ### 6. 贡献统计、配置向导与环境一键自检（`stats` / `init` / `doctor`）
 ```bash

@@ -136,7 +136,7 @@ As an author, replying in a discussion leaves feedback on the MR overview pendin
 
 For GitLab, `gh-prloop` filters bots by account type, bot suffixes (`[bot]`, `-bot`, `_bot`), and your `--ignore-bots` or `ignoreBots` list. Use `--include-bots` to include their comments and approvals. GitLab's review requirements still apply.
 
-GitLab inbox caching requires an explicit `--cache` duration. The `cacheTTL` setting applies to GitHub. The first `--changes` run establishes a baseline. Later runs compare against the previous snapshot and fetch live data by default. With an explicit `--cache`, changes mode can reuse a cache entry within the requested age and at least as recent as the previous snapshot.
+GitLab inbox caching requires an explicit `--cache` duration. The `cacheTTL` setting applies to GitHub. The first `--changes` run establishes a baseline. Later runs fetch live data by default. With `--cache`, a comparison can reuse data within the requested age and at least as recent as the previous snapshot. The comparison window uses the time the data was fetched.
 
 GitLab change JSON from `inbox --changes` or `watch` has a top-level `"platform": "gitlab"` and a `key` like `group/subgroup/project!123` for each change. The `NEW_PR` event also labels new MRs. `REMOVED` means the MR left the queried open queue with its final state unconfirmed.
 
@@ -230,7 +230,7 @@ gh prloop watch --platform gitlab --role reviewer --notify
 gh prloop watch --platform gitlab --count 2 --json
 ```
 
-GitLab `watch` reads local acknowledgments and fetches live data on every poll. It keeps its own comparison baseline, independent of manual `inbox --changes` snapshots. Use `--count` to bound the run or `--json` for newline-delimited baseline and change events.
+GitLab `watch` reads local acknowledgments and fetches live data on every poll. Each set of `--bucket` filters has its own baseline, independent of manual `inbox --changes` snapshots. Use `--count` to bound the run or `--json` for newline-delimited baseline and change events.
 
 ### 6. Contributor stats, setup wizard & environment health check (`stats` / `init` / `doctor`)
 ```bash

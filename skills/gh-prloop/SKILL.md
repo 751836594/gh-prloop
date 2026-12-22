@@ -184,7 +184,7 @@ gh prloop watch --platform gitlab --count 2 --json
 
 Apply the `pack` reference and branch lookup rules to `ack`, including HTTPS MR URLs on `gitlabHost` or a configured alias. Keep each batch on a single platform. Acknowledge non-blocking feedback locally. New human feedback or `--until` expiry can bring the MR back into the actionable queue. Formal change requests, re-review reminders after new commits, CI failures, and merge conflicts stay visible.
 
-GitLab `watch` reads local acknowledgments, fetches live data on every poll, and keeps a separate baseline from manual `inbox --changes` snapshots. Pass `--no-acks` to `inbox` or `watch` to ignore local acknowledgments.
+GitLab `watch` reads local acknowledgments and fetches live data on every poll. Each set of `--bucket` filters has its own baseline, independent of manual `inbox --changes` snapshots. Pass `--no-acks` to `inbox` or `watch` to ignore local acknowledgments.
 
 GitLab acknowledgments, caches, and snapshots live under `gitlab/` in the configuration directory. They are scoped by API host (including its port) and numeric GitLab user ID. Acknowledgment operations and cache hits require online identity verification. GitHub continues to use `state.json`, `inbox-cache.json`, and `snapshot.json` in the configuration root.
 
