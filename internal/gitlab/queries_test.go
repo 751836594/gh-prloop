@@ -207,6 +207,60 @@ func TestInboxQueryComplexity(t *testing.T) {
 	}
 }
 
+func TestMergeRequestState(t *testing.T) {
+	const wantQuery = `query MergeRequestState($project: ID!, $iid: String!) {
+  project(fullPath: $project) { mergeRequest(iid: $iid) { state } }
+}`
+	ref := MRRef{Project: "g/sub/p", IID: 12}
+	for _, tt := range []struct{ state, want string }{
+		{"opened", "OPENED"},
+		{"merged", "MERGED"},
+		{"closed", "CLOSED"},
+	} {
+		t.Run(tt.state, func(t *testing.T) {
+			client := graphClient(t, 1, func(req graphQLRequest) string {
+				if req.Query != wantQuery || len(req.Variables) != 2 ||
+					req.Variables["project"] != "g/sub/p" || req.Variables["iid"] != "12" {
+					t.Errorf("unexpected state query: %+v", req)
+				}
+				return fmt.Sprintf(`{"data":{"project":{"mergeRequest":{"state":%q}}}}`, tt.state)
+			})
+			if got, err := client.MergeRequestState(context.Background(), ref); got != tt.want || err != nil {
+				t.Fatalf("MergeRequestState = (%q, %v), want (%q, nil)", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestMergeRequestStateUnavailable(t *testing.T) {
+	for _, tt := range []struct{ name, body string }{
+		{"inaccessible project", `{"data":{"project":null}}`},
+		{"inaccessible merge request", `{"data":{"project":{"mergeRequest":null}}}`},
+		{"missing state", `{"data":{"project":{"mergeRequest":{}}}}`},
+		{"partial data", `{"data":{"project":{"mergeRequest":{"state":"closed"}}},"errors":[{"message":"synthetic-secret"}]}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := graphClient(t, 1, func(graphQLRequest) string { return tt.body })
+			got, err := client.MergeRequestState(context.Background(), MRRef{Project: "g/p", IID: 1})
+			if got != "" || err == nil {
+				t.Fatalf("MergeRequestState = (%q, %v), want an error without state", got, err)
+			}
+			if strings.Contains(err.Error(), "synthetic-secret") {
+				t.Errorf("MergeRequestState error includes response details: %v", err)
+			}
+		})
+	}
+}
+
+func TestMergeRequestStateRejectsInvalidRef(t *testing.T) {
+	client := graphClient(t, 0, func(graphQLRequest) string { return "" })
+	for _, ref := range []MRRef{{Project: "p", IID: 1}, {Project: "g/p"}} {
+		if got, err := client.MergeRequestState(context.Background(), ref); got != "" || err == nil {
+			t.Errorf("MergeRequestState(%v) = (%q, %v), want an error without state", ref, got, err)
+		}
+	}
+}
+
 func TestGetMergeRequest(t *testing.T) {
 	client := graphClient(t, 1, func(req graphQLRequest) string {
 		if req.Variables["project"] != "g/sub/p" || req.Variables["iid"] != "12" ||

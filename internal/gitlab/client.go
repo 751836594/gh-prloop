@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/751836594/gh-prloop/internal/review"
 )
@@ -59,6 +60,25 @@ func NewClient(ctx context.Context, host string) (*Client, error) {
 		baseURL: baseURL,
 		token:   token,
 	}, nil
+}
+
+// CurrentUser returns the authenticated GitLab user's numeric ID and username.
+func (c *Client) CurrentUser(ctx context.Context) (id int64, username string, err error) {
+	body, _, err := c.request(ctx, http.MethodGet, "/api/v4/user", nil)
+	if err != nil {
+		return 0, "", err
+	}
+	var user struct {
+		ID       int64  `json:"id"`
+		Username string `json:"username"`
+	}
+	if err := json.Unmarshal(body, &user); err != nil {
+		return 0, "", errors.New("decode current GitLab user")
+	}
+	if user.ID <= 0 || user.Username == "" || strings.ContainsFunc(user.Username, unicode.IsSpace) {
+		return 0, "", errors.New("cannot identify the current GitLab user")
+	}
+	return user.ID, user.Username, nil
 }
 
 type graphQLRequest struct {
