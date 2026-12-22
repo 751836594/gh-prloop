@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Use `inbox --json --compact` for a single-line, versioned GitHub or GitLab summary with filter and bucket counts, recent feedback, and warnings. Plain `--json` returns the full array.
 - Use `inbox --match <substring>` to find a PR or MR by project path, full reference, title, or source branch within the fetched inbox.
 - Add single-line `--json --compact` output to `pack` for status, files, and feedback, and to `ci` for review progress and grouped CI diagnoses.
-- Preview legacy GitHub acknowledgments with `ack --platform github --import-legacy --dry-run`. Import missing records into the current account after confirming they belong to it.
+- Preview legacy GitHub acknowledgments with `ack --platform github --import-legacy --dry-run`. Confirm the destination with `--confirm-account HOST/USER_ID` to import missing records.
 
 ### Changed
 
@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Serialize local acknowledgment updates so concurrent commands preserve each other’s records.
+- Keep reviewer acknowledgments when a PR is absent from the GitHub author inbox. Only remove records for confirmed merges and closures.
+- Check GitHub cache and snapshot files in `doctor`. Report snapshot write failures in `inbox --changes` and `watch`.
 - Avoid inferring a CI flake from an incomplete file list. Keep GitLab pack links in sync with the diagnosed pipeline.
 - Exclude command-only inline comments such as `/retest` from review feedback.
 - Reject PR links to unsupported hosts or ports before contacting GitHub.com.

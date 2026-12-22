@@ -214,7 +214,7 @@ func TestSubcommandHelpSpecs(t *testing.T) {
 	wantByCommand := map[string][]string{
 		"inbox": {"--platform <github|gitlab|auto>", "gh prloop --platform gitlab", "inbox --platform gitlab --role reviewer", "inbox --platform github --changes", "inbox --platform gitlab --changes", "--no-acks"},
 		"pack":  {"--platform <github|gitlab|auto>", "pack --platform gitlab", "pack --role reviewer 'group/subgroup/project!123'"},
-		"ack":   {"--platform <github|gitlab|auto>", "ack --platform gitlab 'group/subgroup/project!123'", "--ci", "--all-flakes", "\n  --import-legacy ", "ack --platform github --import-legacy --dry-run"},
+		"ack":   {"--platform <github|gitlab|auto>", "ack --platform gitlab 'group/subgroup/project!123'", "--ci", "--all-flakes", "\n  --import-legacy ", "\n  --confirm-account <host/userId>", "ack --platform github --import-legacy --dry-run"},
 		"watch": {"--platform <github|gitlab|auto>", "watch --platform gitlab --repo group/subgroup/project"},
 	}
 	for _, b := range []Bundle{For(LangEN), For(LangZH)} {
@@ -266,8 +266,8 @@ func TestLegacyAckHint(t *testing.T) {
 		lang    Lang
 		confirm string
 	}{
-		{LangEN, "Confirm the old acknowledgments belong to the current GitHub account before removing --dry-run"},
-		{LangZH, "请先确认旧记录属于当前 GitHub 账号，再去掉 --dry-run"},
+		{LangEN, "Confirm all records belong to the previewed GitHub account before using --confirm-account"},
+		{LangZH, "请先确认旧记录都属于预览中的 GitHub 账号，再用 --confirm-account"},
 	} {
 		hint := For(tc.lang).LegacyAckHint()
 		for _, want := range []string{"state.json", "gh prloop ack --platform github --import-legacy --dry-run", tc.confirm} {

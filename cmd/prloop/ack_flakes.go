@@ -49,7 +49,7 @@ func (a *app) runAckAllFlakes(ctx context.Context, svc githubService, root strin
 	}
 	prs = filterExcludedRepos(prs, cfg.IgnoreRepos)
 
-	st, err := loadLocalAckState(dir)
+	st, err := config.LoadState(dir)
 	if err != nil {
 		a.errf("error loading state: %v\n", err)
 		return 1
@@ -156,27 +156,23 @@ func nonFlakeReason(diags []triage.JobDiagnosis) string {
 	return ""
 }
 
-// Reload after network calls so an intervening acknowledgment is retained.
 func persistFlakeAcks(dir string, entries []ackFlakeEntry, opts ackOptions) error {
-	st, err := loadLocalAckState(dir)
-	if err != nil {
-		return err
-	}
 	var untilPtr *time.Time
 	if !opts.until.IsZero() {
 		u := opts.until.UTC()
 		untilPtr = &u
 	}
-	for _, e := range entries {
-		key := strings.ToLower(strings.TrimSpace(e.PR))
-		st.SetAckWithMetaEntry(key, opts.now, config.AckMeta{
-			Note:            opts.note,
-			Until:           untilPtr,
-			CIHeadSHA:       e.HeadSHA,
-			CIFailingChecks: e.FailingChecks,
-		})
-	}
-	return config.SaveState(dir, st)
+	return config.UpdateState(dir, func(st *config.State) bool {
+		for _, e := range entries {
+			st.SetAckWithMetaEntry(e.PR, opts.now, config.AckMeta{
+				Note:            opts.note,
+				Until:           untilPtr,
+				CIHeadSHA:       e.HeadSHA,
+				CIFailingChecks: e.FailingChecks,
+			})
+		}
+		return true
+	})
 }
 
 func (a *app) renderAckFlakesEmpty(dryRun, jsonOut bool, style render.Style, tr i18n.Bundle) int {

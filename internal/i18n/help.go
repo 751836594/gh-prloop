@@ -271,7 +271,7 @@ var commandSpecs = []CommandSpec{
 			"gh prloop ack --list [--json]",
 			"gh prloop ack --undo [PR-or-MR-reference ...]",
 			"gh prloop ack --clear",
-			"gh prloop ack --platform github --import-legacy [--dry-run] [--json]",
+			"gh prloop ack --platform github --import-legacy (--dry-run | --confirm-account HOST/USER_ID) [--json]",
 		},
 		UsageZH: []string{
 			"gh prloop ack [owner/repo#编号|PR链接 ...] [参数]",
@@ -281,7 +281,7 @@ var commandSpecs = []CommandSpec{
 			"gh prloop ack --list [--json]",
 			"gh prloop ack --undo [PR 或 MR 引用 ...]",
 			"gh prloop ack --clear",
-			"gh prloop ack --platform github --import-legacy [--dry-run] [--json]",
+			"gh prloop ack --platform github --import-legacy (--dry-run | --confirm-account HOST/USER_ID) [--json]",
 		},
 		Flags: []FlagSpec{
 			{
@@ -294,6 +294,7 @@ var commandSpecs = []CommandSpec{
 			{Name: "ci", IsBool: true, DescEN: "Snooze confirmed flakes for the current head. GitLab uses failed job IDs", DescZH: "静默当前提交已确认的偶发失败。GitLab 使用失败任务的 ID"},
 			{Name: "all-flakes", IsBool: true, DescEN: "Batch-snooze PRs or MRs whose failures are all LIKELY_EXTERNAL_OR_FLAKE (requires --ci)", DescZH: "批量静默所有失败项均为 LIKELY_EXTERNAL_OR_FLAKE 的 PR 或 MR（需配合 --ci）"},
 			{Name: "import-legacy", IsBool: true, DescEN: "Copy legacy state.json acknowledgments after confirming they belong to the current GitHub account", DescZH: "确认旧版 state.json 的记录属于当前 GitHub 账号后再导入"},
+			{Name: "confirm-account", ValueHintEN: "host/userId", DescEN: "For --import-legacy, confirm the host and numeric user ID from the preview", DescZH: "导入旧记录时，用预览中的主机名和数字用户 ID 确认目标账号"},
 			{Name: "dry-run", IsBool: true, DescEN: "Preview --all-flakes or --import-legacy without writing local state", DescZH: "预览 --all-flakes 或 --import-legacy，不写入本地状态"},
 			{Name: "repo", ValueHintEN: "path,...", DescEN: "Filter by repository or GitLab project path with --all-flakes (comma-separated)", DescZH: "配合 --all-flakes 按仓库或 GitLab 项目路径过滤，多个路径用逗号分隔"},
 			{Name: "limit", ValueHintEN: "n", DescEN: "Max open PRs or MRs to scan with --all-flakes (0 = all)", DescZH: "配合 --all-flakes 最多扫描的开放 PR 或 MR 数量（0 表示全部）"},

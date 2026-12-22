@@ -2,6 +2,7 @@ package prloop
 
 import (
 	"errors"
+	"fmt"
 	"os"
 
 	"github.com/751836594/gh-prloop/internal/config"
@@ -16,6 +17,9 @@ func (o ackOptions) validateLegacyImport(until string) error {
 	if o.note != "" || until != "" || o.repoFilter != "" || o.limit != 0 {
 		return errors.New("--import-legacy does not accept --note, --until, --repo, or --limit")
 	}
+	if !o.dryRun && o.confirmAccount == "" {
+		return errors.New("preview with --import-legacy --dry-run, then pass --confirm-account HOST/USER_ID")
+	}
 	return nil
 }
 
@@ -29,32 +33,20 @@ type legacyAckImportReport struct {
 }
 
 func (a *app) importLegacyAcks(root, dir, host string, id int64, login string, o ackOptions, tr i18n.Bundle) int {
-	source, err := loadLocalAckState(root)
+	if !o.dryRun && o.confirmAccount != fmt.Sprintf("%s/%d", host, id) {
+		a.errln("error: --confirm-account does not match the current GitHub account. Run --import-legacy --dry-run again")
+		return 1
+	}
+	// The chosen config root may itself be a symlink. LoadState still rejects a linked state.json.
+	source, err := config.LoadState(root)
 	if err != nil {
-		// Decode errors can include private values from malformed fields.
 		a.errln("error: cannot read legacy state.json. Check the file format and permissions")
 		return 1
 	}
-	target, err := loadLocalAckState(dir)
-	if err != nil {
-		a.errln("error: cannot read target state.json. Check the file format and permissions")
-		return 1
-	}
-
 	report := legacyAckImportReport{Host: host, Login: login, UserID: id, DryRun: o.dryRun}
-	for key, at := range source.Acks {
-		if _, exists := target.Acks[key]; exists || !isLegacyGitHubAckKey(key) {
-			report.Skipped++
-			continue
-		}
-		target.SetAckWithMetaEntry(key, at, source.AckMeta[key])
-		report.Imported++
-	}
-	if !o.dryRun && report.Imported > 0 {
-		if err := config.SaveState(dir, target); err != nil {
-			a.errf("error saving imported ACKs: %v\n", err)
-			return 1
-		}
+	if err := report.merge(dir, source); err != nil {
+		a.errf("error importing into target state.json: %v\n", err)
+		return 1
 	}
 	if o.jsonOut {
 		return a.writeJSON(report)
@@ -63,11 +55,44 @@ func (a *app) importLegacyAcks(root, dir, host string, id int64, login string, o
 	return 0
 }
 
+func (r *legacyAckImportReport) merge(dir string, source config.State) error {
+	// Filter before locking so an empty import creates no account directory.
+	for key := range source.Acks {
+		if !isLegacyGitHubAckKey(key) {
+			source.DeleteAck(key)
+			r.Skipped++
+		}
+	}
+	merge := func(target *config.State) bool {
+		for key, at := range source.Acks {
+			if _, exists := target.Acks[key]; exists {
+				r.Skipped++
+				continue
+			}
+			target.SetAckWithMetaEntry(key, at, source.AckMeta[key])
+			r.Imported++
+		}
+		return r.Imported > 0
+	}
+	if !r.DryRun && len(source.Acks) > 0 {
+		return config.UpdateState(dir, merge)
+	}
+	target, err := config.LoadState(dir)
+	if err != nil || !merge(&target) {
+		return err
+	}
+	return target.Validate()
+}
+
 func legacyAcksPending(root, dir string) bool {
 	if _, err := stateFileSize(dir, "state.json"); !errors.Is(err, os.ErrNotExist) {
 		return false
 	}
-	state, err := loadLocalAckState(root)
+	return hasLegacyAcks(root)
+}
+
+func hasLegacyAcks(root string) bool {
+	state, err := config.LoadState(root)
 	if err != nil {
 		return false
 	}

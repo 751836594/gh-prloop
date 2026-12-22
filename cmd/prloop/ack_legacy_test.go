@@ -48,7 +48,7 @@ func TestLegacyAckImportMerge(t *testing.T) {
 
 	h := newTestHarness(nil, nil)
 	tr := i18n.For(i18n.LangEN)
-	if code := h.app.importLegacyAcks(root, dir, "github.com", 42, "octocat", ackOptions{}, tr); code != 0 {
+	if code := h.app.importLegacyAcks(root, dir, "github.com", 42, "octocat", ackOptions{confirmAccount: "github.com/42"}, tr); code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, h.stderr)
 	}
 	assertContainsAll(t, h.stdout.String(), "Imported 1", "github.com @octocat (ID 42)", "Skipped 4")
@@ -71,7 +71,7 @@ func TestLegacyAckImportMerge(t *testing.T) {
 	t.Run("repeat", func(t *testing.T) {
 		before := statStateTestFile(t, dest)
 		h.stdout.Reset()
-		if code := h.app.importLegacyAcks(root, dir, "github.com", 42, "octocat", ackOptions{}, tr); code != 0 {
+		if code := h.app.importLegacyAcks(root, dir, "github.com", 42, "octocat", ackOptions{confirmAccount: "github.com/42"}, tr); code != 0 {
 			t.Fatalf("repeat import exit %d, stderr %q", code, h.stderr)
 		}
 		assertContainsAll(t, h.stdout.String(), "Imported 0", "Skipped 5")
@@ -105,11 +105,11 @@ func TestLegacyAckImportDryRunAndMetadata(t *testing.T) {
 	if code := h.app.importLegacyAcks(root, dir, "github.com", 42, "octocat", ackOptions{dryRun: true}, tr); code != 0 {
 		t.Fatalf("Chinese dry-run exit %d, stderr %q", code, h.stderr)
 	}
-	assertContainsAll(t, h.stdout.String(), "github.com @octocat（ID 42）", "预计导入 1", "跳过 0")
+	assertContainsAll(t, h.stdout.String(), "github.com @octocat（ID 42）", "预计导入 1", "跳过 0", "--confirm-account github.com/42")
 	assertStatePathMissing(t, filepath.Join(root, "github"))
 
 	h.stdout.Reset()
-	if code := h.app.importLegacyAcks(root, dir, "github.com", 42, "octocat", ackOptions{}, tr); code != 0 {
+	if code := h.app.importLegacyAcks(root, dir, "github.com", 42, "octocat", ackOptions{confirmAccount: "github.com/42"}, tr); code != 0 {
 		t.Fatalf("import exit %d, stderr %q", code, h.stderr)
 	}
 	assertContainsAll(t, h.stdout.String(), "已导入 1")
@@ -144,7 +144,7 @@ func TestLegacyAckImportWithoutCandidates(t *testing.T) {
 				t.Fatal("hint found an ACK that cannot be imported")
 			}
 			h := newTestHarness(nil, nil)
-			if code := h.app.importLegacyAcks(root, dir, "github.com", 42, "octocat", ackOptions{}, i18n.For(i18n.LangEN)); code != 0 {
+			if code := h.app.importLegacyAcks(root, dir, "github.com", 42, "octocat", ackOptions{confirmAccount: "github.com/42"}, i18n.For(i18n.LangEN)); code != 0 {
 				t.Fatalf("exit %d, stderr %q", code, h.stderr)
 			}
 			assertContainsAll(t, h.stdout.String(), "Imported 0")
@@ -170,7 +170,7 @@ func TestLegacyAckImportRejectsInvalidFiles(t *testing.T) {
 					t.Fatal("showed an import hint with an invalid state file")
 				}
 				h := newTestHarness(nil, nil)
-				code := h.app.importLegacyAcks(root, dir, "github.com", 42, "octocat", ackOptions{jsonOut: true}, i18n.For(i18n.LangEN))
+				code := h.app.importLegacyAcks(root, dir, "github.com", 42, "octocat", ackOptions{confirmAccount: "github.com/42", jsonOut: true}, i18n.For(i18n.LangEN))
 				if code != 1 || h.stdout.Len() != 0 || !strings.Contains(h.stderr.String(), role+" state.json") || strings.Contains(h.stderr.String(), "private timestamp fixture") {
 					t.Fatalf("unexpected failure exit %d, stdout %q, stderr %q", code, h.stdout, h.stderr)
 				}
@@ -198,12 +198,18 @@ func TestLegacyAckImportRejectsOversizedMerge(t *testing.T) {
 	}
 	dest := filepath.Join(dir, "state.json")
 	before := readStateTestFile(t, dest)
-	h := newTestHarness(nil, nil)
-	if code := h.app.importLegacyAcks(root, dir, "github.com", 42, "octocat", ackOptions{}, i18n.For(i18n.LangEN)); code != 1 {
-		t.Fatalf("oversized merge exit %d, wanted 1", code)
-	}
-	if got := readStateTestFile(t, dest); got != before {
-		t.Fatal("oversized merge modified target state")
+	for _, opts := range []ackOptions{{dryRun: true}, {confirmAccount: "github.com/42"}} {
+		h := newTestHarness(nil, nil)
+		code := h.app.importLegacyAcks(root, dir, "github.com", 42, "octocat", opts, i18n.For(i18n.LangEN))
+		if code != 1 || h.stdout.Len() != 0 || !strings.Contains(h.stderr.String(), "exceeds") {
+			t.Fatalf("oversized merge (dry run %t): exit %d, stderr %q", opts.dryRun, code, h.stderr)
+		}
+		if got := readStateTestFile(t, dest); got != before {
+			t.Fatal("oversized merge modified target state")
+		}
+		if opts.dryRun {
+			assertStatePathMissing(t, filepath.Join(dir, "state.lock"))
+		}
 	}
 }
 

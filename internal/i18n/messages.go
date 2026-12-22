@@ -906,30 +906,30 @@ func (b Bundle) Stats() StatsLabels {
 	}
 }
 
-const legacyAckPreviewCommand = "gh prloop ack --platform github --import-legacy --dry-run"
+const legacyAckCommand = "gh prloop ack --platform github --import-legacy"
+const legacyAckPreviewCommand = legacyAckCommand + " --dry-run"
 
 // LegacyAckHint explains how to preview and import legacy GitHub acknowledgments.
 func (b Bundle) LegacyAckHint() string {
 	if b.IsZH() {
-		return "在配置根目录中发现旧版 state.json。运行 `" + legacyAckPreviewCommand + "` 预览。请先确认旧记录属于当前 GitHub 账号，再去掉 --dry-run 导入。"
+		return "在配置根目录中发现旧版 state.json。运行 `" + legacyAckPreviewCommand + "` 预览。请先确认旧记录都属于预览中的 GitHub 账号，再用 --confirm-account 导入。"
 	}
-	return "Found legacy state.json in the configuration root. Run `" + legacyAckPreviewCommand + "` to preview the import. Confirm the old acknowledgments belong to the current GitHub account before removing --dry-run to import them."
+	return "Found legacy state.json in the configuration root. Run `" + legacyAckPreviewCommand + "` to preview the import. Confirm all records belong to the previewed GitHub account before using --confirm-account."
 }
 
 // LegacyAckImport identifies the target account without revealing any ACK contents.
 func (b Bundle) LegacyAckImport(host, login string, id int64, imported, skipped int, dryRun bool) string {
-	if b.IsZH() {
-		action := "已导入"
-		if dryRun {
-			action = "预计导入"
+	if !dryRun {
+		if b.IsZH() {
+			return fmt.Sprintf("%s @%s（ID %d）已导入 %d 条旧 GitHub ACK，跳过 %d 条。", host, login, id, imported, skipped)
 		}
-		return fmt.Sprintf("%s @%s（ID %d）%s %d 条旧 GitHub ACK，跳过 %d 条。", host, login, id, action, imported, skipped)
+		return fmt.Sprintf("Imported %d legacy GitHub ACKs to %s @%s (ID %d). Skipped %d.", imported, host, login, id, skipped)
 	}
-	action := "Imported"
-	if dryRun {
-		action = "Would import"
+	cmd := fmt.Sprintf("%s --confirm-account %s/%d", legacyAckCommand, host, id)
+	if b.IsZH() {
+		return fmt.Sprintf("%s @%s（ID %d）预计导入 %d 条旧 GitHub ACK，跳过 %d 条。确认旧记录都属于该账号后再运行\n%s", host, login, id, imported, skipped, cmd)
 	}
-	return fmt.Sprintf("%s %d legacy GitHub ACKs to %s @%s (ID %d). Skipped %d.", action, imported, host, login, id, skipped)
+	return fmt.Sprintf("Would import %d legacy GitHub ACKs to %s @%s (ID %d). Skipped %d. Run only if all records belong to this account.\n%s", imported, host, login, id, skipped, cmd)
 }
 
 // AckEmpty returns the message when no PRs or MRs are locally acknowledged.

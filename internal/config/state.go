@@ -57,67 +57,71 @@ func AckKey(repo string, number int) string {
 	return strings.ToLower(strings.TrimSpace(repo)) + "#" + strconv.Itoa(number)
 }
 
+// CheckStateDirectory rejects links below the chosen configuration root.
+func CheckStateDirectory(dir string) error {
+	info, err := os.Lstat(dir)
+	if err == nil && !info.IsDir() {
+		return errors.New("expected a state directory")
+	}
+	return err
+}
+
+// StateFileSize rejects links and special files before reading local state.
+func StateFileSize(path string) (int64, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, errors.New("expected a regular state file")
+	}
+	return info.Size(), nil
+}
+
 // LoadState reads local state from dir/state.json. Missing files return an empty State.
 func LoadState(dir string) (State, error) {
-	st := State{
-		Acks:    make(map[string]time.Time),
-		AckMeta: make(map[string]AckMeta),
-	}
 	if strings.TrimSpace(dir) == "" {
-		return st, nil
+		return State{}, nil
 	}
+	st, _, err := ReadState(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return State{}, nil
+	}
+	return st, err
+}
+
+// ReadState returns the state and file size, preserving os.ErrNotExist for callers that need it.
+func ReadState(dir string) (State, int64, error) {
 	path := filepath.Join(dir, stateFileName)
+	size, err := StateFileSize(path)
+	if err != nil {
+		return State{}, 0, err
+	}
 	f, err := os.Open(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return st, nil
-		}
-		return st, fmt.Errorf("open state file: %w", err)
+		return State{}, size, fmt.Errorf("open state file: %w", err)
 	}
 	defer f.Close()
 
 	data, err := io.ReadAll(io.LimitReader(f, maxStateFileSize+1))
 	if err != nil {
-		return st, fmt.Errorf("read state file: %w", err)
+		return State{}, size, fmt.Errorf("read state file: %w", err)
 	}
 	if len(data) > maxStateFileSize {
-		return st, fmt.Errorf("state file exceeds %d bytes", maxStateFileSize)
+		return State{}, size, fmt.Errorf("state file exceeds %d bytes", maxStateFileSize)
 	}
 	if strings.TrimSpace(string(data)) == "" {
-		return st, nil
+		return State{}, size, nil
 	}
 
 	var raw State
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return st, fmt.Errorf("parse state file: %w", err)
+		return State{}, size, errors.New("invalid state.json")
 	}
-	for k, v := range raw.Acks {
-		norm := strings.ToLower(strings.TrimSpace(k))
-		if norm != "" && !v.IsZero() {
-			st.Acks[norm] = v.UTC()
-		}
-	}
-	for k, m := range raw.AckMeta {
-		norm := strings.ToLower(strings.TrimSpace(k))
-		if _, ok := st.Acks[norm]; !ok {
-			continue
-		}
-		if cleaned, keep := normalizeAckMeta(m); keep {
-			st.AckMeta[norm] = cleaned
-		}
-	}
-	return st, nil
+	return raw.normalized(), size, nil
 }
 
-// SaveState atomically writes local state to dir/state.json with 0600 permissions.
-func SaveState(dir string, st State) error {
-	if strings.TrimSpace(dir) == "" {
-		return errors.New("empty config directory")
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create config directory: %w", err)
-	}
-
+func (st State) normalized() State {
 	out := State{Acks: make(map[string]time.Time, len(st.Acks))}
 	for k, v := range st.Acks {
 		norm := strings.ToLower(strings.TrimSpace(k))
@@ -138,16 +142,82 @@ func SaveState(dir string, st State) error {
 		}
 	}
 
-	encoded, err := json.MarshalIndent(out, "", "  ")
+	return out
+}
+
+func (st State) encode() ([]byte, error) {
+	encoded, err := json.MarshalIndent(st.normalized(), "", "  ")
 	if err != nil {
-		return fmt.Errorf("encode state: %w", err)
+		return nil, fmt.Errorf("encode state: %w", err)
 	}
 	encoded = append(encoded, '\n')
 
 	if len(encoded) > maxStateFileSize {
-		return fmt.Errorf("state file exceeds %d bytes", maxStateFileSize)
+		return nil, fmt.Errorf("state file exceeds %d bytes", maxStateFileSize)
+	}
+	return encoded, nil
+}
+
+// Validate checks the same encoding and size limit as SaveState without writing.
+func (st State) Validate() error {
+	_, err := st.encode()
+	return err
+}
+
+// SaveState atomically writes local state to dir/state.json with 0600 permissions.
+func SaveState(dir string, st State) error {
+	if err := ensureStateDir(dir); err != nil {
+		return err
+	}
+	return st.write(dir)
+}
+
+func ensureStateDir(dir string) error {
+	if strings.TrimSpace(dir) == "" {
+		return errors.New("empty config directory")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create config directory: %w", err)
+	}
+	return nil
+}
+
+func (st State) write(dir string) error {
+	encoded, err := st.encode()
+	if err != nil {
+		return err
 	}
 	return writeFileAtomic(filepath.Join(dir, stateFileName), encoded)
+}
+
+// UpdateState serializes the entire read-modify-write across CLI processes.
+// Callers finish network requests first and return false for a no-op.
+func UpdateState(dir string, update func(*State) bool) error {
+	if err := ensureStateDir(dir); err != nil {
+		return err
+	}
+	if err := CheckStateDirectory(dir); err != nil {
+		return err
+	}
+	// state.json is atomically replaced. Keep the lock on a stable file and
+	// let the OS release it when the handle closes, including on process exit.
+	path := filepath.Join(dir, "state.lock")
+	if _, err := StateFileSize(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := lockStateFile(f); err != nil {
+		return fmt.Errorf("lock state: %w", err)
+	}
+	st, err := LoadState(dir)
+	if err != nil || !update(&st) {
+		return err
+	}
+	return st.write(dir)
 }
 
 func normalizeAckMeta(m AckMeta) (AckMeta, bool) {
@@ -304,23 +374,6 @@ func (s *State) DeleteAck(key string) bool {
 func (s *State) ClearAcks() {
 	s.Acks = make(map[string]time.Time)
 	s.AckMeta = make(map[string]AckMeta)
-}
-
-// PruneAcks removes any acknowledgment whose canonical key is absent from openKeys
-// and returns the number of stale entries removed.
-func (s *State) PruneAcks(openKeys map[string]struct{}) int {
-	if len(s.Acks) == 0 {
-		return 0
-	}
-	removed := 0
-	for k := range s.Acks {
-		if _, ok := openKeys[k]; !ok {
-			delete(s.Acks, k)
-			delete(s.AckMeta, k)
-			removed++
-		}
-	}
-	return removed
 }
 
 // ParseUntil parses an --until expiry expression (e.g. "3d", "1w", "12h", "2026-12-27", or RFC3339)

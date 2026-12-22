@@ -97,7 +97,7 @@ func TestGitHubIdentityRequests(t *testing.T) {
 	svc.identityErr = errors.New("no identity")
 	for _, args := range [][]string{
 		{"inbox", "--cache=1h", "--json", "--no-acks"}, {"ci", "--failed", "--cache=1h", "--json"},
-		{"ack", "--clear"}, {"ack", "--list", "--json"}, {"ack", "--import-legacy"},
+		{"ack", "--clear"}, {"ack", "--list", "--json"}, {"ack", "--import-legacy", "--confirm-account", "github.com/42"},
 	} {
 		h.stdout.Reset()
 		if code := h.app.run(context.Background(), args); code != 1 || h.stdout.Len() != 0 {
@@ -152,7 +152,7 @@ func TestGitHubLegacyMigrationCLI(t *testing.T) {
 		t.Fatalf("wrong preview: %s, %v", preview, err)
 	}
 	assertStatePathMissing(t, filepath.Join(root, "github"))
-	h.followUp(t, "ack", "--platform=github", "--import-legacy")
+	h.followUp(t, "ack", "--platform=github", "--import-legacy", "--confirm-account", "github.com/42")
 	assertContainsAll(t, h.followUp(t, "ack", "--list", "--json"), "private fixture note", "fixture-sha")
 	if strings.Contains(h.followUp(t, "doctor", "--json"), "legacy_acks") {
 		t.Fatal("stale import hint")
@@ -164,17 +164,118 @@ func TestGitHubLegacyMigrationCLI(t *testing.T) {
 
 func TestGitHubLegacyMigrationRejectsOtherModes(t *testing.T) {
 	h, svc := githubFollowUp(t.TempDir())
+	for _, args := range [][]string{
+		{"ack", "--import-legacy"},
+		{"ack", "--confirm-account", "github.com/42", "--clear"},
+		{"ack", "--import-legacy", "--dry-run", "--confirm-account", "github.com/42"},
+	} {
+		if code := h.app.run(context.Background(), args); code != 2 {
+			t.Errorf("%v exit %d, want usage error", args, code)
+		}
+	}
 	for _, arg := range []string{
 		"--platform=gitlab", "--list", "--clear", "--undo", "--ci", "--all-flakes", "--note=test",
 		"--until=2h", "--repo=o/r", "--limit=2", "o/r#7", "g/p!1",
 	} {
-		if code := h.app.run(context.Background(), []string{"ack", "--import-legacy", arg}); code != 2 {
+		if code := h.app.run(context.Background(), []string{"ack", "--import-legacy", "--dry-run", arg}); code != 2 {
 			t.Errorf("%s exit %d, want usage error", arg, code)
 		}
 	}
 	if svc.identityCalls != 0 {
 		t.Fatal("invalid options triggered account lookup")
 	}
+}
+
+func TestGitHubLegacyMigrationBindsPreviewAccount(t *testing.T) {
+	root := t.TempDir()
+	h, svc := githubFollowUp(root)
+	writeStateTestFile(t, filepath.Join(root, "state.json"), legacyAckTestJSON)
+	preview := h.followUp(t, "ack", "--import-legacy", "--dry-run")
+	assertContainsAll(t, preview, "gh prloop ack --platform github --import-legacy --confirm-account github.com/42")
+	args := []string{"ack", "--import-legacy", "--confirm-account", "github.com/42", "--json"}
+	for _, tc := range []struct {
+		host string
+		id   int64
+	}{{"github.com", 73}, {"other.test", 42}, {"github.com:8443", 42}} {
+		svc.host, svc.userID = tc.host, tc.id
+		h.stdout.Reset()
+		h.stderr.Reset()
+		if code := h.app.run(context.Background(), args); code != 1 || h.stdout.Len() != 0 {
+			t.Fatalf("import into unexpected account %+v: exit %d, stdout %q", tc, code, h.stdout)
+		}
+		assertContainsAll(t, h.stderr.String(), "--confirm-account", "--dry-run")
+		assertStatePathMissing(t, filepath.Join(root, "github"))
+	}
+	svc.host, svc.userID, svc.viewer = "github.com", 42, "renamed"
+	assertContainsAll(t, h.followUp(t, args...), "renamed", `"imported": 1`)
+}
+
+func TestGitHubLegacyMigrationThroughLinkedRoot(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(t.TempDir(), "config")
+	if err := os.Symlink(dir, root); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	writeStateTestFile(t, filepath.Join(dir, "state.json"), legacyAckTestJSON)
+	h, _ := githubFollowUp(root)
+	assertContainsAll(t, h.followUp(t, "doctor", "--json"), "legacy_acks")
+	assertContainsAll(t, h.followUp(t, "ack", "--import-legacy", "--dry-run"), "Would import 1")
+	assertStatePathMissing(t, filepath.Join(dir, "github"))
+	h.followUp(t, "ack", "--import-legacy", "--confirm-account", "github.com/42")
+	assertContainsAll(t, h.followUp(t, "ack", "--list", "--json"), "private fixture note")
+	if readStateTestFile(t, filepath.Join(dir, "state.json")) != legacyAckTestJSON {
+		t.Fatal("import changed the legacy file")
+	}
+}
+
+func TestGitHubAuthorInboxPreservesImportedReviewerAck(t *testing.T) {
+	root := t.TempDir()
+	h, svc := githubFollowUp(root)
+	var legacy config.State
+	legacy.SetAckWithMeta("team/p#5", h.app.now(), "waiting for author", time.Time{})
+	if err := config.SaveState(root, legacy); err != nil {
+		t.Fatal(err)
+	}
+	svc.reviewPRs = []review.Change{{Repo: "team/p", Number: 5, Author: "other", HeadCommitDate: h.app.now().Add(-time.Hour)}}
+	h.followUp(t, "ack", "--import-legacy", "--confirm-account", "github.com/42")
+	reviewer := []string{"inbox", "--role=reviewer", "--json"}
+	assertContainsAll(t, h.followUp(t, reviewer...), "AWAITING_RE_REVIEW")
+	h.followUp(t, "inbox", "--json")
+	h.followUp(t, "watch", "--count=1", "--json")
+	assertContainsAll(t, h.followUp(t, reviewer...), "AWAITING_RE_REVIEW")
+	assertContainsAll(t, h.followUp(t, "ack", "--list", "--json"), "waiting for author")
+}
+
+func TestGitHubPrunesOnlyConfirmedClosedAcks(t *testing.T) {
+	h, svc := githubFollowUp(t.TempDir())
+	svc.prsByRef = map[string]review.Change{
+		"o/r#1": {State: "MERGED"}, "o/r#2": {State: "CLOSED"}, "o/r#3": {State: "OPEN"},
+	}
+	svc.prErrByRef = map[string]error{"o/r#4": errors.New("not accessible")}
+	for n := 1; n <= 4; n++ {
+		svc.openPRs = append(svc.openPRs, review.Change{Repo: "o/r", Number: n})
+	}
+	h.followUp(t, "ack", "o/r#1", "o/r#2", "o/r#3", "o/r#4")
+	h.followUp(t, "inbox", "--changes", "--json")
+	svc.openPRs = nil
+	h.followUp(t, "inbox", "--changes", "--json")
+	var acks map[string]ackListJSONEntry
+	out := h.followUp(t, "ack", "--list", "--json")
+	if err := json.Unmarshal([]byte(out), &acks); err != nil || len(acks) != 2 ||
+		acks["o/r#3"].AckedAt.IsZero() || acks["o/r#4"].AckedAt.IsZero() {
+		t.Fatalf("expected open and inaccessible ACKs only: %s", out)
+	}
+}
+
+func TestGitHubPrunePreservesNewerAck(t *testing.T) {
+	root := t.TempDir()
+	h, _ := githubFollowUp(root)
+	prev := h.app.now().Add(-time.Minute)
+	h.followUp(t, "ack", "o/r#7", "--note", "newer")
+	h.app.pruneClosedAcks(testGitHubDir(t, root),
+		[]triage.PRDelta{{Key: "o/r#7", Kind: triage.DeltaClosed}},
+		map[string]time.Time{"o/r#7": prev})
+	assertContainsAll(t, h.followUp(t, "ack", "--list", "--json"), "newer")
 }
 
 func TestGitHubRefusesLinkedState(t *testing.T) {
@@ -238,7 +339,7 @@ func TestGitHubIgnoresLegacyCacheAndSnapshot(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &delta); err != nil || !delta.Baseline {
 		t.Fatalf("expected new baseline: %s", out)
 	}
-	h.followUp(t, "ack", "--import-legacy")
+	h.followUp(t, "ack", "--import-legacy", "--confirm-account", "github.com/42")
 	h.followUp(t, "ack", "--clear")
 	for path, want := range original {
 		if readStateTestFile(t, path) != want {

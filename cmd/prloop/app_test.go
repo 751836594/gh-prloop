@@ -1310,7 +1310,7 @@ func TestAppInboxReviewerRole(t *testing.T) {
 	assertContainsAll(t, h.stdout.String(), "当前没有请求你评审的 Open PR。")
 }
 
-func TestAppInboxAutoPrunesStaleAcksAndAlignsDividers(t *testing.T) {
+func TestAppInboxPreservesUnseenAcksAndAlignsDividers(t *testing.T) {
 	t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 	dir := t.TempDir()
 
@@ -1343,15 +1343,14 @@ func TestAppInboxAutoPrunesStaleAcksAndAlignsDividers(t *testing.T) {
 		t.Fatalf("filtered inbox should not prune acks: err=%v acks=%+v", err, afterFiltered.Acks)
 	}
 
-	// Full unfiltered author inbox prunes stale merged ack (org/old#999), aligns EN dividers to card width,
-	// and omits redundant "approved and ready to merge" line under APPROVED.
+	// Absence from the full author inbox does not establish that a PR has closed.
 	h.stdout.Reset()
 	if code := h.app.run(context.Background(), []string{"inbox", "--all", "--no-color"}); code != 0 {
 		t.Fatalf("full inbox --all code=%d", code)
 	}
 	afterFull, err := config.LoadState(testGitHubDir(t, dir))
-	if err != nil || len(afterFull.Acks) != 1 || afterFull.Acks["org/app#1"].IsZero() {
-		t.Fatalf("expected stale ack pruned leaving only org/app#1: err=%v acks=%+v", err, afterFull.Acks)
+	if err != nil || len(afterFull.Acks) != 2 || afterFull.Acks["org/old#999"].IsZero() {
+		t.Fatalf("full inbox removed an unseen ACK: err=%v acks=%+v", err, afterFull.Acks)
 	}
 	inboxOut := h.stdout.String()
 	if strings.Contains(inboxOut, "approved and ready to merge") {

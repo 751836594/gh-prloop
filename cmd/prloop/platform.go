@@ -68,34 +68,18 @@ func accountPath(instance string, id int64) (string, error) {
 	}
 	account := filepath.Join(instance, strconv.FormatInt(id, 10))
 	for _, dir := range []string{filepath.Dir(instance), instance, account} {
-		if err := checkStateDirectory(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := config.CheckStateDirectory(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
 	}
 	return account, nil
 }
 
-func checkStateDirectory(dir string) error {
-	info, err := os.Lstat(dir)
-	if err == nil && !info.IsDir() {
-		return errors.New("expected a state directory")
-	}
-	return err
-}
-
 func stateFileSize(dir, name string) (int64, error) {
-	if err := checkStateDirectory(dir); err != nil {
+	if err := config.CheckStateDirectory(dir); err != nil {
 		return 0, err
 	}
-	info, err := os.Lstat(filepath.Join(dir, name))
-	if err != nil {
-		return 0, err
-	}
-	// Scope state to the current account and read only files the CLI writes.
-	if !info.Mode().IsRegular() {
-		return 0, errors.New("expected a regular state file")
-	}
-	return info.Size(), nil
+	return config.StateFileSize(filepath.Join(dir, name))
 }
 
 func checkStateFile(dir, name string) error {

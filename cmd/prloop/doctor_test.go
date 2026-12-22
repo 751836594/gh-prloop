@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -81,6 +82,102 @@ func TestDoctorGitHubIgnoresInactiveGitLabHost(t *testing.T) {
 	rep := runDoctorJSON(t, h, 0, "--platform", "github")
 	if !rep.Healthy || rep.Viewer != "me" || rep.Platform != "" {
 		t.Fatalf("unrelated GitLab settings affected GitHub: %+v", rep)
+	}
+}
+
+func TestDoctorGitHubChecksOnlyCurrentAccount(t *testing.T) {
+	dir := t.TempDir()
+	account := testGitHubDir(t, dir)
+	other := filepath.Join(filepath.Dir(account), "43")
+	const state, cache, snapshot = `{}`, `{"entries":{}}`, `{"scopes":{}}`
+	writeStateTestFile(t, filepath.Join(account, "state.json"), state)
+	writeStateTestFile(t, filepath.Join(account, "inbox-cache.json"), cache)
+	writeStateTestFile(t, filepath.Join(account, "snapshot.json"), snapshot)
+	writeStateTestFile(t, filepath.Join(account, "watch", "scope", "snapshot.json"), snapshot)
+	writeStateTestFile(t, filepath.Join(dir, "snapshot.json"), `{invalid`)
+	writeStateTestFile(t, filepath.Join(other, "inbox-cache.json"), `{invalid`)
+	writeStateTestFile(t, filepath.Join(other, "watch", "scope", "snapshot.json"), `{invalid`)
+
+	h, _ := githubFollowUp(dir)
+	rep := runDoctorJSON(t, h, 0, "--platform", "github")
+	var names []string
+	for _, check := range rep.Checks {
+		names = append(names, check.Name)
+	}
+	wantNames := []string{"cli", "auth", "github_api", "graphql_rate_limit", "config",
+		"state", "inbox_cache", "snapshot", "watch_snapshots"}
+	if !rep.Healthy || !slices.Equal(names, wantNames) {
+		t.Fatalf("healthy = %t, checks = %v, want healthy with %v", rep.Healthy, names, wantNames)
+	}
+	totalBytes := len(state) + len(cache) + len(snapshot)
+	wantFiles := []doctorCheck{
+		{Name: "state", Status: doctorOK, Summary: fmt.Sprintf("Local state OK: 0 active ack(s) · local files %d B", totalBytes)},
+		{Name: "inbox_cache", Status: doctorOK, Summary: "inbox-cache.json readable"},
+		{Name: "snapshot", Status: doctorOK, Summary: "snapshot.json readable"},
+		{Name: "watch_snapshots", Status: doctorOK, Summary: "Watch snapshots readable (1)"},
+	}
+	if got := rep.Checks[5:]; !slices.Equal(got, wantFiles) {
+		t.Fatalf("local checks = %+v, want %+v", got, wantFiles)
+	}
+}
+
+func TestDoctorGitHubStateErrors(t *testing.T) {
+	const secret = "synthetic-private-state-value"
+	for _, tc := range []struct {
+		name, path, data string
+	}{
+		{"state", "state.json", `{"acks":{"org/app#1":"` + secret + `"}}`},
+		{"inbox_cache", "inbox-cache.json", `{"entries":{"scope":{"fetchedAt":"` + secret + `"}}}`},
+		{"snapshot", "snapshot.json", `{"scopes":{"scope":{"savedAt":"` + secret + `"}}}`},
+		{"watch_snapshots", "watch/scope/snapshot.json", `{"scopes":{"scope":{"savedAt":"` + secret + `"}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			h, _ := githubFollowUp(dir)
+			writeStateTestFile(t, filepath.Join(testGitHubDir(t, dir), tc.path), tc.data)
+			rep := runDoctorJSON(t, h, 1, "--platform", "github")
+			if rep.Healthy || doctorStatusFor(t, rep, tc.name) != doctorError {
+				t.Fatalf("expected a state check failure for %s", tc.path)
+			}
+			if strings.Contains(h.stdout.String()+h.stderr.String(), secret) {
+				t.Fatal("doctor disclosed file contents")
+			}
+		})
+	}
+}
+
+func TestDoctorGitHubRejectsStateSymlinks(t *testing.T) {
+	const targetName = "synthetic-private-link-target"
+	for _, tc := range []struct {
+		name, link, targetFile string
+	}{
+		{"inbox_cache", "inbox-cache.json", ""},
+		{"snapshot", "snapshot.json", ""},
+		{"watch_snapshots", "watch", "scope/snapshot.json"},
+		{"watch_snapshots", "watch/scope", "snapshot.json"},
+		{"watch_snapshots", "watch/scope/snapshot.json", ""},
+	} {
+		t.Run(tc.link, func(t *testing.T) {
+			dir := t.TempDir()
+			h, _ := githubFollowUp(dir)
+			link := filepath.Join(testGitHubDir(t, dir), tc.link)
+			target := filepath.Join(t.TempDir(), targetName)
+			writeStateTestFile(t, filepath.Join(target, tc.targetFile), `{}`)
+			if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, link); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+
+			rep := runDoctorJSON(t, h, 1, "--platform", "github")
+			if rep.Healthy || doctorStatusFor(t, rep, tc.name) != doctorError {
+				t.Fatalf("expected a state check failure for linked %s", tc.link)
+			}
+			if strings.Contains(h.stdout.String()+h.stderr.String(), targetName) {
+				t.Fatal("doctor disclosed the symlink target")
+			}
+		})
 	}
 }
 

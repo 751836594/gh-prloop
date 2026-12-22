@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/751836594/gh-prloop/internal/config"
 	"github.com/751836594/gh-prloop/internal/i18n"
 	"github.com/751836594/gh-prloop/internal/render"
 	"github.com/751836594/gh-prloop/internal/triage"
@@ -80,7 +81,7 @@ func (q *inboxQuery) prepareSnapshot() error {
 		// Each watch owns a file so concurrent scopes never rewrite each other's snapshots.
 		key := fmt.Sprintf("%s|buckets=%q", q.scopeKey, slices.Sorted(maps.Keys(q.bucketFilter)))
 		base := filepath.Join(q.dir, "watch")
-		if err := checkStateDirectory(base); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := config.CheckStateDirectory(base); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		q.snapshotDir = filepath.Join(base, fmt.Sprintf("%x", sha256.Sum256([]byte(key))))

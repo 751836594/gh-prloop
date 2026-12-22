@@ -55,10 +55,10 @@ func (a *app) runGitLabAck(ctx context.Context, root string, cfg config.Config, 
 	ackDir := dir
 	if o.ackCI {
 		ackDir = gitlabCIDir(dir)
-	}
-	if err := checkStateFile(ackDir, "state.json"); err != nil {
-		a.errf("error: %v\n", err)
-		return 1
+		if err := checkStateFile(ackDir, "state.json"); err != nil {
+			a.errf("error: %v\n", err)
+			return 1
+		}
 	}
 	if o.allFlakes {
 		q := inboxQuery{

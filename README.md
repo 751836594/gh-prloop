@@ -291,6 +291,8 @@ gh prloop ack --platform github --clear      # Clear acknowledgments for the cur
 
 For GitHub.com, `gh-prloop` stores acknowledgments, inbox cache, and snapshots locally under `<configDir>/github/<sha256(host:port)>/<numeric-user-id>/`. The host-and-port hash uses `github.com:443`, following the same rule as GitLab. Accounts and platforms share `<configDir>/config.json`. The CLI verifies the GitHub account online before reading cached data or running `ack`, including `--list`, `--undo`, and `--clear`.
 
+On macOS, Linux and Windows, concurrent commands share a local lock when updating the same acknowledgment file. The GitHub author inbox keeps reviewer acknowledgments. Automatic cleanup only runs when `inbox --changes` or `watch` confirms a PR was merged or closed.
+
 Merge conflicts stay visible. Plain `ack` leaves failing CI checks visible. On GitHub, `ack --ci` (including `--all-flakes`) binds to the current `headSHA` and failing check set and resurfaces on any new commit, new failing check, new human comment, or `--until` expiry.
 
 #### Import legacy GitHub acknowledgments
@@ -299,7 +301,7 @@ Merge conflicts stay visible. Plain `ack` leaves failing CI checks visible. On G
 gh prloop ack --platform github --import-legacy --dry-run
 ```
 
-Records from the old `state.json` in the configuration root require an explicit import. The preview shows the destination GitHub account. Confirm the old records belong to that account before rerunning the command without `--dry-run`. Add `--json` for structured output.
+Records from the old `state.json` in the configuration root require an explicit import. The old file has no account information. If all records belong to the account in the preview, run the command it prints with `--confirm-account HOST/USER_ID`. A change of host or account stops the import. For scripts, use `--json` and the preview’s `host` and `userId`.
 
 The import copies acknowledgment records with their notes, expiry times, and CI metadata. If the account already has a record for the same `owner/repo#number`, that record takes precedence. The original `state.json`, `inbox-cache.json`, and `snapshot.json` stay untouched. Later runs build fresh caches and baselines in the account directory.
 
@@ -349,7 +351,7 @@ gh prloop watch --platform gitlab --role reviewer --notify
 gh prloop watch --platform gitlab --count 2 --json
 ```
 
-On both platforms, `watch` and manual `inbox --changes` use separate baselines. GitLab `watch` reads local acknowledgments and fetches live data on every poll. Watches with different roles, projects, or `--bucket` filters keep separate baselines. Use `--count` to bound the run or `--json` for newline-delimited baseline and change events.
+On both platforms, `watch` and manual `inbox --changes` use separate baselines. Restart `watch` after switching accounts. GitLab `watch` reads local acknowledgments and fetches live data on every poll. Watches with different roles, projects, or `--bucket` filters keep separate baselines. Use `--count` to bound the run or `--json` for newline-delimited baseline and change events.
 
 ### 6. Contributor stats, setup wizard & environment health check (`stats` / `init` / `doctor`)
 ```bash

@@ -291,6 +291,8 @@ gh prloop ack --platform github --clear      # 清空当前 GitHub 账号的已�
 
 GitHub.com 的已读记录、收件箱缓存和快照保存在本地 `<configDir>/github/<sha256(host:port)>/<numeric-user-id>/`。主机和端口使用 `github.com:443`，哈希规则与 GitLab 相同。两个平台的各账号共用 `<configDir>/config.json`。读取 GitHub 缓存或运行 `ack`（包括 `--list`、`--undo`、`--clear`）时，CLI 会在线核验当前账号。
 
+在 macOS、Linux 和 Windows 上，多条命令同时更新同一个已读记录文件时会共用一把本地锁。GitHub 作者收件箱会保留评审时的已读记录。只有 `inbox --changes` 或 `watch` 确认 PR 已合并或关闭后，才会自动清理对应记录。
+
 合并冲突始终会显示。普通 `ack` 保留 CI 失败提醒。在 GitHub 上，`ack --ci`（含 `--all-flakes`）按当前 `headSHA` 和失败检查静默提醒，如有新提交、新失败项、新真人评论或 `--until` 到期，提醒会重新显示。
 
 #### 导入旧版 GitHub 已读记录
@@ -299,7 +301,7 @@ GitHub.com 的已读记录、收件箱缓存和快照保存在本地 `<configDir
 gh prloop ack --platform github --import-legacy --dry-run
 ```
 
-配置根目录中的旧版 `state.json` 需要手动导入。预览会显示目标 GitHub 账号。请先确认旧记录属于该账号，再去掉 `--dry-run` 执行导入。加 `--json` 可查看结构化输出。
+配置根目录中的旧版 `state.json` 需要手动导入。旧文件未记录所属账号。确认所有记录都属于预览中的账号后，执行预览给出的带 `--confirm-account HOST/USER_ID` 的命令。主机或账号变化时，导入会停止。脚本可用 `--json` 读取预览中的 `host` 和 `userId`。
 
 导入时会一并复制备注、到期时间和 CI 元数据。如果当前账号已有相同 `owner/repo#number` 的记录，就保留已有的记录。旧的 `state.json`、`inbox-cache.json` 和 `snapshot.json` 保持原样。后续运行时，CLI 会在账号目录中重建缓存和基线。
 
@@ -349,7 +351,7 @@ gh prloop watch --platform gitlab --role reviewer --notify
 gh prloop watch --platform gitlab --count 2 --json
 ```
 
-在两个平台上，`watch` 和手动运行的 `inbox --changes` 各用自己的基线。GitLab `watch` 读取本地已读记录，每轮都实时拉取数据。不同角色、项目和 `--bucket` 筛选组合各自保存基线。用 `--count` 限定轮询次数，用 `--json` 逐行输出基线和变化事件。
+在两个平台上，`watch` 和手动运行的 `inbox --changes` 各用自己的基线。切换账号后请重启 `watch`。GitLab `watch` 读取本地已读记录，每轮都实时拉取数据。不同角色、项目和 `--bucket` 筛选组合各自保存基线。用 `--count` 限定轮询次数，用 `--json` 逐行输出基线和变化事件。
 
 ### 6. 贡献统计、配置向导与环境一键自检（`stats` / `init` / `doctor`）
 ```bash

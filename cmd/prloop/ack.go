@@ -44,6 +44,7 @@ func activeAckInfoMap(st config.State, now time.Time) map[string]triage.AckInfo 
 
 type ackOptions struct {
 	platform, langFlag, note, repoFilter   string
+	confirmAccount                         string
 	undo, list, clearAll, ackCI, allFlakes bool
 	dryRun, jsonOut, noColor, importLegacy bool
 	limit                                  int
@@ -61,6 +62,7 @@ func (a *app) parseAckOptions(args []string) (o ackOptions, handled bool, code i
 	fs.BoolVar(&o.ackCI, "ci", false, "Snooze failing checks on this head commit")
 	fs.BoolVar(&o.allFlakes, "all-flakes", false, "Batch-snooze likely CI flakes (requires --ci)")
 	fs.BoolVar(&o.importLegacy, "import-legacy", false, "Copy legacy GitHub acknowledgments to the current account")
+	fs.StringVar(&o.confirmAccount, "confirm-account", "", "Confirm the host/userId shown by --import-legacy --dry-run")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "Preview --all-flakes or --import-legacy without writing state.json")
 	fs.StringVar(&o.repoFilter, "repo", "", "Filter repositories when --all-flakes is set")
 	fs.IntVar(&o.limit, "limit", 0, "Max open PRs or MRs to scan with --all-flakes (0 = all)")
@@ -71,6 +73,10 @@ func (a *app) parseAckOptions(args []string) (o ackOptions, handled bool, code i
 	fs.BoolVar(&o.noColor, "no-color", false, "Disable ANSI color output")
 	if h, c := a.parseSubcommandFlags(fs, "ack", args, true); h {
 		return o, true, c
+	}
+	if flagProvided(fs, "confirm-account") && (!o.importLegacy || o.dryRun) {
+		a.errln("error: --confirm-account requires --import-legacy without --dry-run")
+		return o, true, 2
 	}
 	if flagProvided(fs, "platform") && strings.TrimSpace(o.platform) == "" {
 		a.errln("error: invalid --platform (expected github, gitlab, or auto)")
@@ -226,28 +232,21 @@ func (a *app) runGitHubAck(ctx context.Context, root string, cfg config.Config, 
 	return a.runLocalAck(dir, o, names, st, tr)
 }
 
-func loadLocalAckState(dir string) (config.State, error) {
-	if err := checkStateFile(dir, "state.json"); err != nil {
-		return config.State{}, err
-	}
-	return config.LoadState(dir)
-}
-
 func (a *app) runLocalAck(dir string, o ackOptions, refs []string, style render.Style, tr i18n.Bundle) int {
-	st, err := loadLocalAckState(dir)
-	if err != nil {
-		a.errf("error loading state: %v\n", err)
-		return 1
-	}
 	switch {
 	case o.list:
+		st, err := config.LoadState(dir)
+		if err != nil {
+			a.errf("error loading state: %v\n", err)
+			return 1
+		}
 		return a.runAckList(st, o.jsonOut, style, tr)
 	case o.clearAll:
-		return a.runAckClear(dir, st, style, tr)
+		return a.runAckClear(dir, style, tr)
 	case o.undo:
-		return a.applyAckUndo(dir, st, refs, style, tr)
+		return a.applyAckUndo(dir, refs, style, tr)
 	default:
-		return a.applyAckSet(dir, st, refs, o.note, o.now, o.until, style, tr)
+		return a.applyAckSet(dir, refs, o, style, tr)
 	}
 }
 
@@ -326,10 +325,14 @@ func formatAckListMeta(style render.Style, tr i18n.Bundle, tsLabel string, acked
 	return strings.Join(parts, style.Dim("  ·  "))
 }
 
-func (a *app) runAckClear(dir string, st config.State, style render.Style, tr i18n.Bundle) int {
-	count := len(st.Acks)
-	st.ClearAcks()
-	if err := config.SaveState(dir, st); err != nil {
+func (a *app) runAckClear(dir string, style render.Style, tr i18n.Bundle) int {
+	var count int
+	err := config.UpdateState(dir, func(st *config.State) bool {
+		count = len(st.Acks)
+		st.ClearAcks()
+		return true
+	})
+	if err != nil {
 		a.errf("error saving state: %v\n", err)
 		return 1
 	}
@@ -337,21 +340,21 @@ func (a *app) runAckClear(dir string, st config.State, style render.Style, tr i1
 	return 0
 }
 
-func (a *app) applyAckUndo(dir string, st config.State, refs []string, style render.Style, tr i18n.Bundle) int {
+func (a *app) applyAckUndo(dir string, refs []string, style render.Style, tr i18n.Bundle) int {
 	var removed, missing []string
-	for _, ref := range refs {
-		key := strings.ToLower(ref)
-		if st.DeleteAck(key) {
-			removed = append(removed, ref)
-		} else {
-			missing = append(missing, ref)
+	err := config.UpdateState(dir, func(st *config.State) bool {
+		for _, ref := range refs {
+			if st.DeleteAck(ref) {
+				removed = append(removed, ref)
+			} else {
+				missing = append(missing, ref)
+			}
 		}
-	}
-	if len(removed) > 0 {
-		if err := config.SaveState(dir, st); err != nil {
-			a.errf("error saving state: %v\n", err)
-			return 1
-		}
+		return len(removed) > 0
+	})
+	if err != nil {
+		a.errf("error saving state: %v\n", err)
+		return 1
 	}
 	for _, ref := range removed {
 		a.outln(style.Green("✓ " + tr.AckRemoved(ref)))
@@ -362,22 +365,24 @@ func (a *app) applyAckUndo(dir string, st config.State, refs []string, style ren
 	return 0
 }
 
-func (a *app) applyAckSet(dir string, st config.State, refs []string, note string, now, until time.Time, style render.Style, tr i18n.Bundle) int {
-	for _, ref := range refs {
-		key := strings.ToLower(ref)
-		st.SetAckWithMeta(key, now, note, until)
-	}
-	if err := config.SaveState(dir, st); err != nil {
+func (a *app) applyAckSet(dir string, refs []string, o ackOptions, style render.Style, tr i18n.Bundle) int {
+	err := config.UpdateState(dir, func(st *config.State) bool {
+		for _, ref := range refs {
+			st.SetAckWithMeta(ref, o.now, o.note, o.until)
+		}
+		return true
+	})
+	if err != nil {
 		a.errf("error saving state: %v\n", err)
 		return 1
 	}
-	ts := now.Format("2006-01-02 15:04 UTC")
+	ts := o.now.Format("2006-01-02 15:04 UTC")
 	untilStr := ""
-	if !until.IsZero() {
-		untilStr = until.UTC().Format("2006-01-02 15:04 UTC")
+	if !o.until.IsZero() {
+		untilStr = o.until.UTC().Format("2006-01-02 15:04 UTC")
 	}
 	for _, ref := range refs {
-		a.outln(style.Green("✓ " + tr.AckSavedWithMeta(ref, ts, untilStr, note)))
+		a.outln(style.Green("✓ " + tr.AckSavedWithMeta(ref, ts, untilStr, o.note)))
 	}
 	return 0
 }

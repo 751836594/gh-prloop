@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -282,8 +283,8 @@ func (a *app) gitlabInboxAcks(ctx context.Context, q inboxQuery, prs []review.Ch
 	now := a.now().UTC()
 	state := &fetched.ackState
 	feedback := activeAckInfoMap(*state, now)
-	ci, ok := a.loadAckState(gitlabCIDir(q.dir))
-	if !ok {
+	ci, err := a.loadAckState(gitlabCIDir(q.dir))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		fetched.warn(ackStateUnavailable)
 		return feedback
 	}

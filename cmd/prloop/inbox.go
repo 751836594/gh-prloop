@@ -205,13 +205,14 @@ type inboxQuery struct {
 	watch                  bool
 	login                  string
 	root, dir, snapshotDir string
+	githubInstance         string
 	cacheKey, scopeKey     string
 	warnings               []string
 }
 
 func (a *app) prepareInbox(ctx context.Context, opts inboxOptions) (q inboxQuery, tr i18n.Bundle, code int) {
 	cfg, configErr := a.readConfig()
-	// Falling back to GitHub on a broken config could prune unrelated ACKs.
+	// A broken config may hide a different default platform.
 	if configErr != nil && !strings.EqualFold(opts.platform, platformGitHub) {
 		a.errln("error: cannot select a platform without a readable config")
 		return q, tr, 1
@@ -278,15 +279,15 @@ func (a *app) prepareGitHubInbox(ctx context.Context, q *inboxQuery) error {
 		return err
 	}
 	q.github = svc
-	// A live list includes the account ID. Only a possible cache hit needs a separate lookup.
-	if q.cacheTTL <= 0 || q.root == "" {
+	if !q.changes && (q.root == "" || (q.noAcks && q.cacheTTL <= 0)) {
 		return nil
 	}
-	instance, err := stateInstanceDir(q.root, platformGitHub, svc.Host())
-	if err != nil {
+	q.githubInstance, err = stateInstanceDir(q.root, platformGitHub, svc.Host())
+	// A live list includes the account ID. Only a possible cache hit needs a separate lookup.
+	if err != nil || q.cacheTTL <= 0 {
 		return err
 	}
-	if _, err := os.Stat(instance); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(q.githubInstance); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	id, login, err := svc.CurrentUser(ctx)
@@ -300,10 +301,10 @@ func (q *inboxQuery) bindGitHub(id int64, login string) error {
 	if q.userID != 0 && q.userID != id {
 		return errors.New("GitHub account changed during the query")
 	}
-	if !q.changes && (q.root == "" || (q.noAcks && q.cacheTTL <= 0)) {
+	if q.githubInstance == "" {
 		return nil
 	}
-	dir, err := githubAccountDir(q.root, q.github.Host(), id)
+	dir, err := accountPath(q.githubInstance, id)
 	if err != nil {
 		return err
 	}
@@ -531,66 +532,31 @@ func (a *app) inboxAcks(ctx context.Context, q inboxQuery, prs []review.Change, 
 	if q.noAcks || q.dir == "" {
 		return nil
 	}
-	var ok bool
-	fetched.ackState, ok = a.loadAckState(q.dir)
-	if !ok {
+	var err error
+	fetched.ackState, err = a.loadAckState(q.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		if q.github != nil && !q.watch && hasLegacyAcks(q.root) {
+			a.errln(tr.LegacyAckHint())
+		}
+	} else if err != nil {
 		fetched.warn(ackStateUnavailable)
 	}
 	if q.gitlab != nil {
 		return a.gitlabInboxAcks(ctx, q, prs, fetched)
 	}
-	if !q.watch && legacyAcksPending(q.root, q.dir) {
-		a.errln(tr.LegacyAckHint())
-	}
-	a.pruneStaleAcks(q, *fetched)
 	return activeAckInfoMap(fetched.ackState, a.now().UTC())
 }
 
-func (a *app) loadAckState(dir string) (config.State, bool) {
-	st, err := loadLocalAckState(dir)
-	if err != nil {
+func (a *app) loadAckState(dir string) (config.State, error) {
+	var st config.State
+	err := config.CheckStateDirectory(dir)
+	if err == nil {
+		st, _, err = config.ReadState(dir)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		a.errf("warning: could not load local ack state: %v\n", err)
-		return config.State{}, false
 	}
-	return st, true
-}
-
-func (a *app) pruneStaleAcks(q inboxQuery, fetched inboxFetchResult) {
-	acks := fetched.ackState.Acks
-	if len(acks) == 0 || q.role != triage.RoleAuthor || fetched.fromCache {
-		return
-	}
-	if q.compact || q.match != "" || strings.TrimSpace(q.repoFilter) != "" || q.limit != 0 {
-		return
-	}
-	openKeys := make(map[string]struct{}, len(fetched.prs))
-	for _, pr := range fetched.prs {
-		openKeys[pr.Key()] = struct{}{}
-	}
-	hasStale := false
-	for k := range acks {
-		if _, ok := openKeys[k]; !ok {
-			hasStale = true
-			break
-		}
-	}
-	if !hasStale {
-		return
-	}
-	dir := q.dir
-	st, err := loadLocalAckState(dir)
-	if err != nil || st.PruneAcks(openKeys) == 0 {
-		return
-	}
-	if err := config.SaveState(dir, st); err != nil {
-		a.errf("warning: could not prune stale acks: %v\n", err)
-		return
-	}
-	for k := range acks {
-		if _, ok := openKeys[k]; !ok {
-			delete(acks, k)
-		}
-	}
+	return st, err
 }
 
 func (a *app) renderInbox(
