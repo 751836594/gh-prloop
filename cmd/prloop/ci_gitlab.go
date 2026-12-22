@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -23,7 +22,7 @@ func (a *app) runGitLabCI(ctx context.Context, cfg config.Config, opts ciOptions
 		return 2
 	}
 	if opts.failedMode {
-		return a.runGitLabCIFailed(ctx, opts, tr)
+		return a.runGitLabCIFailed(ctx, cfg, opts, tr)
 	}
 	refs, err := parseGitLabRefs(args, cfg)
 	if err != nil {
@@ -42,8 +41,13 @@ func (a *app) runGitLabCI(ctx context.Context, cfg config.Config, opts ciOptions
 			results[i] = gitlabCIError(refs[i].String(), err)
 			return
 		}
-		status := triage.EffectiveReviewDecision(mr, viewer, filter)
-		results[i] = diagnoseGitLabMR(ctx, svc, mr, status, len(refs) == 1, triage.AckInfo{})
+		item := triage.Classify(mr, viewer, filter)
+		results[i] = diagnoseGitLabMR(ctx, svc, item, len(refs) == 1, triage.AckInfo{}, func() ([]string, error) {
+			if mr.FileStats != nil || mr.ChangedFiles != nil {
+				return mr.ChangedFiles, nil
+			}
+			return gitlabDiffFiles(ctx, svc, refs[i])
+		})
 	})
 	if len(results) == 1 && !opts.summaryOnly {
 		return a.renderSingleCIResult(results[0], nil, 0, opts, tr)
@@ -51,20 +55,20 @@ func (a *app) runGitLabCI(ctx context.Context, cfg config.Config, opts ciOptions
 	return a.renderBatchCIResults(results, nil, 0, opts, tr)
 }
 
-func (a *app) runGitLabCIFailed(ctx context.Context, opts ciOptions, tr i18n.Bundle) int {
+func (a *app) runGitLabCIFailed(ctx context.Context, cfg config.Config, opts ciOptions, tr i18n.Bundle) int {
 	buckets, err := parseFailingBucketFilter(opts.bucketArg)
 	if err != nil {
 		a.errf("error: %v\n", err)
 		return 2
 	}
-	q, _, code := a.prepareInbox(ctx, inboxOptions{
+	q, code := a.buildInboxQuery(ctx, cfg, inboxOptions{
 		platform: review.GitLab, role: triage.RoleAuthor, repoFilter: opts.repoFilter, limit: opts.limit,
-		cacheTTL: opts.cacheTTL, noAcks: true, langFlag: opts.langFlag,
+		cacheTTL: opts.cacheTTL, noAcks: true,
 	})
 	if code != 0 {
 		return code
 	}
-	results, code := a.scanGitLabCI(ctx, q, buckets, tr)
+	results, code := a.scanGitLabCI(ctx, q, buckets, "", tr)
 	if code != 0 {
 		return code
 	}
@@ -74,16 +78,16 @@ func (a *app) runGitLabCIFailed(ctx context.Context, opts ciOptions, tr i18n.Bun
 	return a.renderCIFailedOutput(results, buildCIGroups(results), nil, 0, opts, tr)
 }
 
-func (a *app) scanGitLabCI(ctx context.Context, q inboxQuery, buckets map[triage.Bucket]struct{}, tr i18n.Bundle) (results []ciPRResult, exitCode int) {
+func (a *app) scanGitLabCI(ctx context.Context, q inboxQuery, buckets map[triage.Bucket]struct{}, ciDir string, tr i18n.Bundle) (results []ciPRResult, exitCode int) {
 	fetched, code := a.fetchInbox(ctx, q, time.Time{}, tr)
 	if code != 0 {
 		return nil, code
 	}
 	var feedback, snoozed map[string]triage.AckInfo
-	if !q.noAcks {
+	if ciDir != "" {
 		now := a.now().UTC()
-		feedback = activeAckInfoMap(a.loadAckState(q.dir), now)
-		snoozed = activeAckInfoMap(a.loadAckState(filepath.Join(q.dir, "ci")), now)
+		feedback = activeAckInfoMap(a.loadGitLabAckState(q.dir, false), now)
+		snoozed = activeAckInfoMap(a.loadAckState(ciDir), now)
 	}
 	prs := a.applyInboxPRFilters(fetched.prs, q.inboxOptions)
 	items := triage.TriageAllForRoleWithAckInfo(q.role, prs, fetched.viewer, q.filter, feedback)
@@ -92,15 +96,23 @@ func (a *app) scanGitLabCI(ctx context.Context, q inboxQuery, buckets map[triage
 	forEachCI(len(mrs), maxConcurrentPRDiagnoses, func(i int) {
 		mr := mrs[i].PR
 		ref := gitlab.MRRef{Project: mr.Repo, IID: mr.Number}
-		files, err := q.gitlab.CIChangedFiles(ctx, ref, mr.HeadSHA)
-		if err != nil {
-			results[i] = gitlabCIError(mr.Ref(), err)
-			return
-		}
-		mr.ChangedFiles = files
-		results[i] = diagnoseGitLabMR(ctx, q.gitlab, mr, mrs[i].EffectiveReview, len(mrs) == 1, snoozed[mr.Key()])
+		results[i] = diagnoseGitLabMR(ctx, q.gitlab, mrs[i], len(mrs) == 1, snoozed[mr.Key()], func() ([]string, error) {
+			files, err := q.gitlab.CIChangedFiles(ctx, ref, mr.HeadSHA)
+			if err != nil || files != nil {
+				return files, err
+			}
+			return gitlabDiffFiles(ctx, q.gitlab, ref)
+		})
 	})
-	return slices.DeleteFunc(results, func(r ciPRResult) bool { return r.PR == "" }), 0
+	return slices.DeleteFunc(results, func(r ciPRResult) bool { return r.Error == "" && r.CIState != "FAILURE" }), 0
+}
+
+func gitlabDiffFiles(ctx context.Context, svc gitlabCIReader, ref gitlab.MRRef) ([]string, error) {
+	diffs, err := svc.FetchMRDiff(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	return gitlab.DiffPaths(diffs), nil
 }
 
 func gitlabCIError(ref string, err error) ciPRResult {
@@ -123,9 +135,10 @@ func gitlabFailureChecks(ctx context.Context, svc gitlabCIReader, ref gitlab.MRR
 	return p, checks, err
 }
 
-func diagnoseGitLabMR(ctx context.Context, svc gitlabCIReader, mr review.Change, status string, single bool, snoozed triage.AckInfo) ciPRResult {
+func diagnoseGitLabMR(ctx context.Context, svc gitlabCIReader, item triage.TriagedPR, single bool, snoozed triage.AckInfo, loadFiles func() ([]string, error)) ciPRResult {
+	mr := item.PR
 	result := ciPRResult{
-		Platform: review.GitLab, PR: mr.Ref(), Title: mr.Title, State: mr.State, Review: status,
+		Platform: review.GitLab, PR: mr.Ref(), Title: mr.Title, State: mr.State, Review: item.EffectiveReview,
 		CIState: mr.CIState, Files: len(mr.ChangedFiles), headSHA: mr.HeadSHA,
 	}
 	if mr.CIState == "UNKNOWN" || (mr.CIState == "FAILURE" && mr.HeadSHA == "") {
@@ -141,34 +154,54 @@ func diagnoseGitLabMR(ctx context.Context, svc gitlabCIReader, mr review.Change,
 		return gitlabCIError(result.PR, err)
 	}
 	if len(checks) == 0 {
-		return gitlabCIError(result.PR, errors.New("no required failed jobs available for this pipeline"))
+		result.CIState = p.CIState()
+		if result.CIState == "FAILURE" || result.CIState == "UNKNOWN" {
+			return gitlabCIError(result.PR, errors.New("no required failed jobs available for this pipeline"))
+		}
+		result.Diagnoses = []triage.JobDiagnosis{}
+		return result
 	}
 	result.failingChecks = gitlabCheckKeys(checks)
 	if snoozed.MatchesCI(mr.HeadSHA, result.failingChecks) {
 		return ciPRResult{}
 	}
+	if loadFiles != nil {
+		mr.ChangedFiles, err = loadFiles()
+		if err != nil {
+			return gitlabCIError(result.PR, err)
+		}
+	}
+	if mr.FileStats == nil && mr.ChangedFiles == nil {
+		return gitlabCIError(result.PR, errors.New("cannot confirm changed files for the current GitLab commit"))
+	}
+	result.Files = len(mr.ChangedFiles)
+	result.Diagnoses, result.Error = diagnoseGitLabJobs(ctx, svc, p, checks, mr.ChangedFiles, single)
+	return result
+}
+
+func diagnoseGitLabJobs(ctx context.Context, svc gitlabCIReader, p gitlab.Pipeline, checks []review.Check, files []string, single bool) (jobs []triage.JobDiagnosis, message string) {
 	// Batch scans already run multiple MRs concurrently. Only fan out a single MR.
 	limit := 1
 	if single {
 		limit = maxConcurrentLogFetches
 	}
 	var unavailable atomic.Int32
-	result.Diagnoses = make([]triage.JobDiagnosis, len(checks))
+	jobs = make([]triage.JobDiagnosis, len(checks))
 	forEachCI(len(checks), limit, func(i int) {
 		check := checks[i]
 		raw, err := svc.FetchJobTrace(ctx, p.ProjectID, check.JobID)
 		if err != nil {
 			unavailable.Add(1)
-			result.Diagnoses[i] = triage.JobDiagnosis{CheckName: check.Name, JobID: check.JobID, DetailsURL: check.DetailsURL,
+			jobs[i] = triage.JobDiagnosis{CheckName: check.Name, JobID: check.JobID, DetailsURL: check.DetailsURL,
 				Classification: triage.CIUnknown, Reason: "could not download log: " + err.Error()}
 			return
 		}
-		result.Diagnoses[i] = triage.DiagnoseGitLabJob(check, raw, mr.ChangedFiles)
+		jobs[i] = triage.DiagnoseGitLabJob(check, raw, files)
 	})
 	if missing := unavailable.Load(); missing > 0 {
-		result.Error = fmt.Sprintf("could not download %d of %d job logs", missing, len(checks))
+		return jobs, fmt.Sprintf("could not download %d of %d job logs", missing, len(checks))
 	}
-	return result
+	return jobs, ""
 }
 
 // GitLab creates a new job ID on retry, even for the same commit and job name.
@@ -182,8 +215,11 @@ func gitlabCheckKeys(checks []review.Check) []string {
 
 // Only compare live job IDs for active snoozes on this commit. Never advance
 // the ordinary feedback cutoff when a user acknowledges a pipeline failure.
-func (a *app) applyGitLabCIAcks(ctx context.Context, q inboxQuery, prs []review.Change, feedback map[string]triage.AckInfo) map[string]triage.AckInfo {
-	snoozed := activeAckInfoMap(a.loadAckState(filepath.Join(q.dir, "ci")), a.now().UTC())
+func (a *app) gitlabInboxAcks(ctx context.Context, q inboxQuery, prs []review.Change, state *config.State) map[string]triage.AckInfo {
+	now := a.now().UTC()
+	feedback := activeAckInfoMap(*state, now)
+	ci := a.loadGitLabAckState(q.dir, true)
+	snoozed := activeAckInfoMap(ci, now)
 	if len(snoozed) == 0 {
 		return feedback
 	}
@@ -202,9 +238,6 @@ func (a *app) applyGitLabCIAcks(ctx context.Context, q inboxQuery, prs []review.
 			a.errf("warning: cannot verify CI acknowledgment for %s: %v\n", snap.PR, snap.err)
 			continue
 		}
-		if snap.HeadSHA == "" {
-			continue
-		}
 		key := prs[i].Key()
 		if !snoozed[key].MatchesCI(snap.HeadSHA, snap.FailingChecks) {
 			continue
@@ -217,6 +250,11 @@ func (a *app) applyGitLabCIAcks(ctx context.Context, q inboxQuery, prs []review.
 		info := feedback[key]
 		info.CIHeadSHA = snap.HeadSHA
 		feedback[key] = info
+		// Both renderers use this in-memory copy. Never persist a CI note as feedback.
+		if state.AckMeta == nil {
+			state.AckMeta = make(map[string]config.AckMeta)
+		}
+		state.AckMeta[key] = config.AckMeta{Note: ci.AckNote(key)}
 	}
 	return feedback
 }

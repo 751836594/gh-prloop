@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +81,62 @@ func TestDoctorGitHubIgnoresInactiveGitLabHost(t *testing.T) {
 	rep := runDoctorJSON(t, h, 0, "--platform", "github")
 	if !rep.Healthy || rep.Viewer != "me" || rep.Platform != "" {
 		t.Fatalf("unrelated GitLab settings affected GitHub: %+v", rep)
+	}
+}
+
+func TestDoctorConfigDetails(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, detail string
+		flags             []string
+	}{
+		{
+			name:   "GitLab with custom host and aliases",
+			raw:    `{"defaultPlatform":"GitLab","gitlabHost":"` + doctorTestHost + `","gitlabRemoteHosts":["mirror.example.test","backup.example.test"],"ignoreBots":["noisy-bot"]}`,
+			detail: "ignoreBots=1 · gitlabHost=" + doctorTestHost + " · defaultPlatform=gitlab · gitlabRemoteHosts=2",
+		},
+		{
+			name:   "GitLab with default host and platform override",
+			raw:    `{"defaultPlatform":"auto"}`,
+			flags:  []string{"--platform", "gitlab"},
+			detail: "gitlabHost=gitlab.com · defaultPlatform=auto",
+		},
+		{
+			name:   "GitLab without config",
+			flags:  []string{"--platform", "gitlab"},
+			detail: " · gitlabHost=gitlab.com",
+		},
+		{
+			name:   "GitLab with unvalidated default",
+			raw:    `{"defaultPlatform":"synthetic-secret"}`,
+			flags:  []string{"--platform", "gitlab"},
+			detail: "gitlabHost=gitlab.com",
+		},
+		{
+			name:   "GitHub with GitLab settings",
+			raw:    `{"defaultPlatform":"gitlab","gitlabHost":"lab.test","gitlabRemoteHosts":["mirror.example.test"],"ignoreBots":["noisy-bot"]}`,
+			flags:  []string{"--platform", "github"},
+			detail: "ignoreBots=1",
+		},
+		{name: "GitHub without config"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.json")
+			want := doctorCheck{Name: "config", Status: doctorOK, Summary: "Config loaded: " + path, Detail: tc.detail}
+			if tc.raw == "" {
+				want.Summary = "Config OK (config.json not present; using defaults)"
+				want.Detail = path + tc.detail
+			} else {
+				writeDoctorTestFile(t, path, tc.raw)
+			}
+			h := newTestHarness(&fakeService{viewer: "me"}, nil)
+			h.app.configDir = func() (string, error) { return dir, nil }
+			h.app.gitlabDoctor = func(context.Context, string) (gitlabDoctorReader, error) { return &fakeGitLabDoctor{}, nil }
+			rep := runDoctorJSON(t, h, 0, tc.flags...)
+			if !slices.Contains(rep.Checks, want) {
+				t.Fatalf("want config check %+v, got checks %+v", want, rep.Checks)
+			}
+		})
 	}
 }
 

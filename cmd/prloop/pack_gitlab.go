@@ -21,7 +21,6 @@ type gitlabPackReader interface {
 	gitlabBranchFinder
 	gitlabCIReader
 	GetMergeRequest(context.Context, gitlab.MRRef) (string, review.Change, error)
-	FetchMRDiff(context.Context, gitlab.MRRef) ([]gitlab.Diff, error)
 }
 
 func (a *app) packGitLab(ctx context.Context, f packFlags, projects map[string]string) int {
@@ -48,7 +47,11 @@ func (a *app) packGitLab(ctx context.Context, f packFlags, projects map[string]s
 		f.loadMRDiff(ctx, svc, ref, &item)
 	}
 	if f.includeCI && (mr.CIState == "FAILURE" || mr.CIState == "UNKNOWN") {
-		res := diagnoseGitLabMR(ctx, svc, item.PR, item.EffectiveReview, true, triage.AckInfo{})
+		res := diagnoseGitLabMR(ctx, svc, item, true, triage.AckInfo{}, nil)
+		if res.CIState != "" && res.CIState != mr.CIState {
+			item.PR.CIState = res.CIState
+			item = f.classifyForPack(item.PR, viewer)
+		}
 		if res.Error != "" {
 			f.opts.Warnings = append(f.opts.Warnings, "GitLab CI: "+res.Error)
 		}
@@ -67,22 +70,17 @@ func (f *packFlags) loadMRDiff(ctx context.Context, svc gitlabPackReader, ref gi
 		return
 	}
 	// Some instances return null for diffStats. Reuse this response for the file list.
-	fillFileList := len(item.PR.ChangedFiles) == 0
+	if item.PR.ChangedFiles == nil && item.PR.FileStats == nil {
+		item.PR.ChangedFiles = gitlab.DiffPaths(diffs)
+	}
 	for _, d := range diffs {
-		name := d.NewPath
-		if d.DeletedFile || name == "" {
-			name = d.OldPath
-		}
-		if fillFileList {
-			item.PR.ChangedFiles = append(item.PR.ChangedFiles, name)
-		}
 		if !d.GeneratedFile {
 			continue
 		}
 		if f.opts.GeneratedFiles == nil {
 			f.opts.GeneratedFiles = make(map[string]bool)
 		}
-		f.opts.GeneratedFiles[name] = true
+		f.opts.GeneratedFiles[d.Path()] = true
 	}
 	f.opts.DiffText, f.opts.FileWarnings = gitlab.UnifiedDiff(diffs)
 	if total := len(item.PR.ChangedFiles); len(diffs) < total {

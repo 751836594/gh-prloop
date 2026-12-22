@@ -168,6 +168,8 @@ Diagnose `CI_FAILED` and `APPROVED_CI_FAIL` before editing an MR. Read the faile
 
 If `ci` exits with code 1 and returns partial diagnoses, keep the available evidence. Unavailable job logs and logs over 4 MiB produce `UNKNOWN`. Check the job in GitLab before recommending a fix or snoozing the failure.
 
+A cached inbox can include an MR that has since recovered. `ci --failed` checks the live pipeline before requesting files or logs. If GitLab omits the file list, `ci` and `pack` use the MR diff. When files or the head SHA cannot be verified, inspect the pipeline in GitLab. Merged results pipelines may run on a temporary commit.
+
 ### Step C — Managing Local Acknowledgments, Config & Stats
 
 ```bash

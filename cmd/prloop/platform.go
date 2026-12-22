@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -44,7 +45,42 @@ func gitlabAccountDir(ctx context.Context, svc gitlabUserReader, instance string
 	if err != nil {
 		return "", "", err
 	}
-	return filepath.Join(instance, strconv.FormatInt(id, 10)), login, nil
+	dir, err = gitlabAccountPath(instance, id)
+	return dir, login, err
+}
+
+// Keep every directory below the user's chosen config root in its own scope.
+func gitlabAccountPath(instance string, id int64) (string, error) {
+	account := filepath.Join(instance, strconv.FormatInt(id, 10))
+	for _, dir := range []string{filepath.Dir(instance), instance, account} {
+		if err := checkStateDirectory(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+	}
+	return account, nil
+}
+
+func checkStateDirectory(dir string) error {
+	info, err := os.Lstat(dir)
+	if err == nil && !info.IsDir() {
+		return errors.New("expected a state directory")
+	}
+	return err
+}
+
+func stateFileSize(dir, name string) (int64, error) {
+	if err := checkStateDirectory(dir); err != nil {
+		return 0, err
+	}
+	info, err := os.Lstat(filepath.Join(dir, name))
+	if err != nil {
+		return 0, err
+	}
+	// Scope state to the current account and read only files the CLI writes.
+	if !info.Mode().IsRegular() {
+		return 0, errors.New("expected a regular state file")
+	}
+	return info.Size(), nil
 }
 
 func parsePlatformFlag(fs *flag.FlagSet, value string) (string, error) {

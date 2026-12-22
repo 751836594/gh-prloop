@@ -1,6 +1,10 @@
 package triage
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/751836594/gh-prloop/internal/review"
+)
 
 func TestFailureSignatureExtraction(t *testing.T) {
 	cases := []struct {
@@ -144,5 +148,39 @@ func TestGroupCIDiagnosesClusteringAndOrder(t *testing.T) {
 	}
 	if groups[2].Classification != CILikelyExternalFlake || groups[2].Count != 2 || groups[2].Items[0].PR != "org/katana#1" {
 		t.Fatalf("expected clustered flake third with 2 deduped items, got %+v", groups[2])
+	}
+}
+
+func TestGroupCIDiagnosesDeduplicatesChecksByPlatform(t *testing.T) {
+	const signature = "TestBuild"
+	cases := []struct {
+		name     string
+		platform string
+		pr       string
+		jobIDs   []int64
+		want     int
+	}{
+		{"gitlab job IDs", review.GitLab, "org/app!1", []int64{101, 102, 101}, 2},
+		{"gitlab without job IDs", review.GitLab, "org/app!1", []int64{0, 0}, 1},
+		{"github check names", "", "org/app#1", []int64{101, 102, 101}, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var entries []CIFailureEntry
+			for _, id := range tc.jobIDs {
+				entries = append(entries, CIFailureEntry{
+					Platform: tc.platform,
+					PR:       tc.pr,
+					Diagnosis: JobDiagnosis{
+						CheckName: "build", JobID: id, Classification: CIUnknown, Signature: signature,
+					},
+				})
+			}
+			groups := GroupCIDiagnoses(entries)
+			if len(groups) != 1 || groups[0].Signature != signature ||
+				groups[0].Count != tc.want || len(groups[0].Items) != tc.want {
+				t.Fatalf("expected one group with signature %q and %d items, got %+v", signature, tc.want, groups)
+			}
+		})
 	}
 }

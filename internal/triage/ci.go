@@ -39,12 +39,16 @@ var (
 	goTestSourceRe = regexp.MustCompile(`_test\.go:\d+:`)
 )
 
+const gitLabKeyField = `(?:access[_-]?key(?:[_-]?id)?|(?:api|private|secret)[_-]?key|client[_-]?secret)`
+
 var (
 	gitLabCSIRe        = regexp.MustCompile(`\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]`)
 	gitLabFooterRe     = regexp.MustCompile(`(?i)^error:[ \t]*job failed(?:: (?:command terminated with )?exit (?:code|status) [0-9]+)?\.?$`)
 	gitLabCredentialRe = regexp.MustCompile(
 		`(?i)\b(?:authorization|[a-z0-9_-]+[_-]token|(?:[a-z0-9_-]+[_-])?(?:password|passwd|pwd))["']?[ \t]*[:=]|` +
-			`(?:^|["'])token["']?[ \t]*:|\b(?:token["']?[ \t]*=|bearer[ \t]+)|--(?:password|token)[ \t]+|\bglpat-[\w-]+`,
+			`(?:^|[ \t"'?&,;{])(?:[a-z0-9_-]+[_-])?` + gitLabKeyField + `["']?[ \t]*[:=]|` +
+			`(?:^|["'])token["']?[ \t]*:|\b(?:token["']?[ \t]*=|bearer[ \t]+)|--(?:password|token|` + gitLabKeyField + `)[ \t]+|` +
+			`\b(?:glpat-[\w-]+|gh[pousr]_[a-z0-9]+|github_pat_[a-z0-9_]+|https?://[^/?#\s<>"]+@)`,
 	)
 )
 
@@ -282,40 +286,41 @@ func appendContextLines(lines []string, idx int, add func(string)) {
 // DiagnoseJob extracts error snippets and classifies whether the failure is likely
 // caused by the PR diff or an external/flaky CI environment issue.
 func DiagnoseJob(checkName string, jobID int64, detailsURL, rawLog string, changedFiles []string) JobDiagnosis {
-	errLines := ExtractErrorLines(rawLog, defaultMaxErrorLines)
-	joined := strings.ToLower(strings.Join(errLines, "\n"))
-
-	diag := JobDiagnosis{
-		CheckName:      checkName,
-		JobID:          jobID,
-		DetailsURL:     detailsURL,
-		Classification: CIUnknown,
-		Reason:         "inspect extracted failure lines",
-		ErrorLines:     errLines,
-	}
-
-	diag.Classification, diag.Reason = classifyJobFailure(joined, changedFiles)
+	diag := diagnoseJobLog(checkName, jobID, detailsURL, rawLog, changedFiles)
 	diag.Signature = FailureSignature(diag)
 	return diag
 }
 
 // DiagnoseGitLabJob removes runner metadata and credential lines before diagnosing a job trace.
 func DiagnoseGitLabJob(check review.Check, rawLog string, changedFiles []string) JobDiagnosis {
-	diag := DiagnoseJob(check.Name, check.JobID, check.DetailsURL, cleanGitLabLog(rawLog), changedFiles)
-	if diag.Classification == CILikelyExternalFlake {
-		return diag
-	}
-	for _, line := range diag.ErrorLines {
-		if !isErrorSignal(line) {
-			continue
+	diag := diagnoseJobLog(check.Name, check.JobID, check.DetailsURL, cleanGitLabLog(rawLog), changedFiles)
+	signatureInput := diag
+	if diag.Classification != CILikelyExternalFlake {
+		for _, line := range diag.ErrorLines {
+			if !isErrorSignal(line) {
+				continue
+			}
+			// Use the error text as the fallback after structured signatures.
+			signatureInput.Reason = line
+			break
 		}
-		// Keep structured test signatures and use the error text for untagged failures.
-		withError := diag
-		withError.Reason = line
-		diag.Signature = FailureSignature(withError)
-		break
 	}
+	diag.Signature = FailureSignature(signatureInput)
 	return diag
+}
+
+func diagnoseJobLog(checkName string, jobID int64, detailsURL, rawLog string, changedFiles []string) JobDiagnosis {
+	errLines := ExtractErrorLines(rawLog, defaultMaxErrorLines)
+	joined := strings.ToLower(strings.Join(errLines, "\n"))
+	classification, reason := classifyJobFailure(joined, changedFiles)
+	return JobDiagnosis{
+		CheckName:      checkName,
+		JobID:          jobID,
+		DetailsURL:     detailsURL,
+		Classification: classification,
+		Reason:         reason,
+		ErrorLines:     errLines,
+	}
 }
 
 func cleanGitLabLog(rawLog string) string {

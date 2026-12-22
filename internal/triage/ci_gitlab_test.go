@@ -56,6 +56,12 @@ func TestDiagnoseJobKeepsGitHubActionsBehavior(t *testing.T) {
 	if got.Signature != root || !slices.Equal(got.ErrorLines, []string{"##[error]" + root, footer}) {
 		t.Fatalf("expected the existing Actions signature and evidence, got %+v", got)
 	}
+
+	got = DiagnoseJob("build", 42, "", "Error: "+root, []string{"src/auth.go"})
+	const reason = "failure references modified file src/auth.go"
+	if got.Classification != CILikelyPRRegression || got.Reason != reason || got.Signature != reason {
+		t.Fatalf("expected the classification reason as the fallback Actions signature, got %+v", got)
+	}
 }
 
 func TestDiagnoseGitLabJobGroupsByActualFailure(t *testing.T) {
@@ -117,12 +123,26 @@ func TestDiagnoseGitLabJobRedactsCredentialsBeforeTriage(t *testing.T) {
 		{"authorization", "Authorization: Basic " + secret},
 		{"bearer", "curl -H 'Bearer " + secret + "'"},
 		{"bare access token", "Error: glpat-synthetic-" + secret},
+		{"GitHub classic PAT", "Error: ghp_fake " + secret},
+		{"GitHub OAuth token", "gho_fake " + secret},
+		{"GitHub App user token", "ghu_fake " + secret},
+		{"GitHub App installation token", "ghs_fake " + secret},
+		{"GitHub refresh token", "ghr_fake " + secret},
+		{"GitHub fine-grained PAT", "github_pat_fake_fixture " + secret},
 		{"private token", "\x1b[?25lPRIVATE-\x1b[0mTOKEN: " + secret},
 		{"job token", "export CI_JOB_TOKEN='" + secret + "'"},
 		{"environment password", "DB_PASSWORD='" + secret + "'"},
 		{"json password", `{"password":"` + secret + `"}`},
 		{"flag password", "command --password " + secret},
 		{"query token", "GET /example?token=" + secret},
+		{"HTTP password", "Error: clone http://fixture-user:not%40a%3Apassword@example.invalid/repo " + secret},
+		{"HTTPS username only", "git fetch HTTPS://fixture-user@example.invalid/repo " + secret},
+		{"access key", "access_key='" + secret + "'"},
+		{"AWS access key ID", "export AWS_ACCESS_KEY_ID='" + secret + "'"},
+		{"AWS secret access key", "AWS_SECRET_ACCESS_KEY=" + secret},
+		{"API key header", "X-API-Key: " + secret},
+		{"JSON client secret", `{"clientSecret":"` + secret + `"}`},
+		{"private key flag", "command --private-key " + secret},
 		{"label beyond clipping boundary", "Error: " + secret + strings.Repeat("x", maxLogLineLen) + " token=" + secret},
 	}
 	for _, tc := range cases {
@@ -137,5 +157,20 @@ func TestDiagnoseGitLabJobRedactsCredentialsBeforeTriage(t *testing.T) {
 				t.Fatalf("expected redaction before extraction and classification, got %+v", got)
 			}
 		})
+	}
+}
+
+func TestDiagnoseGitLabJobPreservesOrdinaryErrorContext(t *testing.T) {
+	const credential = "git fetch https://fixture-user@example.invalid/repo"
+	const fail = "--- FAIL: TestCheckout (0.01s)"
+	const path = "GET https://api-key:8443/packages/@scope/fixture"
+	const query = "GET https://example.invalid?owner=dev@example.invalid"
+	const fragment = "Error: missing key: https://example.invalid#contact=dev@example.invalid"
+	log := strings.Join([]string{credential, fail, path, query, fragment}, "\n")
+
+	got := DiagnoseGitLabJob(review.Check{Name: "unit"}, log, nil)
+	want := []string{"[redacted credential]", fail, path, query, fragment}
+	if !slices.Equal(got.ErrorLines, want) || got.Signature != "TestCheckout" || got.Classification != CIUnknown {
+		t.Fatalf("expected ordinary context and error lines around the named failure, got %+v", got)
 	}
 }

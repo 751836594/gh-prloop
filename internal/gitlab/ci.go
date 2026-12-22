@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/751836594/gh-prloop/internal/review"
 )
@@ -21,6 +22,11 @@ type Pipeline struct {
 	SHA       string `json:"sha"`
 	Status    string `json:"status"`
 	WebURL    string `json:"web_url"`
+}
+
+// CIState maps REST pipeline statuses to the same states as GraphQL.
+func (p Pipeline) CIState() string {
+	return pipelineState(strings.ToUpper(p.Status))
 }
 
 // HeadPipeline returns the pipeline for the MR's head SHA, or a zero Pipeline

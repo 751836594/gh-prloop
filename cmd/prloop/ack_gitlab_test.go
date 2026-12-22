@@ -143,6 +143,7 @@ func TestGitLabAckCIAllFlakesDryRunAndApply(t *testing.T) {
 	h, svc := gitLabAckCIFixture(t, dir)
 	svc.openPRs = []review.Change{{Platform: review.GitLab, Repo: "g/team/api", Number: 2,
 		Author: "me", HeadSHA: svc.pipeline.SHA, CIState: "FAILURE", Mergeable: "MERGEABLE"}}
+	svc.mr.ChangedFiles = []string{"main.go"}
 	svc.traces = map[int64]string{17: "Error: HTTP 429 Too Many Requests: rate limit exceeded while downloading runner package\n"}
 	ciDir := gitLabAckCITestDir(t, dir)
 	args := []string{"ack", "--ci", "--all-flakes", "--repo", "g/team/api", "--limit", "1", "--json"}
@@ -179,5 +180,46 @@ func TestGitLabAckCIAllFlakesDryRunAndApply(t *testing.T) {
 	assertContainsAll(t, strings.Join(meta.CIFailingChecks, ","), "17")
 	if svc.traceCalls != 2 {
 		t.Fatalf("expected one trace for dry-run and one for apply, got %d", svc.traceCalls)
+	}
+}
+
+func TestGitLabAckRejectsLinkedState(t *testing.T) {
+	for _, segment := range []string{"gitlab", "instance", "account", "ci", "state.json"} {
+		t.Run(segment, func(t *testing.T) {
+			root := t.TempDir()
+			h, _ := gitLabAckCIFixture(t, root)
+			gh := config.State{}
+			gh.SetAckWithMeta("org/project#3", h.app.now(), "private feedback", time.Time{})
+			if err := config.SaveState(root, gh); err != nil {
+				t.Fatal(err)
+			}
+			dir := gitLabAckCITestDir(t, root)
+			account := filepath.Dir(dir)
+			paths := map[string]string{
+				"gitlab": filepath.Join(root, "gitlab"), "instance": filepath.Dir(account),
+				"account": account, "ci": dir, "state.json": filepath.Join(dir, "state.json"),
+			}
+			link, target := paths[segment], root
+			if segment == "state.json" {
+				target = filepath.Join(root, "state.json")
+			}
+			if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, link); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			for _, op := range []string{"--list", "g/team/api!2", "--all-flakes", "--clear"} {
+				h.stdout.Reset()
+				code := h.app.run(context.Background(), []string{"ack", "--ci", op})
+				if code != 1 || strings.Contains(h.stdout.String(), "private feedback") {
+					t.Fatalf("%s followed a linked %s, exit %d", op, segment, code)
+				}
+			}
+			state, err := config.LoadState(root)
+			if err != nil || len(state.Acks) != 1 || state.AckNote("org/project#3") != "private feedback" {
+				t.Fatalf("GitHub state changed, load error: %v", err)
+			}
+		})
 	}
 }

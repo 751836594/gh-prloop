@@ -656,8 +656,17 @@ func (b Bundle) CISingleFlakesTitle(count int) string {
 	return fmt.Sprintf("Single-%s flakes (%d)", b.inboxChangeAbbr(), count)
 }
 
-// CIGroupCount formats the PR count tag inside a CI root-cause group header.
+// CIGroupCount formats the count tag inside a CI root-cause group header.
 func (b Bundle) CIGroupCount(count int) string {
+	if b.GitLab {
+		if b.IsZH() {
+			return fmt.Sprintf("%d 个任务", count)
+		}
+		if count == 1 {
+			return "1 job"
+		}
+		return fmt.Sprintf("%d jobs", count)
+	}
 	if b.IsZH() {
 		return fmt.Sprintf("%d %s", count, b.inboxChangeAbbr())
 	}

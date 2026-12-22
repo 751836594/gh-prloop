@@ -53,6 +53,7 @@ type gitlabDoctorReader interface {
 }
 
 type gitlabCIReader interface {
+	FetchMRDiff(context.Context, gitlab.MRRef) ([]gitlab.Diff, error)
 	HeadPipeline(context.Context, gitlab.MRRef) (gitlab.Pipeline, error)
 	FailedJobs(context.Context, gitlab.Pipeline) ([]review.Check, error)
 	FetchJobTrace(context.Context, int64, int64) (string, error)

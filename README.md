@@ -169,6 +169,8 @@ gh prloop ci --platform gitlab --failed --summary \
 
 GitLab diagnosis uses required failed jobs on the current commit and skips superseded attempts. If a log is unavailable or exceeds 4 MiB, `ci` keeps the other results, marks that job `UNKNOWN`, and exits with code 1. `pack` includes a warning, and `ack --ci --all-flakes` skips the MR.
 
+Even with a cached inbox, `ci --failed` rechecks the current pipeline and skips jobs that have recovered or are still running. If GitLab omits the changed file list, `ci` and `pack` use the MR diff. When the files or commit cannot be verified, check the pipeline in GitLab before snoozing it. Merged results pipelines can use a temporary commit that differs from the MR head.
+
 MR references and HTTPS URLs on the configured GitLab host or its aliases select GitLab. Use `--platform github|gitlab|auto` to select the platform explicitly. Reruns and their `--dry-run` previews are specific to GitHub Actions.
 
 ### 3. Pack clean follow-up & review context for your coding agent (GitHub & GitLab)

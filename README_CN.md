@@ -169,6 +169,8 @@ gh prloop ci --platform gitlab --failed --summary \
 
 GitLab 只诊断当前提交上会阻塞流水线的失败任务，跳过已被重试取代的记录。某个任务的日志无法读取或超过 4 MiB 时，`ci` 会保留其他结果，将该任务标为 `UNKNOWN`，并以状态码 1 退出。`pack` 会附上警告，`ack --ci --all-flakes` 会跳过这个 MR。
 
+即使复用收件箱缓存，`ci --failed` 也会核对最新流水线，跳过已恢复或仍在运行的任务。GitLab 没有返回变更文件列表时，`ci` 和 `pack` 会从 MR diff 补取。若无法确认文件或提交，请先在 GitLab 中核实流水线再决定是否静默。合并结果流水线可能使用与 MR 最新提交不同的临时合并提交。
+
 GitLab MR 引用、来自已配置主机或其别名的 HTTPS MR 链接会选用 GitLab。也可以用 `--platform github|gitlab|auto` 选择平台。重跑及 `--dry-run` 预览仅适用于 GitHub Actions。
 
 ### 3. 一键打包跟进与评审上下文喂给 Coding Agent（GitHub & GitLab）

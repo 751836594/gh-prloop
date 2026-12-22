@@ -2,6 +2,8 @@ package prloop
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 
 	"github.com/751836594/gh-prloop/internal/config"
@@ -52,31 +54,54 @@ func (a *app) runGitLabAck(ctx context.Context, root string, cfg config.Config, 
 		a.errf("error: %v\n", err)
 		return 1
 	}
+	ackDir, err := gitlabAckDir(dir, o.ackCI)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 1
+	}
 	if o.allFlakes {
 		q := inboxQuery{
 			inboxOptions: inboxOptions{role: triage.RoleAuthor, repoFilter: o.repoFilter, limit: o.limit, noDrafts: cfg.ExcludeDrafts, excludeRepos: cfg.IgnoreRepos},
 			dir:          dir, gitlab: svc, filter: filter,
 		}
 		buckets, _ := parseFailingBucketFilter("")
-		results, code := a.scanGitLabCI(ctx, q, buckets, tr)
+		results, code := a.scanGitLabCI(ctx, q, buckets, ackDir, tr)
 		if code != 0 {
 			return code
 		}
-		return a.finishAckAllFlakes(filepath.Join(dir, "ci"), results, o, st, tr)
+		return a.finishAckAllFlakes(ackDir, results, o, st, tr)
 	}
-	return a.applyGitLabAck(ctx, svc, dir, refs, o, st, tr)
+	return a.applyGitLabAck(ctx, svc, ackDir, refs, o, st, tr)
+}
+
+// Check the same directory and file as doctor before reading or replacing ACKs.
+func gitlabAckDir(account string, ci bool) (string, error) {
+	dir := account
+	if ci {
+		dir = filepath.Join(account, "ci")
+	}
+	if _, err := stateFileSize(dir, "state.json"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	return dir, nil
+}
+
+func (a *app) loadGitLabAckState(account string, ci bool) config.State {
+	dir, err := gitlabAckDir(account, ci)
+	if err != nil {
+		a.errf("warning: ignoring GitLab acknowledgments: %v\n", err)
+		return config.State{}
+	}
+	return a.loadAckState(dir)
 }
 
 func (a *app) applyGitLabAck(ctx context.Context, svc gitlabCIReader, dir string, refs []gitlab.MRRef, o ackOptions, st render.Style, tr i18n.Bundle) int {
-	if o.ackCI {
-		dir = filepath.Join(dir, "ci")
-		if !o.managesAcks() {
-			snaps := make([]ciAckSnapshot, len(refs))
-			forEachCI(len(refs), maxConcurrentPRDiagnoses, func(i int) {
-				snaps[i] = gitlabCIAckSnapshot(ctx, svc, refs[i], "")
-			})
-			return a.saveCIAckSnapshots(dir, snaps, o, st, tr)
-		}
+	if o.ackCI && !o.managesAcks() {
+		snaps := make([]ciAckSnapshot, len(refs))
+		forEachCI(len(refs), maxConcurrentPRDiagnoses, func(i int) {
+			snaps[i] = gitlabCIAckSnapshot(ctx, svc, refs[i], "")
+		})
+		return a.saveCIAckSnapshots(dir, snaps, o, st, tr)
 	}
 	names := make([]string, len(refs))
 	for i, ref := range refs {

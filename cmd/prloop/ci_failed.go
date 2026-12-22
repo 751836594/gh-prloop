@@ -174,6 +174,7 @@ func buildCIGroups(results []ciPRResult) []triage.CIFailureGroup {
 	for _, r := range results {
 		for _, d := range r.Diagnoses {
 			entries = append(entries, triage.CIFailureEntry{
+				Platform:  r.Platform,
 				PR:        r.PR,
 				Review:    r.Review,
 				Diagnosis: d,
@@ -432,7 +433,12 @@ func clusterRepoChecks(items []triage.CIFailureItem, st render.Style, tr i18n.Bu
 			byKey[key] = c
 			clusters = append(clusters, c)
 		}
-		c.nums = append(c.nums, formatPRNum(num, it.Review == "APPROVED", st))
+		label := formatPRNum(num, it.Review == "APPROVED", st)
+		// A GitLab MR can have several distinct jobs under the same check name.
+		if tr.GitLab && len(c.nums) > 0 && c.nums[len(c.nums)-1] == label {
+			continue
+		}
+		c.nums = append(c.nums, label)
 	}
 
 	const maxNumsPerLine = 8

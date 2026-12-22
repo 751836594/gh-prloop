@@ -24,6 +24,26 @@ type Diff struct {
 	TooLarge      bool   `json:"too_large"`
 }
 
+// Path is the changed path used by both CI diagnosis and Pack.
+func (d Diff) Path() string {
+	if d.DeletedFile || d.NewPath == "" {
+		return d.OldPath
+	}
+	return d.NewPath
+}
+
+// DiffPaths recovers a missing diffStats file list from the REST diff.
+func DiffPaths(diffs []Diff) []string {
+	if len(diffs) == 0 {
+		return nil
+	}
+	files := make([]string, len(diffs))
+	for i, d := range diffs {
+		files[i] = d.Path()
+	}
+	return files
+}
+
 // UnifiedDiff joins the available file diffs in order and reports files GitLab omitted.
 func UnifiedDiff(diffs []Diff) (text string, warnings []string) {
 	var b strings.Builder

@@ -80,8 +80,10 @@ func (s *fakeGitLabPack) CIChangedFiles(context.Context, gitlab.MRRef, string) (
 }
 
 func (s *fakeGitLabPack) FetchMRDiff(_ context.Context, ref gitlab.MRRef) ([]gitlab.Diff, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.diffCalls++
-	if ref != s.ref {
+	if s.ref.Project != "" && ref != s.ref {
 		return nil, errors.New("diff requested for a different MR")
 	}
 	return s.diffs, s.diffErr

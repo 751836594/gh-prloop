@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/751836594/gh-prloop/internal/review"
 )
 
 const maxSignatureRunes = 90
@@ -19,9 +21,24 @@ var (
 
 // CIFailureEntry pairs a PR identifier and review status with one diagnosed failing check.
 type CIFailureEntry struct {
+	Platform  string
 	PR        string
 	Review    string
 	Diagnosis JobDiagnosis
+}
+
+type ciFailureItemKey struct {
+	pr        string
+	checkName string
+	jobID     int64
+}
+
+func (e CIFailureEntry) itemKey() ciFailureItemKey {
+	pr := strings.ToLower(e.PR)
+	if e.Platform == review.GitLab && e.Diagnosis.JobID > 0 {
+		return ciFailureItemKey{pr: pr, jobID: e.Diagnosis.JobID}
+	}
+	return ciFailureItemKey{pr: pr, checkName: strings.ToLower(e.Diagnosis.CheckName)}
 }
 
 // CIFailureItem identifies a single failing PR check belonging to a root-cause group.
@@ -119,7 +136,7 @@ func GroupCIDiagnoses(entries []CIFailureEntry) []CIFailureGroup {
 		sig   string
 	}
 	byKey := make(map[groupKey]*CIFailureGroup)
-	seenItem := make(map[groupKey]map[string]struct{})
+	seenItem := make(map[groupKey]map[ciFailureItemKey]struct{})
 
 	for _, e := range entries {
 		sig := e.Diagnosis.Signature
@@ -135,9 +152,9 @@ func GroupCIDiagnoses(entries []CIFailureEntry) []CIFailureGroup {
 				Reason:         e.Diagnosis.Reason,
 			}
 			byKey[gk] = grp
-			seenItem[gk] = make(map[string]struct{})
+			seenItem[gk] = make(map[ciFailureItemKey]struct{})
 		}
-		itemKey := strings.ToLower(e.PR) + "|" + strings.ToLower(e.Diagnosis.CheckName)
+		itemKey := e.itemKey()
 		if _, dup := seenItem[gk][itemKey]; dup {
 			continue
 		}

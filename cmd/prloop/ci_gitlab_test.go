@@ -155,9 +155,10 @@ func TestGitLabPartialLogs(t *testing.T) {
 func TestGitLabCIAckVerificationFailure(t *testing.T) {
 	h, s := gitLabCIFixture(t)
 	h.followUp(t, "ack", "--ci", "g/team/api!2")
+	s.filesErr = errors.New("unnecessary file query")
 	h.followUp(t, "ack", "--ci", "--all-flakes", "--dry-run")
-	if s.traceCalls != 0 {
-		t.Fatal("already snoozed job fetched its log")
+	if s.fileCalls != 0 || s.traceCalls != 0 {
+		t.Fatal("already snoozed job fetched files or logs")
 	}
 	s.jobsErr = errors.New("jobs unavailable")
 	h.stdout.Reset()
@@ -209,5 +210,118 @@ func TestGitLabCIAckInboxAndWatch(t *testing.T) {
 	check(triage.BucketCIFailed, false)
 	if s.pipelineCalls != calls || s.traceCalls != 0 {
 		t.Fatal("expired ACK should not check jobs, and inbox must never download traces")
+	}
+}
+
+func TestGitLabCIAndPackRedactErrorContext(t *testing.T) {
+	h, s := gitLabCIFixture(t)
+	const marker = "onlysyntheticdata"
+	s.traces[17] = "Error: fetch https://oauth2:" + marker + "@example.invalid/repo failed\n" +
+		"Error: rejected ghp_" + marker + "\nError: deployment failed\naccess_key=" + marker
+	for _, args := range [][]string{
+		{"ci", "g/team/api!2", "--json"},
+		{"pack", "g/team/api!2", "--json", "--diff=false", "--anchors=false"},
+		{"pack", "g/team/api!2", "--raw", "--diff=false", "--anchors=false"},
+	} {
+		out := h.followUp(t, args...)
+		if strings.Contains(out, marker) || !strings.Contains(out, "deployment failed") {
+			t.Fatalf("%v exposed a credential or lost the failure", args)
+		}
+	}
+}
+
+func TestGitLabCIMissingDiffStats(t *testing.T) {
+	h, s := gitLabCIFixture(t)
+	s.mr.ChangedFiles = nil
+	s.openPRs[0] = s.mr
+	s.diffs = []gitlab.Diff{{DeletedFile: true, OldPath: "main.go"}}
+	s.traces[17] = "Error: main.go:23: context deadline exceeded"
+	for _, args := range [][]string{
+		{"ci", "g/team/api!2", "--json"},
+		{"pack", "g/team/api!2", "--json", "--diff=false", "--anchors=false"},
+		{"ci", "--failed", "--json"},
+	} {
+		before := s.diffCalls
+		out := h.followUp(t, args...)
+		if s.diffCalls != before+1 || !strings.Contains(out, string(triage.CILikelyPRRegression)) || strings.Contains(out, string(triage.CILikelyExternalFlake)) {
+			t.Fatalf("%v needs exactly one diff and a regression diagnosis, got %d calls: %s", args, s.diffCalls-before, out)
+		}
+	}
+	s.fakeGitLabPack.diffErr = errors.New("diff unavailable")
+	for _, args := range [][]string{{"ci", "g/team/api!2"}, {"ack", "--ci", "--all-flakes", "--json"}} {
+		if code := h.app.run(context.Background(), args); code != 1 {
+			t.Fatalf("%v diagnosed without a file list", args)
+		}
+	}
+	if out := h.followUp(t, "ack", "--ci", "--list", "--json"); strings.Contains(out, "g/team/api!2") {
+		t.Fatal("snoozed a failure with no confirmed files")
+	}
+	before := s.diffCalls
+	out := h.followUp(t, "pack", "g/team/api!2", "--json")
+	if s.diffCalls != before+1 || !strings.Contains(out, "diff unavailable") || strings.Contains(out, string(triage.CILikelyExternalFlake)) {
+		t.Fatalf("pack retried or classified an unavailable diff: %s", out)
+	}
+}
+
+func TestGitLabCIFailedRechecksCachedPipeline(t *testing.T) {
+	h, s := gitLabCIFixture(t)
+	h.followUp(t, "inbox", "--cache", "1h", "--json")
+	s.filesErr = errors.New("unnecessary file query")
+	for _, status := range []string{"success", "running"} {
+		s.pipeline.Status = status
+		out := h.followUp(t, "ci", "--failed", "--cache", "1h", "--json")
+		var report ciFailedReport
+		if err := json.Unmarshal([]byte(out), &report); err != nil || len(report.Results) != 0 || len(report.Groups) != 0 {
+			t.Fatalf("unexpected result after retry: %s", out)
+		}
+	}
+	if s.listCalls != 1 || s.pipelineCalls != 2 || s.jobCalls+s.fileCalls+s.traceCalls != 0 {
+		t.Fatalf("calls: list=%d pipeline=%d jobs=%d files=%d traces=%d", s.listCalls, s.pipelineCalls, s.jobCalls, s.fileCalls, s.traceCalls)
+	}
+}
+
+func TestGitLabInboxUsesActiveCIAckNote(t *testing.T) {
+	h, s := gitLabCIFixture(t)
+	h.followUp(t, "ack", "g/team/api!2", "--until", "1h", "--note", "old feedback")
+	later := h.app.now().Add(2 * time.Hour)
+	h.app.now = func() time.Time { return later }
+	h.followUp(t, "ack", "--ci", "g/team/api!2", "--note", "runner timeout")
+	for _, flags := range [][]string{{"--no-color"}, {"--format", "md"}} {
+		out := h.followUp(t, append([]string{"inbox", "--all"}, flags...)...)
+		if !strings.Contains(out, "runner timeout") || strings.Contains(out, "old feedback") {
+			t.Fatalf("wrong ACK note: %s", out)
+		}
+	}
+	s.jobs[0].JobID++
+	if out := h.followUp(t, "inbox", "--all"); strings.Contains(out, "runner timeout") || strings.Contains(out, "old feedback") {
+		t.Fatalf("retried job inherited a note: %s", out)
+	}
+}
+
+func TestGitLabCISummaryCountsJobs(t *testing.T) {
+	h, s := gitLabCIFixture(t)
+	other := s.jobs[0]
+	other.JobID++
+	s.jobs = append(s.jobs, other)
+	s.traces[other.JobID] = s.traces[17]
+	out := h.followUp(t, "ci", "--failed", "--summary", "--lang", "en", "--no-color")
+	assertContainsAll(t, out, "1 MR · 2 failing checks", "2 jobs")
+	if row, _, _ := strings.Cut(out, "Next:"); strings.Count(row, "!2") != 1 {
+		t.Fatalf("expected a single MR link for two jobs: %s", out)
+	}
+	out = h.followUp(t, "ci", "--failed", "--summary", "--lang", "zh", "--no-color")
+	assertContainsAll(t, out, "2 个任务")
+}
+
+func TestGitLabCIRetryUpdatesPack(t *testing.T) {
+	h, s := gitLabCIFixture(t)
+	s.pipeline.Status = "success"
+	if out := h.followUp(t, "ci", "g/team/api!2", "--json"); strings.TrimSpace(out) != "[]" {
+		t.Fatalf("unexpected diagnostics: %s", out)
+	}
+	out := h.followUp(t, "pack", "g/team/api!2", "--json", "--anchors=false")
+	var pack packJSONBundle
+	if err := json.Unmarshal([]byte(out), &pack); err != nil || pack.PR.CIState != "SUCCESS" || pack.Bucket == triage.BucketCIFailed || len(pack.Warnings) != 0 {
+		t.Fatalf("did not refresh stale CI: %s", out)
 	}
 }

@@ -249,7 +249,7 @@ func (c *Client) GetMergeRequest(ctx context.Context, ref MRRef) (string, review
 	return data.CurrentUser.Username, change, err
 }
 
-// CIChangedFiles avoids fetching the full review timeline again after an inbox scan.
+// CIChangedFiles checks the inbox commit and returns nil if REST diffs are needed.
 func (c *Client) CIChangedFiles(ctx context.Context, ref MRRef, sha string) ([]string, error) {
 	const query = `query CIChangedFiles($project: ID!, $iid: String!) {
   project(fullPath: $project) {
@@ -264,14 +264,10 @@ func (c *Client) CIChangedFiles(ctx context.Context, ref MRRef, sha string) ([]s
 		return nil, err
 	}
 	mr := data.Project.MergeRequest
-	if mr.DiffHeadSHA != sha || mr.DiffStats == nil {
+	if mr.DiffHeadSHA != sha {
 		return nil, errors.New("cannot confirm changed files for the current GitLab commit")
 	}
-	files := make([]string, len(mr.DiffStats))
-	for i, file := range mr.DiffStats {
-		files[i] = file.Path
-	}
-	return files, nil
+	return mr.changedFiles(), nil
 }
 
 func validPipelinePath(path string) bool {
