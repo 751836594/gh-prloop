@@ -6,10 +6,10 @@
 
 [English](README.md) | **简体中文**
 
-**在终端里闭环你的 Post-PR（提交 PR 之后）跟进流程。**
+**在终端里跟进 GitHub 的拉取请求（PR）和 GitLab 的合并请求（MR）。**
 
 > `tuicr` 解决推送前（Pre-PR）的本地审查，`gh-dash` 帮你浏览 PR 列表。
-> **`gh-prloop`** 专注推送后（Post-PR）的自动化分诊——自动过滤 Bot 噪音、精准定位未处理的真人评审意见、区分 CI 真回归与外部 Flake，并一键打包干净的 Markdown 上下文喂给你的 Coding Agent（Claude Code / Codex / Antigravity / Cursor 等）。
+> **`gh-prloop`** 过滤机器人留言，列出需要你处理的评审反馈，并将讨论和代码变更打包成 Markdown。在 GitHub 上，还可以帮你判断 CI 失败是偶发波动还是代码回归。
 
 - **核心零外部依赖**：纯 Go 标准库实现，编译极快、单二进制分发。
 - **默认只读安全（Safe-by-Default）**：绝不在后台替你强推分支、关闭 PR 或代发评论。
@@ -17,7 +17,7 @@
 - **防误伤 Approved PR**：单独拆分 `APPROVED_CI_FAIL` 分组，防止因为一个外部 Flake 盲目强推冲掉已有 Approval。
 - **Agent 上下文打包**支持 GitHub PR 和 GitLab MR，可提取评审讨论、CI 信息和可选的 diff，并过滤 Bot 噪音。
 
-![gh-prloop 终端工作流演示：Bot 降噪分诊、CI 根因聚类与 Coding Agent 上下文打包](docs/demo_zh.svg)
+![在终端里查看 GitHub PR 待办、诊断 CI 失败并打包 GitLab MR 评审上下文](docs/demo_zh.svg)
 
 ---
 
@@ -103,11 +103,12 @@ gh prloop inbox --ignore-bots custom-ci-bot --json
 #### GitLab 合并请求（MR）
 
 ```bash
-gh-prloop inbox --platform gitlab  # 查看你发起的合并请求
-gh-prloop inbox --platform gitlab --role reviewer --repo group/subgroup/project
+gh prloop inbox --platform gitlab                   # 你发起的合并请求
+gh prloop inbox --platform gitlab --role reviewer   # 等待你评审的合并请求
+gh prloop inbox --platform gitlab --repo group/subgroup/project --all
 ```
 
-使用自建 GitLab 时，先在 `config.json` 中设置 API 主机，例如 `{"gitlabHost":"gitlab.example.com"}`。将 `defaultPlatform` 设为 `gitlab` 后，直接运行 `gh-prloop` 即可打开 GitLab 收件箱。认证优先使用 `GITLAB_TOKEN`，其次复用 `glab` 在对应主机上的登录凭据。请勿将令牌写入 `config.json`。
+默认平台仍为 GitHub。GitLab 命令默认连接 GitLab.com。使用自建实例时，在 `~/.config/gh-prloop/config.json` 中设置 `gitlabHost`，例如 `{"gitlabHost":"gitlab.example.com"}`。认证优先使用 `GITLAB_TOKEN`，其次复用 `glab` 在对应主机上的登录凭据。请勿将令牌写入配置文件。将 `defaultPlatform` 设为 `gitlab` 后，直接运行 `gh prloop` 即可打开 GitLab 收件箱。
 
 合并请求显示为 `group/subgroup/project!123`。GitLab 收件箱沿用筛选、排序、分组和中英文输出。使用 `--format md` 导出 Markdown，或使用 `--json` 输出数组，每个元素都包含 `"platform": "gitlab"` 和 `pr` 字段。
 
@@ -150,7 +151,8 @@ gh prloop pack owner/repo#123 --raw                          # 在交互式终�
 #### 打包 GitLab MR
 
 ```bash
-gh prloop pack --role reviewer 'group/subgroup/project!123'
+gh prloop pack 'group/subgroup/project!123'                   # 作为作者跟进反馈
+gh prloop pack --role reviewer 'group/subgroup/project!123'   # 作为评审人准备评审
 gh prloop pack 'https://gitlab.com/group/subgroup/project/-/merge_requests/123' --json
 gh prloop pack --platform gitlab
 ```
@@ -244,7 +246,7 @@ gh prloop stats --lang auto                # 按 LC_ALL / LC_MESSAGES / LANG 自
 
 ## 配合 Coding Agent 使用（内置官方 Skill）
 
-本仓库内置了官方 Agent Skill：[skills/gh-prloop/SKILL.md](skills/gh-prloop/SKILL.md)，让 Coding Agent（Claude Code / Codex / Antigravity / Cursor / OpenCode 等）自动掌握 Post-PR 跟进流程——包括分诊收件箱、避免误强推 `APPROVED_CI_FAIL` PR、诊断 CI 失败原因、导出带 `diffHunk` 的精简上下文，以及对无需修改的维护者播报执行本地 `ack`。
+[官方 Skill](skills/gh-prloop/SKILL.md) 指导编程助手查看 GitHub PR 和 GitLab MR 的待办并打包评审上下文。针对 GitHub，还提供 CI 诊断、避免误强推 `APPROVED_CI_FAIL` PR 以及用本地 `ack` 标记非阻塞留言的操作指引。
 
 使用 Agent Skills CLI 一键安装：
 ```bash

@@ -7,19 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-22
+
 ### Added
 
-- Add GitLab merge request triage to `inbox` and the no-argument entry point, including author and reviewer modes. Select the platform with `--platform github|gitlab|auto` or the optional `defaultPlatform` setting. Configure an instance with `gitlabHost` and remote aliases with `gitlabRemoteHosts`. GitHub stays the default.
-- Pack GitLab merge request discussions, diffs, and pipeline status as Markdown or JSON. `pack` accepts an MR reference, HTTPS URL, or current branch lookup and shares `--platform` and platform settings with `inbox`.
+- Triage GitLab merge requests with `gh prloop inbox --platform gitlab`. Add `--role reviewer` to see incoming review requests. The inbox tracks overview feedback and individual discussions separately and flags new commits after a review.
+- Pack an MR with `gh prloop pack 'group/project!123'`, an HTTPS MR URL, or the current branch. Reviewer packs include both sides of open discussions, a filtered diff, and pipeline status when available. Markdown summarizes omitted diffs and JSON retains all warnings.
+- Use GitLab.com or set `gitlabHost` for a self-managed instance. Authenticate with `GITLAB_TOKEN` or an existing `glab` login. GitHub remains the default. Choose `--platform auto` to detect the platform from Git remotes.
 
 ### Fixed
 
-- Keep GitLab commits made after approval or a change request visible after unrelated comments. Track replies separately on the MR overview and in each discussion. Avoid filtering human usernames by GitHub service names or fetching older activity solely for filtered reviews.
-- Keep GitLab overview feedback pending after unrelated inline replies. An overview comment alone no longer triggers reminders about older discussions.
-- Match GitLab HTTPS remotes, MR URLs, and blob links by host and port, treating an omitted port as 443. SSH can use a separate port.
-- Include both sides of open discussions in GitLab reviewer packs. Resolve Markdown links by destination even when labels wrap or contain escaped brackets. Show each snippet once per discussion across links and plain file references. Skip generated diffs by default and distinguish empty, filtered, and disabled diffs in review guidance.
-- Restore GitLab `inbox` and `pack` on instances without `approvedAt`. Use system events to date current reviews and give change requests precedence over a retained approval by the same reviewer.
-- Improve GitLab credential and reference errors, preserve file positions in discussions, and summarize omitted diffs in Markdown while keeping all warnings in JSON.
+- Prefer an exact file path when attaching diff snippets to review comments. Skip ambiguous filenames so a comment cannot pick up code from the wrong file.
 
 ## [0.8.0] - 2026-12-21
 
@@ -179,7 +177,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/751836594/gh-prloop/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/751836594/gh-prloop/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/751836594/gh-prloop/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/751836594/gh-prloop/compare/v0.6.2...v0.7.0

@@ -6,10 +6,10 @@
 
 **English** | [简体中文](README_CN.md)
 
-**Close the post-PR follow-up loop from your terminal.**
+**Follow up on GitHub pull requests and GitLab merge requests from your terminal.**
 
 > `tuicr` handles pre-PR review. `gh-dash` lists your PRs.
-> **`gh-prloop`** filters out bot noise, triages real human feedback, diagnoses flaky vs. real CI failures, and packs clean Markdown context ready to pipe straight into your coding agent (`claude`, `codex`, `opencode`, etc.).
+> **`gh-prloop`** filters bot noise, shows which reviews need your attention, and packs feedback and diffs into Markdown. On GitHub, it also helps distinguish flaky CI failures from regressions.
 
 - **Zero external dependencies in core CLI** — pure Go standard library, fast single binary.
 - **Safe-by-default (read-only)** — never force-pushes, closes PRs, or posts comments behind your back.
@@ -17,7 +17,7 @@
 - **Approval-safe CI alerts** — separates `APPROVED_CI_FAIL` from `CI_FAILED` so you don't accidentally force-push over an approved PR because of a flaky CI job.
 - **Agent-ready prompt packer** — bundle bot-filtered review threads, CI context, and optional diffs for GitHub PRs and GitLab MRs.
 
-![gh-prloop terminal workflow: inbox triage, CI flake diagnosis, and coding-agent Markdown packer](docs/demo.svg)
+![Triage GitHub PRs, diagnose CI failures, and pack a GitLab MR for review](docs/demo.svg)
 
 ---
 
@@ -103,11 +103,12 @@ Buckets:
 #### GitLab merge requests
 
 ```bash
-gh-prloop inbox --platform gitlab  # Merge requests you opened
-gh-prloop inbox --platform gitlab --role reviewer --repo group/subgroup/project
+gh prloop inbox --platform gitlab                   # Your merge requests
+gh prloop inbox --platform gitlab --role reviewer   # Requests for your review
+gh prloop inbox --platform gitlab --repo group/subgroup/project --all
 ```
 
-For a self-managed instance, set the API host in `config.json` first, for example `{"gitlabHost":"gitlab.example.com"}`. Set `defaultPlatform` to `gitlab` to open the GitLab inbox when running `gh-prloop` with no arguments. Authentication uses `GITLAB_TOKEN` first, then `glab` login credentials for the configured host. Keep tokens out of `config.json`.
+GitHub remains the default. GitLab commands use GitLab.com unless you set `gitlabHost` in `~/.config/gh-prloop/config.json`, for example `{"gitlabHost":"gitlab.example.com"}`. Authentication uses `GITLAB_TOKEN` first, then `glab` login credentials for that host. Keep tokens out of the file. Set `defaultPlatform` to `gitlab` to open this inbox with just `gh prloop`.
 
 Merge requests appear as `group/subgroup/project!123`. The same filters, sorting, grouping, and language options apply. Use `--format md` for Markdown or `--json` for an array whose entries include `"platform": "gitlab"` and a `pr` field.
 
@@ -150,7 +151,8 @@ In an interactive terminal, `pack` (and `inbox --format md`) automatically rende
 #### Pack a GitLab MR
 
 ```bash
-gh prloop pack --role reviewer 'group/subgroup/project!123'
+gh prloop pack 'group/subgroup/project!123'                   # Follow up as the author
+gh prloop pack --role reviewer 'group/subgroup/project!123'   # Prepare a review
 gh prloop pack 'https://gitlab.com/group/subgroup/project/-/merge_requests/123' --json
 gh prloop pack --platform gitlab
 ```
@@ -244,7 +246,7 @@ Set persistent defaults (overridden by CLI flags and configurable via `GH_PRLOOP
 
 ## Use with Coding Agents (Official Skill)
 
-This repository includes an official Agent Skill at [skills/gh-prloop/SKILL.md](skills/gh-prloop/SKILL.md) that teaches coding agents (`Claude Code`, `Codex`, `Antigravity`, `Cursor`, `OpenCode`, etc.) how to triage your PR inbox, protect `APPROVED_CI_FAIL` PRs from blind force-pushes, diagnose CI failures, pack `diffHunk` context, and locally `ack` non-blocking maintainer notes.
+The [official Skill](skills/gh-prloop/SKILL.md) teaches coding agents to triage and pack GitHub PRs and GitLab MRs. For GitHub, it also covers CI diagnosis, safe handling of `APPROVED_CI_FAIL`, and local `ack` for non-blocking comments.
 
 Install with the Agent Skills CLI:
 ```bash

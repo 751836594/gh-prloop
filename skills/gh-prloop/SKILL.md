@@ -3,13 +3,13 @@ name: gh-prloop
 description: Triage authored or review-requested GitHub pull requests and GitLab merge requests with gh-prloop and pack their review context for coding agents. For GitHub PRs, also diagnose CI failures, protect approved PRs (APPROVED_CI_FAIL), and locally acknowledge non-blocking maintainer notes. Use for PR or MR triage and review follow-up, failing GitHub CI jobs, or GitHub contributor stats.
 ---
 
-# `gh-prloop` — Post-PR Follow-up Workflow
+# `gh-prloop` — GitHub PR and GitLab MR Follow-up
 
 Use `gh prloop` (or standalone `gh-prloop`) to triage open GitHub PRs or GitLab merge requests (MRs) and pack their review feedback with bot noise filtered. Use `gh prloop ci` to diagnose failing GitHub checks.
 
 ## 1. Check Installation
 
-Verify the CLI is installed (prefer `v0.8.0+`):
+Verify the CLI is installed (prefer `v0.9.0+`):
 
 ```bash
 gh prloop version
@@ -33,7 +33,7 @@ GitHub authentication uses `GH_TOKEN`, `GITHUB_TOKEN`, or the active `gh auth to
 
 ### Step A — Triage Open PRs and MRs (`inbox`)
 
-Start GitHub triage with full feedback previews.
+For a GitLab MR, use the [GitLab inbox](#gitlab-inbox) or [pack the MR](#pack-a-gitlab-mr) directly. For GitHub, start with full feedback previews.
 
 ```bash
 gh prloop inbox --verbose
@@ -67,8 +67,9 @@ Avoid running multiple uncached full-inbox fetches back-to-back on large queues:
 #### GitLab inbox
 
 ```bash
-gh-prloop inbox --platform gitlab  # Merge requests you opened
-gh-prloop inbox --platform gitlab --role reviewer --repo group/subgroup/project
+gh prloop inbox --platform gitlab                   # Merge requests you opened
+gh prloop inbox --platform gitlab --role reviewer   # Requests for your review
+gh prloop inbox --platform gitlab --repo group/subgroup/project --all
 ```
 
 For a self-managed instance, set the API host in `config.json` first, for example `{"gitlabHost":"gitlab.example.com"}`. Set `defaultPlatform` to `gitlab` to open this inbox with `gh-prloop` and no arguments. Authentication uses `GITLAB_TOKEN` first, then `glab` login credentials for the configured host. Keep tokens out of `config.json`.
@@ -84,6 +85,7 @@ GitLab inbox bypasses GitHub's local state files and runs with implicit `--no-ac
 #### Pack a GitLab MR
 
 ```bash
+gh prloop pack 'group/subgroup/project!123'
 gh prloop pack --role reviewer 'group/subgroup/project!123'
 gh prloop pack 'https://gitlab.com/group/subgroup/project/-/merge_requests/123' --json
 gh prloop pack --platform gitlab
