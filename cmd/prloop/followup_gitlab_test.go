@@ -305,6 +305,15 @@ func TestGitLabWatchIsolationAndRetry(t *testing.T) {
 func TestGitLabWatchBucketIsolation(t *testing.T) {
 	h, svc := gitLabFollowUp(t, t.TempDir())
 	svc.openPRs = []review.Change{{Platform: review.GitLab, Repo: "g/p", Number: 1, CIState: "SUCCESS"}}
+	q, _, code := h.app.prepareInbox(context.Background(), inboxOptions{role: triage.RoleAuthor, changes: true})
+	if code != 0 {
+		t.Fatalf("prepare legacy scope: %s", h.stderr)
+	}
+	legacyDir := filepath.Join(q.dir, "watch", "CI_FAILED")
+	savedAt := h.app.now().Add(-time.Hour)
+	if err := config.SaveInboxSnapshot(legacyDir, q.scopeKey, config.InboxSnapshot{Viewer: q.login, SavedAt: savedAt}); err != nil {
+		t.Fatal(err)
+	}
 	poll := func(buckets string) string {
 		return h.followUp(t, "watch", "--count", "1", "--bucket", buckets, "--json")
 	}
@@ -315,20 +324,64 @@ func TestGitLabWatchBucketIsolation(t *testing.T) {
 		t.Fatalf("equivalent filters should share a quiet baseline: %s", out)
 	}
 	assertContainsAll(t, poll("CI_FAILED"), `"key":"g/p!1"`, `"currBucket":"CI_FAILED"`)
+	legacy, found, err := config.LoadInboxSnapshot(legacyDir, q.scopeKey)
+	if err != nil || !found || !legacy.SavedAt.Equal(savedAt) {
+		t.Fatalf("legacy snapshot changed: found=%t, saved at %v, error %v", found, legacy.SavedAt, err)
+	}
+}
+
+func TestGitLabWatchQueryIsolation(t *testing.T) {
+	dir := t.TempDir()
+	h, svc := gitLabFollowUp(t, dir)
+	poll := func(role, repo, ciState string) string {
+		mr := review.Change{Platform: review.GitLab, Repo: repo, Number: 1, CIState: ciState}
+		svc.openPRs = []review.Change{mr}
+		mr.Number = 2
+		svc.reviewPRs = []review.Change{mr}
+		return h.followUp(t, "watch", "--count", "1", "--json", "--bucket", "CI_FAILED", "--role", role, "--repo", repo)
+	}
+	queries := []struct{ role, repo, key string }{
+		{"author", "g/sub/one", "g/sub/one!1"},
+		{"reviewer", "g/sub/one", "g/sub/one!2"},
+		{"author", "g/sub/two", "g/sub/two!1"},
+	}
+	for _, q := range queries {
+		assertContainsAll(t, poll(q.role, q.repo, "SUCCESS"), `"baseline":true`)
+	}
+	if files := gitLabWatchSnapshotFiles(t, dir); len(files) != len(queries) {
+		t.Fatalf("got %d watch snapshot files, want %d: %v", len(files), len(queries), files)
+	}
+	for _, q := range queries {
+		assertContainsAll(t, poll(q.role, q.repo, "FAILURE"), `"key":"`+q.key+`"`, `"kind":"BUCKET_CHANGED"`, `"currBucket":"CI_FAILED"`)
+	}
+}
+
+func gitLabWatchSnapshotFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "gitlab", "*", "42", "watch", "*", "snapshot.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
 }
 
 func TestGitLabWatchSnapshotFailure(t *testing.T) {
 	dir := t.TempDir()
 	h, _ := gitLabFollowUp(t, dir)
-	instance, err := gitlabInstanceDir(dir, "lab.test")
-	if err != nil {
+	h.followUp(t, "watch", "--count", "1", "--json")
+	files := gitLabWatchSnapshotFiles(t, dir)
+	if len(files) != 1 {
+		t.Fatalf("expected one watch snapshot file, got %v", files)
+	}
+	path := files[0]
+	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
 	// A directory instead of a file makes the save fail even when running as root.
-	path := filepath.Join(instance, "42", "watch", "snapshot.json")
-	if err := os.MkdirAll(path, 0o700); err != nil {
+	if err := os.Mkdir(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	h.stdout.Reset()
 	h.app.sleep = func(context.Context, time.Duration) error { return nil }
 	for _, count := range []string{"1", "2"} {
 		h.stderr.Reset()

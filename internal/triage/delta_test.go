@@ -188,3 +188,42 @@ func TestComputeDeltaGitLabReviewerReplyWithBlocker(t *testing.T) {
 		})
 	}
 }
+
+func TestComputeDeltaGitLabReplyAfterApprovalWithFailedCI(t *testing.T) {
+	reviewedAt := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
+	ackAt := reviewedAt.Add(2 * time.Minute)
+	mr := review.Change{
+		Platform: review.GitLab, Repo: "org/a", Number: 1, Author: "alice",
+		ReviewDecision: "APPROVED", CIState: "FAILURE",
+		Reviews: []review.Review{{Author: &review.Author{Login: "dev"}, State: "APPROVED", SubmittedAt: reviewedAt}},
+	}
+	approved := ClassifyReviewer(mr, "dev", nil)
+	mr.Comments = []review.Comment{{Author: &review.Author{Login: "alice"}, CreatedAt: reviewedAt.Add(time.Minute), Body: "Please check again"}}
+	acked := ClassifyReviewerWithAck(mr, "dev", nil, ackAt)
+	now := ackAt.Add(time.Minute)
+	mr.Comments = append(mr.Comments, review.Comment{Author: &review.Author{Login: "bob"}, CreatedAt: now, Body: "Following"})
+	current := ClassifyReviewer(mr, "dev", nil)
+
+	for _, tc := range []struct {
+		name     string
+		previous TriagedPR
+		at       time.Time
+		kind     DeltaKind
+		summary  string
+	}{
+		{"new reply", approved, reviewedAt, DeltaNewFeedback, "new comment from @alice"},
+		{"expired ACK", acked, ackAt, DeltaBucketChanged, "APPROVED_CI_FAIL -> CI_FAILED (pipeline failed)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prev := BuildSnapshotMap([]TriagedPR{tc.previous})
+			got := ComputeDelta(prev, []TriagedPR{current}, nil, tc.at, now)
+			if len(got.Changes) != 1 {
+				t.Fatalf("want one change, got %+v", got.Changes)
+			}
+			ch := got.Changes[0]
+			if ch.Kind != tc.kind || ch.Summary != tc.summary || ch.PrevBucket != BucketApprovedCIFail || ch.CurrBucket != BucketCIFailed {
+				t.Errorf("got %+v, want %s with %q from APPROVED_CI_FAIL to CI_FAILED", ch, tc.kind, tc.summary)
+			}
+		})
+	}
+}

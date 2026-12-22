@@ -2,9 +2,11 @@ package prloop
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"maps"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -41,13 +43,9 @@ func (a *app) runWatch(ctx context.Context, args []string) int {
 		return code
 	}
 	if q.gitlab != nil {
-		// Separate watches must not consume each other's events or manual --changes.
-		buckets := make([]string, 0, len(q.bucketFilter))
-		for b := range q.bucketFilter {
-			buckets = append(buckets, string(b))
-		}
-		slices.Sort(buckets)
-		q.snapshotDir = filepath.Join(q.dir, "watch", strings.Join(buckets, ","))
+		// The snapshot store is rewritten as a whole, so give each watch scope its own file.
+		key := fmt.Sprintf("%s|buckets=%q", q.scopeKey, slices.Sorted(maps.Keys(q.bucketFilter)))
+		q.snapshotDir = filepath.Join(q.dir, "watch", fmt.Sprintf("%x", sha256.Sum256([]byte(key))))
 	}
 
 	st := render.NewStyleFor(a.stdout, opts.noColor)

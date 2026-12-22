@@ -230,7 +230,7 @@ gh prloop watch --platform gitlab --role reviewer --notify
 gh prloop watch --platform gitlab --count 2 --json
 ```
 
-GitLab `watch` 读取本地已读记录，每轮都实时拉取数据。不同的 `--bucket` 组合各自保存比较基线，与手动运行 `inbox --changes` 生成的快照互不影响。用 `--count` 限定轮询次数，用 `--json` 逐行输出基线和变化事件。
+GitLab `watch` 读取本地已读记录，每轮都实时拉取数据。不同角色、项目和 `--bucket` 筛选组合各自保存基线，互不覆盖，也不影响手动运行 `inbox --changes` 生成的快照。用 `--count` 限定轮询次数，用 `--json` 逐行输出基线和变化事件。
 
 ### 6. 贡献统计、配置向导与环境一键自检（`stats` / `init` / `doctor`）
 ```bash

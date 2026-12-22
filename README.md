@@ -230,7 +230,7 @@ gh prloop watch --platform gitlab --role reviewer --notify
 gh prloop watch --platform gitlab --count 2 --json
 ```
 
-GitLab `watch` reads local acknowledgments and fetches live data on every poll. Each set of `--bucket` filters has its own baseline, independent of manual `inbox --changes` snapshots. Use `--count` to bound the run or `--json` for newline-delimited baseline and change events.
+GitLab `watch` reads local acknowledgments and fetches live data on every poll. Watches with different roles, projects, or `--bucket` filters keep separate baselines, independent of manual `inbox --changes` snapshots. Use `--count` to bound the run or `--json` for newline-delimited baseline and change events.
 
 ### 6. Contributor stats, setup wizard & environment health check (`stats` / `init` / `doctor`)
 ```bash

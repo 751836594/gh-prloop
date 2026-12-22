@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Prevent `inbox` and `watch` from falling back to GitHub and pruning local acknowledgments when the configuration cannot be read. Pass `--platform github` to select GitHub explicitly.
+- Keep separate GitLab `watch` baselines so concurrent watches with different roles, projects, or bucket filters cannot overwrite each other.
 - Keep merge conflicts visible to GitLab reviewers after approval and report new author replies while CI or conflicts block an MR.
 
 ## [0.9.0] - 2026-12-22

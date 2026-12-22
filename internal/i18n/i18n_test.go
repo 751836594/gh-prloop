@@ -295,6 +295,10 @@ func TestGitLabChangesCopy(t *testing.T) {
 	newHeading, _ := zh.DeltaHeading(triage.DeltaNewPR)
 	removedHeading, _ := en.DeltaHeading(triage.DeltaRemoved)
 	newMR := triage.PRDelta{Kind: triage.DeltaNewPR, CurrBucket: triage.BucketWaitingReview}
+	reply := triage.PRDelta{
+		Kind: triage.DeltaNewFeedback, PrevBucket: triage.BucketApprovedCIFail,
+		CurrBucket: triage.BucketCIFailed, Summary: "new comment from @alice",
+	}
 	for _, tc := range []struct{ name, got, want string }{
 		{"reviewer title", zh.ChangesTitle(reviewer), "gh-prloop changes · GitLab · 审稿视图"},
 		{"baseline", baseline, "Saved baseline snapshot (1 open MR)."},
@@ -305,6 +309,9 @@ func TestGitLabChangesCopy(t *testing.T) {
 		{"new heading", newHeading, "新增 MR"},
 		{"new headline", en.FormatDeltaHeadline(newMR), "new open MR (WAITING_REVIEW)"},
 		{"new headline zh", zh.FormatDeltaHeadline(newMR), "新增 MR（待评审）"},
+		{"reply during failed CI", en.FormatDeltaHeadline(reply), "new comment from @alice (CI_FAILED)"},
+		{"reply during failed CI zh", zh.FormatDeltaHeadline(reply), "作者有新回复（CI 失败）"},
+		{"GitHub transition", gh.FormatDeltaHeadline(reply), "APPROVED_CI_FAIL -> CI_FAILED"},
 		{"removed heading", removedHeading, "REMOVED FROM OPEN QUEUE"},
 		{"removed short label", en.DeltaShortLabel(triage.DeltaRemoved), "REMOVED"},
 		{"removed short label zh", zh.DeltaShortLabel(triage.DeltaRemoved), "移出队列"},
