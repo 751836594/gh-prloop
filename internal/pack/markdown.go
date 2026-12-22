@@ -19,6 +19,7 @@ type Options struct {
 	FileFilters    []string
 	DisableAnchors bool
 	Diagnoses      []triage.JobDiagnosis
+	FileWarnings   []string
 	Warnings       []string
 }
 
@@ -39,9 +40,7 @@ func RenderMarkdown(item triage.TriagedPR, opts Options) string {
 		kind = "MR"
 	}
 	writeHeader(&b, item, opts.Role, kind)
-	for _, warning := range opts.Warnings {
-		fmt.Fprintf(&b, "> **Warning:** %s\n\n", warning)
-	}
+	writeWarnings(&b, opts)
 	if opts.Role == triage.RoleReviewer {
 		writeDescription(&b, kind, item.PR.Body)
 	}
@@ -53,6 +52,20 @@ func RenderMarkdown(item triage.TriagedPR, opts Options) string {
 	}
 	writeNextSteps(&b, item, opts, kind, hasDiff)
 	return b.String()
+}
+
+func writeWarnings(b *strings.Builder, opts Options) {
+	const maxFileWarnings = 5
+	shown := min(len(opts.FileWarnings), maxFileWarnings)
+	for _, warning := range opts.FileWarnings[:shown] {
+		fmt.Fprintf(b, "> **Warning:** %s\n\n", warning)
+	}
+	if remaining := len(opts.FileWarnings) - shown; remaining > 0 {
+		fmt.Fprintf(b, "> **Warning:** Additional files with omitted diffs: %d\n\n", remaining)
+	}
+	for _, warning := range opts.Warnings {
+		fmt.Fprintf(b, "> **Warning:** %s\n\n", warning)
+	}
 }
 
 func buildFileStatsMap(prStats []review.ChangedFile, sections []diffSection) map[string]diffFileStats {
@@ -392,7 +405,7 @@ func writeNextSteps(b *strings.Builder, item triage.TriagedPR, opts Options, kin
 		return
 	}
 	if opts.Role == triage.RoleReviewer {
-		writeReviewerChecklist(b, kind, hasDiff, len(opts.Warnings) > 0)
+		writeReviewerChecklist(b, kind, hasDiff, len(opts.FileWarnings)+len(opts.Warnings) > 0)
 		return
 	}
 	pr := item.PR

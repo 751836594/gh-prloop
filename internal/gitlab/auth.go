@@ -2,6 +2,7 @@ package gitlab
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,29 +14,33 @@ import (
 const glabTimeout = 5 * time.Second
 
 func resolveToken(ctx context.Context, host string) (string, error) {
-	if token := strings.TrimSpace(os.Getenv("GITLAB_TOKEN")); token != "" {
+	token, err := normalizeToken(os.Getenv("GITLAB_TOKEN"))
+	if err != nil {
+		return "", fmt.Errorf("invalid GITLAB_TOKEN: %w", err)
+	}
+	if token != "" {
 		return token, nil
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, glabTimeout)
 	defer cancel()
-	token, err := glabConfigToken(ctx, host)
-	if err == nil && token != "" {
-		// Some glab versions fall back to a local or global token even with --host.
-		// Reject a token when it cannot be distinguished from that unscoped value.
-		var unscoped string
-		unscoped, err = glabConfigToken(ctx, "")
-		if token == unscoped {
-			token = ""
-		}
+	hostToken, hostErr := glabConfigToken(ctx, host)
+	if hostErr != nil {
+		return "", fmt.Errorf("read host-specific GitLab credentials from glab (set GITLAB_TOKEN): %w", hostErr)
 	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return "", fmt.Errorf("read GitLab credentials via glab (or set GITLAB_TOKEN): %w", ctxErr)
+	if hostToken == "" {
+		return "", errors.New("no host-specific GitLab credentials from glab (set GITLAB_TOKEN)")
 	}
-	if err != nil || token == "" || strings.IndexFunc(token, unicode.IsSpace) >= 0 {
-		return "", fmt.Errorf("unable to read host-specific GitLab credentials for %s via glab (set GITLAB_TOKEN)", host)
+
+	// A scoped glab lookup can fall back to the local or global token.
+	unscopedToken, unscopedErr := glabConfigToken(ctx, "")
+	if unscopedErr != nil {
+		return "", fmt.Errorf("check unscoped GitLab credentials from glab (set GITLAB_TOKEN): %w", unscopedErr)
 	}
-	return token, nil
+	if hostToken == unscopedToken {
+		return "", errors.New("glab returned the same token for host-specific and unscoped lookups (set GITLAB_TOKEN)")
+	}
+	return hostToken, nil
 }
 
 func glabConfigToken(ctx context.Context, host string) (string, error) {
@@ -47,5 +52,20 @@ func glabConfigToken(ctx context.Context, host string) (string, error) {
 	)
 	cmd.WaitDelay = time.Second
 	output, err := cmd.Output()
-	return strings.TrimSpace(string(output)), err
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", ctxErr
+	}
+	if err != nil {
+		// Keep subprocess output and local paths out of credential errors.
+		return "", errors.New("config get token command failed")
+	}
+	return normalizeToken(string(output))
+}
+
+func normalizeToken(raw string) (string, error) {
+	token := strings.TrimSpace(raw)
+	if strings.ContainsFunc(token, unicode.IsSpace) {
+		return "", errors.New("token contains embedded whitespace")
+	}
+	return token, nil
 }

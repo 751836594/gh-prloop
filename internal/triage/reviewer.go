@@ -73,8 +73,8 @@ func ClassifyReviewerWithAckInfo(pr review.Change, reviewerLogin string, filter 
 
 	tl := collectTimeline(pr, reviewerLogin, filter, RoleReviewer)
 	selfReview := latestReviewerDecision(pr.Reviews, reviewerLogin)
-	selfApproved := selfReview == "APPROVED"
-	hasReviewed := !tl.lastSelf.IsZero() || (pr.Platform == review.GitLab && selfReview != "")
+	selfApproved := selfReview.state == "APPROVED"
+	hasReviewed := !tl.lastSelf.IsZero() || (pr.Platform == review.GitLab && selfReview.state != "")
 	ackedLocally := !ack.At.IsZero() && ack.At.After(tl.lastSelf)
 	if !ack.At.IsZero() {
 		tl.bumpSelf(ack.At)
@@ -96,8 +96,8 @@ func ClassifyReviewerWithAckInfo(pr review.Change, reviewerLogin string, filter 
 	}
 	res.setLastHuman(tl.allHumans)
 
-	if pr.Platform == review.GitLab && (authorUpdated || len(unaddressed) > 0) {
-		// GitLab may retain the prior approval after a new author update.
+	// GitLab can retain an approval after a push. A comment alone cannot date that approval.
+	if pr.Platform == review.GitLab && (len(unaddressed) > 0 || (authorUpdated && !selfReview.at.IsZero())) {
 		selfApproved = false
 	}
 	res.Bucket, res.Reason = decideReviewerBucket(pr, selfApproved, hasReviewed, ackedLocally, authorUpdated, ciFailed, ciAcked, unaddressed, failing)
@@ -106,7 +106,7 @@ func ClassifyReviewerWithAckInfo(pr review.Change, reviewerLogin string, filter 
 	return res
 }
 
-func latestReviewerDecision(reviews []review.Review, reviewerLogin string) string {
+func latestReviewerDecision(reviews []review.Review, reviewerLogin string) reviewerDecision {
 	var latest reviewerDecision
 	for _, r := range reviews {
 		if !isSameUser(r.Author, reviewerLogin) {
@@ -119,7 +119,7 @@ func latestReviewerDecision(reviews []review.Review, reviewerLogin string) strin
 			latest = reviewerDecision{state: r.State, at: r.SubmittedAt}
 		}
 	}
-	return latest.state
+	return latest
 }
 
 func hasAuthorCommitAfter(pr review.Change, reviewerLogin string, cutoff time.Time) bool {

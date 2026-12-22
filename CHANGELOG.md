@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add GitLab merge request triage to `inbox` and the no-argument entry point, including author and reviewer modes. Select the platform with `--platform github|gitlab|auto` or the optional `defaultPlatform` setting. Configure an instance with `gitlabHost` and remote aliases with `gitlabRemoteHosts`. GitHub stays the default.
 - Pack GitLab merge request discussions, diffs, and pipeline status as Markdown or JSON. `pack` accepts an MR reference, HTTPS URL, or current branch lookup and shares `--platform` and platform settings with `inbox`.
 
+### Fixed
+
+- Restore GitLab `inbox` and `pack` on instances without `approvedAt`. Use system events to date current reviews and give change requests precedence over a retained approval by the same reviewer.
+- Improve GitLab credential and reference errors, preserve file positions in discussions, and summarize omitted diffs in Markdown while keeping all warnings in JSON.
+
 ## [0.8.0] - 2026-12-21
 
 ### Added

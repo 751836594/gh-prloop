@@ -44,6 +44,15 @@ func inboxPage(nodes, next string) string {
 	}}}}`, nodes, next != "", next)
 }
 
+func TestReviewQueriesUseSystemEvents(t *testing.T) {
+	for _, query := range []string{inboxQuery("authoredMergeRequests"), inboxQuery("reviewRequestedMergeRequests"), detailQuery} {
+		if strings.Contains(query, "approvedAt") || strings.Contains(query, "ONLY_COMMENTS") ||
+			!strings.Contains(query, "systemNoteMetadata { action }") {
+			t.Fatalf("expected a review query compatible with GitLab instances without approvedAt: %s", query)
+		}
+	}
+}
+
 func TestInboxBatches(t *testing.T) {
 	for _, count := range []int{20, 100} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
@@ -169,6 +178,23 @@ func TestMergeRequestLinksExcludeStalePipeline(t *testing.T) {
 	}
 }
 
+func TestMergeRequestRejectsMalformedPipelinePath(t *testing.T) {
+	for _, path := range []string{"other.example.test/pipeline", "//other.example.test/pipeline", "/group/invalid path"} {
+		t.Run(path, func(t *testing.T) {
+			client := graphClient(t, 1, func(graphQLRequest) string {
+				return fmt.Sprintf(`{"data":{"currentUser":{"username":"me"},"project":{"mergeRequest":{
+					"iid":"2","targetProject":{"fullPath":"g/p"},"diffHeadSha":"abc",
+					"headPipeline":{"sha":"abc","status":"FAILED","path":%q}
+				}}}}`, path)
+			})
+			_, mr, err := client.GetMergeRequest(context.Background(), MRRef{Project: "g/p", IID: 2})
+			if err != nil || mr.PipelineURL != "" || mr.CIState != "FAILURE" {
+				t.Fatalf("pipeline %q, state %q, error %v", mr.PipelineURL, mr.CIState, err)
+			}
+		})
+	}
+}
+
 func TestInboxCompletesOnlyMissingConnections(t *testing.T) {
 	const node = `{"id":"gid://gitlab/MergeRequest/123","iid":"9","targetProject":{"fullPath":"org/project"},
 		"approved":true,"approvedBy":{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":"approvers"}},
@@ -186,9 +212,16 @@ func TestInboxCompletesOnlyMissingConnections(t *testing.T) {
 		case "approvers":
 			row = `{"username":"alice"}`
 		case "reviewers":
-			row = `{"username":"alice","mergeRequestInteraction":{"reviewState":"APPROVED","approvedAt":"2026-01-01T00:00:00Z"}}`
+			if strings.Contains(req.Query, "approvedAt") {
+				t.Error("reviewer pagination requested unsupported approvedAt")
+			}
+			row = `{"username":"alice","mergeRequestInteraction":{"reviewState":"APPROVED"}}`
 		case "notes":
-			row = `{"id":"gid://gitlab/Note/2","body":"Please update"}`
+			if strings.Contains(req.Query, "ONLY_COMMENTS") || !strings.Contains(req.Query, "systemNoteMetadata") {
+				t.Error("notes pagination missed review events")
+			}
+			row = `{"id":"gid://gitlab/Note/2","body":"Please update"},
+				{"system":true,"author":{"username":"alice"},"createdAt":"2026-01-01T00:00:00Z","systemNoteMetadata":{"action":"approved"}}`
 		default:
 			t.Errorf("unexpected page: %v", req.Variables)
 		}

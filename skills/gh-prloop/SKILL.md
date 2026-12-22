@@ -75,6 +75,8 @@ For a self-managed instance, set the API host in `config.json` first, for exampl
 
 Use the inbox filters, sorting, grouping, and English or Chinese output. `--format md` exports Markdown. `--json` returns an array whose entries include `"platform": "gitlab"` and a `pr` field. Report MRs using `group/subgroup/project!123` and their GitLab links.
 
+If GitLab has no timestamp for an approval, verify the latest commit before concluding that it was reviewed.
+
 GitLab inbox bypasses GitHub's local state files and runs with implicit `--no-acks`. It ignores `cacheTTL` and returns an error for explicit `--cache` or `--changes`. Keep `ack`, `watch`, `ci`, `stats`, `doctor`, and follow-up with `gh pr` or `gh api` scoped to GitHub PRs.
 
 #### Pack a GitLab MR
@@ -87,7 +89,7 @@ gh prloop pack --platform gitlab
 
 A GitLab reference or an HTTPS MR URL on `gitlabHost` or a configured alias selects GitLab ahead of `defaultPlatform`. An explicit `--platform github` or `--platform gitlab` must match the reference. For branch lookup, use `--platform gitlab`, `--platform auto`, or the corresponding `defaultPlatform`. Lookup supports `origin` as the fork and `upstream` as the target. If multiple MRs match, pass the full reference or URL.
 
-Reviewer mode includes the MR description and filtered diff by default. Use `--diff=false` to skip the full diff. The same `--diff`, `--file`, `--max-diff-lines`, `--anchors`, bot filters, and output flags apply. The GitLab CI section shows pipeline status and a link when available. Use `--ci=false` to omit pipeline details. Report any warnings about diff content omitted by GitLab. GitLab JSON includes `"platform": "gitlab"` and a `pr` field.
+Reviewer mode includes the MR description and filtered diff by default. Use `--diff=false` to skip the full diff. The same `--diff`, `--file`, `--max-diff-lines`, `--anchors`, bot filters, and output flags apply. The GitLab CI section shows pipeline status and a link when available. Use `--ci=false` to omit pipeline details. If Markdown summarizes omitted diffs, use `--json` for the full `warnings` list. GitLab JSON includes `"platform": "gitlab"` and a `pr` field.
 
 ### Step B — Act on GitHub PRs by Triage Bucket
 

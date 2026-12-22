@@ -196,6 +196,20 @@ func TestClassifyGitLabReviewerDiscussions(t *testing.T) {
 	}
 }
 
+func TestGitLabUndatedApprovalAfterComment(t *testing.T) {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	dev := &review.Author{Login: "dev"}
+	mr := review.Change{
+		Platform: review.GitLab, Author: "alice", HeadCommitAuthor: "alice", HeadCommitDate: at.Add(time.Hour),
+		Comments: []review.Comment{{Author: dev, CreatedAt: at}},
+		Reviews:  []review.Review{{Author: dev, State: "APPROVED"}},
+	}
+	got := ClassifyReviewer(mr, dev.Login, nil)
+	if got.Bucket != BucketApproved || !got.LastSelfActionAt.Equal(at) {
+		t.Fatalf("a comment cannot date a later approval: %s (%q), last action %s", got.Bucket, got.Reason, got.LastSelfActionAt)
+	}
+}
+
 func TestClassifyGitLabReviewerApproval(t *testing.T) {
 	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {

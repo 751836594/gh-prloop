@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/751836594/gh-prloop/internal/config"
+	"github.com/751836594/gh-prloop/internal/github"
 	"github.com/751836594/gh-prloop/internal/gitlab"
 	"github.com/751836594/gh-prloop/internal/review"
 )
@@ -19,16 +20,22 @@ const (
 	platformAuto   = "auto"
 )
 
-// The reference selects a parser. Each client still validates its own syntax and host.
+// Leave ambiguous input to the selected platform's parser.
 func referencePlatform(ref string) string {
-	switch {
-	case ref == "":
+	if ref == "" {
 		return ""
-	case strings.Contains(ref, "/-/merge_requests/"), !strings.Contains(ref, "://") && strings.Contains(ref, "!"):
+	}
+	path := ref
+	if i := strings.IndexAny(ref, "?#"); i >= 0 {
+		path = ref[:i]
+	}
+	if strings.Contains(path, "/-/merge_requests/") || (!strings.Contains(ref, "://") && strings.Contains(path, "!")) {
 		return review.GitLab
-	default:
+	}
+	if _, err := github.ParsePRRef(ref); err == nil {
 		return platformGitHub
 	}
+	return ""
 }
 
 // An explicit reference beats the configured default, even outside a checkout.

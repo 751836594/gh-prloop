@@ -15,13 +15,14 @@ const (
 	pageFields     = "pageInfo { hasNextPage endCursor }"
 	approverFields = "{ nodes { username bot } " + pageFields + " }"
 	reviewerFields = `{
-  nodes { username bot mergeRequestInteraction { reviewState approvedAt } }
+  nodes { username bot mergeRequestInteraction { reviewState } }
   ` + pageFields + `
 }`
-	// Fetch notes with their discussion IDs to paginate comments only once per MR.
+	// System notes provide review timestamps on GitLab versions without approvedAt.
 	noteFields = `{
   nodes {
     id body url createdAt system author { username bot }
+    systemNoteMetadata { action }
     discussion { id resolved resolvable }
     position { newPath newLine oldPath oldLine diffRefs { headSha } }
   }
@@ -34,7 +35,7 @@ const (
   conflicts detailedMergeStatus
   approved approvedBy(first: 20) ` + approverFields + `
   reviewers(first: 20) ` + reviewerFields + `
-  notes(filter: ONLY_COMMENTS, first: 50) ` + noteFields
+  notes(first: 50) ` + noteFields
 
 	detailQuery = `query MergeRequest($project: ID!, $iid: String!) {
   currentUser { username }
@@ -203,10 +204,14 @@ func (c *Client) GetMergeRequest(ctx context.Context, ref MRRef) (string, review
 	}
 	mr := data.Project.MergeRequest
 	change, err := c.change(ctx, mr)
-	if p := mr.HeadPipeline; p != nil && p.SHA != "" && p.SHA == change.HeadSHA && p.Path != "" {
+	if p := mr.HeadPipeline; p != nil && p.SHA != "" && p.SHA == change.HeadSHA && validPipelinePath(p.Path) {
 		change.PipelineURL = c.baseURL + p.Path
 	}
 	return data.CurrentUser.Username, change, err
+}
+
+func validPipelinePath(path string) bool {
+	return strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && !strings.ContainsAny(path, " \t\r\n")
 }
 
 func (c *Client) change(ctx context.Context, mr *mergeRequest) (review.Change, error) {
@@ -219,7 +224,7 @@ func (c *Client) change(ctx context.Context, mr *mergeRequest) (review.Change, e
 	if err := mr.Reviewers.loadMore(ctx, c, mr.ID, "reviewers(first: 100, after: $after) "+reviewerFields); err != nil {
 		return review.Change{}, err
 	}
-	if err := mr.Notes.loadMore(ctx, c, mr.ID, "notes(filter: ONLY_COMMENTS, first: 100, after: $after) "+noteFields); err != nil {
+	if err := mr.Notes.loadMore(ctx, c, mr.ID, "notes(first: 100, after: $after) "+noteFields); err != nil {
 		return review.Change{}, err
 	}
 	return mr.toChange()

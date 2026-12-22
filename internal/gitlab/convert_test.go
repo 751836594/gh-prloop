@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/751836594/gh-prloop/internal/review"
+	"github.com/751836594/gh-prloop/internal/triage"
 )
 
 func TestApprovalDecision(t *testing.T) {
@@ -22,6 +23,7 @@ func TestApprovalDecision(t *testing.T) {
 		{"bot only", `"approved":true,"approvedBy":{"nodes":[{"username":"ci","bot":true}]}`, "REVIEW_REQUIRED", 1},
 		{"approved", `"approved":true,"approvedBy":` + alice, "APPROVED", 1},
 		{"more approvals needed", `"approved":false,"approvedBy":` + alice, "REVIEW_REQUIRED", 1},
+		{"revoked approval", `"notes":{"nodes":[{"system":true,"author":{"username":"alice"},"systemNoteMetadata":{"action":"approved"}}]}`, "REVIEW_REQUIRED", 0},
 		{"changes requested", `"approved":true,"approvedBy":` + alice + `,"reviewers":` + requested, "CHANGES_REQUESTED", 2},
 		{"merge blocked by review", `"detailedMergeStatus":"REQUESTED_CHANGES"`, "CHANGES_REQUESTED", 0},
 	} {
@@ -35,6 +37,63 @@ func TestApprovalDecision(t *testing.T) {
 				t.Fatalf("decision %q, reviews %+v, error %v", pr.ReviewDecision, pr.Reviews, err)
 			}
 		})
+	}
+}
+
+func TestReviewerDecisionTimeline(t *testing.T) {
+	const raw = `{
+		"state":"opened","author":{"username":"owner"},"approved":true,
+		"approvedBy":{"nodes":[{"username":"Dev"}]},
+		"reviewers":{"nodes":[{"username":"dev","mergeRequestInteraction":{"reviewState":"APPROVED"}}]},
+		"notes":{"nodes":[
+			{"system":true,"author":{"username":"dev"},"createdAt":"2026-01-01T12:00:00Z","systemNoteMetadata":{"action":"approved"}},
+			{"system":true,"author":{"username":"dev"},"createdAt":"2026-01-01T11:00:00Z","systemNoteMetadata":{"action":"unapproved"}},
+			{"system":true,"author":{"username":"dev"},"createdAt":"2026-01-01T10:00:00Z","systemNoteMetadata":{"action":"approved"}},
+			{"system":true,"author":{"username":"dev"},"createdAt":"2026-01-01T09:00:00Z","systemNoteMetadata":{"action":"requested_changes"}}
+		]}
+	}`
+	var mr mergeRequest
+	if err := json.Unmarshal([]byte(raw), &mr); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		state, decision string
+		event, commit   int
+		want            triage.Bucket
+	}{
+		{"APPROVED", "APPROVED", 12, 11, triage.BucketApproved},
+		{"APPROVED", "APPROVED", 12, 13, triage.BucketActionRequired},
+		{"REQUESTED_CHANGES", "CHANGES_REQUESTED", 9, 8, triage.BucketAwaitingReReview},
+		{"REQUESTED_CHANGES", "CHANGES_REQUESTED", 9, 13, triage.BucketActionRequired},
+	} {
+		mr.Reviewers.Nodes[0].MergeRequestInteraction.ReviewState = tc.state
+		pr, err := mr.toChange()
+		if err != nil || len(pr.Reviews) != 1 || pr.Reviews[0].State != tc.decision ||
+			pr.Reviews[0].SubmittedAt.Hour() != tc.event || len(pr.Comments) != 0 {
+			t.Fatalf("%s: unexpected review data %+v, %v", tc.state, pr, err)
+		}
+		pr.HeadCommitDate = time.Date(2026, 1, 1, tc.commit, 0, 0, 0, time.UTC)
+		pr.HeadCommitAuthor = pr.Author
+		if got := triage.ClassifyReviewer(pr, "dev", nil); got.Bucket != tc.want {
+			t.Errorf("%s, commit at %d: got %s, want %s", tc.state, tc.commit, got.Bucket, tc.want)
+		}
+	}
+}
+
+func TestUnnamedDiscussionsKeepSeparateFilePositions(t *testing.T) {
+	const raw = `{"notes":{"nodes":[
+		{"id":"gid://gitlab/Note/1","position":{"oldPath":"gone.go"}},
+		{"id":"gid://gitlab/Note/2","position":{"newPath":"added.go","newLine":8}}
+	]}}`
+	var mr mergeRequest
+	if err := json.Unmarshal([]byte(raw), &mr); err != nil {
+		t.Fatal(err)
+	}
+	pr, err := mr.toChange()
+	th := pr.ReviewThreads
+	if err != nil || len(th) != 2 || th[0].Path != "gone.go" || th[0].DiffSide != "old" ||
+		th[0].Line != nil || th[1].Path != "added.go" || th[1].DiffSide != "new" {
+		t.Fatalf("incorrect file positions: %+v, %v", th, err)
 	}
 }
 

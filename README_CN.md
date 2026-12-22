@@ -111,6 +111,8 @@ gh-prloop inbox --platform gitlab --role reviewer --repo group/subgroup/project
 
 合并请求显示为 `group/subgroup/project!123`。GitLab 收件箱沿用筛选、排序、分组和中英文输出。使用 `--format md` 导出 Markdown，或使用 `--json` 输出数组，每个元素都包含 `"platform": "gitlab"` 和 `pr` 字段。
 
+评审人视角会根据 GitLab 系统事件判断批准后是否有新提交。如果拿不到批准时间，请核对最新提交，确认当前批准是否仍然适用。
+
 GitLab 收件箱跳过 GitHub 的本地状态文件，默认按 `--no-acks` 运行。它会忽略 `cacheTTL`，显式传入 `--cache` 或 `--changes` 会报错。`ack`、`watch`、`ci`、`stats` 和 `doctor` 仅支持 GitHub。
 
 ### 2. 诊断失败的 CI 任务（区分代码回归 vs 外部 Flake）
@@ -155,7 +157,7 @@ gh prloop pack --platform gitlab
 
 `--role reviewer` 默认附带 MR 描述和过滤后的 diff。用 `--diff=false` 省略完整 diff。两种平台都支持 diff 筛选、评论锚点、Bot 筛选（`--include-bots` 和 `--ignore-bots`）及输出选项。
 
-GitLab 提供流水线信息时，CI 部分会显示其状态和链接。用 `--ci=false` 跳过流水线详情。如果 GitLab 省略了 diff 内容，`pack` 会给出警告。GitLab 的 JSON 输出带有 `"platform": "gitlab"`，并保留 `pr` 字段。
+GitLab 提供流水线信息时，CI 部分会显示其状态和链接。用 `--ci=false` 跳过流水线详情。如果 GitLab 省略了部分 diff，Markdown 最多列出 5 个受影响的文件，并汇总其余数量。GitLab 的 JSON 输出保留完整的 `warnings` 列表和 `pr` 字段，并带有 `"platform": "gitlab"`。
 
 ### 4. 本地标记已读与已知 CI 波动静默
 ```bash

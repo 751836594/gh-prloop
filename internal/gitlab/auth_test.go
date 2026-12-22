@@ -19,6 +19,18 @@ func TestGitLabEnvironmentTokenWins(t *testing.T) {
 	}
 }
 
+func TestGitLabEnvironmentTokenRejectsEmbeddedWhitespace(t *testing.T) {
+	t.Setenv("GITLAB_TOKEN", " \tsynthetic-secret\u00a0other\n")
+	t.Setenv("PATH", t.TempDir())
+	client, err := NewClient(context.Background(), "gitlab.example.invalid")
+	if client != nil || err == nil || !strings.Contains(err.Error(), "invalid GITLAB_TOKEN") {
+		t.Fatalf("NewClient error = %v, want invalid GITLAB_TOKEN", err)
+	}
+	if strings.Contains(err.Error(), "synthetic-secret") {
+		t.Fatal("credential lookup error included the environment token")
+	}
+}
+
 func TestGitLabResolvesGlabTokenForConfiguredHost(t *testing.T) {
 	t.Setenv("GITLAB_TOKEN", " \n")
 	t.Setenv("GITLAB_ACCESS_TOKEN", "synthetic-other-host")
@@ -53,26 +65,44 @@ esac
 	}
 }
 
-func TestGitLabGlabErrors(t *testing.T) {
+func TestGitLabGlabLookups(t *testing.T) {
 	t.Setenv("GITLAB_TOKEN", "")
-	for _, tt := range []struct{ name, script string }{
-		{name: "missing executable"},
-		{name: "empty token", script: `printf '  \n'`},
-		{name: "keyring failure", script: "printf 'synthetic-secret\\n'; printf 'synthetic-secret\\n' >&2; exit 1"},
-		{name: "unscoped fallback", script: `printf 'synthetic-secret\n'`},
-		{name: "unexpected token output", script: `printf 'synthetic-secret\nother line\n'`},
+	const hostToken = `printf 'synthetic-host-token\n'`
+	const failure = `printf 'synthetic-secret\n'; printf 'synthetic-secret\n' >&2; exit 1`
+	const multiline = `printf 'synthetic-secret\nother line\n'`
+	for _, tt := range []struct{ name, host, unscoped, wantErr string }{
+		{"missing executable", "", "", "read host-specific GitLab credentials"},
+		{"empty host token", `printf '  \n'`, "exit 1", "no host-specific GitLab credentials"},
+		{"keyring failure", failure, "exit 1", "read host-specific GitLab credentials"},
+		{"invalid host token", multiline, "exit 1", "token contains embedded whitespace"},
+		{"empty global token", hostToken, `printf ' \t\n'`, ""},
+		{"unscoped fallback", hostToken, `printf '  synthetic-host-token  \n'`, "same token"},
+		{"unscoped failure", hostToken, failure, "check unscoped GitLab credentials"},
+		{"invalid global token", hostToken, multiline, "check unscoped GitLab credentials"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.script == "" {
+			if tt.host == "" {
 				t.Setenv("PATH", t.TempDir())
 			} else {
-				fakeGlab(t, tt.script)
+				fakeGlab(t, `
+case "$*" in
+  'config get token --host=gitlab.example.invalid') `+tt.host+` ;;
+  'config get token --host=') `+tt.unscoped+` ;;
+  *) exit 1 ;;
+esac
+`)
 			}
 			client, err := NewClient(context.Background(), "gitlab.example.invalid")
-			if client != nil || err == nil || !strings.Contains(err.Error(), "GITLAB_TOKEN") {
-				t.Fatalf("NewClient error = %v, want GITLAB_TOKEN hint", err)
+			if tt.wantErr == "" {
+				if err != nil || client == nil || client.token != "synthetic-host-token" {
+					t.Fatalf("NewClient did not use the host token: %v", err)
+				}
+				return
 			}
-			if strings.Contains(err.Error(), "synthetic-secret") {
+			if client != nil || err == nil || !strings.Contains(err.Error(), tt.wantErr) || !strings.Contains(err.Error(), "GITLAB_TOKEN") {
+				t.Fatalf("NewClient error = %v, want %q and GITLAB_TOKEN hint", err, tt.wantErr)
+			}
+			if strings.Contains(err.Error(), "synthetic-") {
 				t.Fatal("credential lookup error included glab output")
 			}
 		})

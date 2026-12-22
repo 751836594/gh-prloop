@@ -196,6 +196,25 @@ func TestGitLabPackMissingFeedbackAndDiff(t *testing.T) {
 	assertContainsAll(t, h.stdout.String(), "1 of 2 changed files", "Check the change request on the MR", "+added")
 }
 
+func TestGitLabPackKeepsAllWarningsInJSON(t *testing.T) {
+	s := &fakeGitLabPack{mr: review.Change{Platform: review.GitLab, Repo: "g/p", Number: 2}}
+	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		s.diffs = append(s.diffs, gitlab.Diff{NewPath: name, Collapsed: true})
+	}
+	h := gitLabPackHarness(s)
+	if code := h.app.run(context.Background(), []string{"pack", "g/p!2", "--json", "--diff"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.stderr)
+	}
+	var bundle packJSONBundle
+	if err := json.Unmarshal(h.stdout.Bytes(), &bundle); err != nil {
+		t.Fatal(err)
+	}
+	if len(bundle.Warnings) != 7 || strings.Contains(bundle.Markdown, bundle.Warnings[6]) {
+		t.Fatalf("unexpected warning list: %v", bundle.Warnings)
+	}
+	assertContainsAll(t, bundle.Markdown, bundle.Warnings[4], "Additional files with omitted diffs: 2")
+}
+
 func TestPackPlatformSelection(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.Config{DefaultPlatform: "gitlab", GitLabHost: "gitlab.example.test:8443", GitLabRemoteHosts: []string{"mirror.example.test"}}
@@ -220,9 +239,16 @@ func TestPackPlatformSelection(t *testing.T) {
 	}{
 		{[]string{"org/repo#8"}, "PR Follow-up Context: org/repo#8", 0},
 		{[]string{"--platform=auto", "https://github.com/org/repo/pull/8"}, "PR Follow-up Context: org/repo#8", 0},
+		{[]string{"https://github.example.test/org/repo/pulls/8/files"}, "PR Follow-up Context: org/repo#8", 0},
 		{[]string{"https://mirror.example.test/g/sub/p/-/merge_requests/8/diffs#note_3"}, "MR Follow-up Context: g/sub/p!8", 0},
-		{[]string{"--platform=gitlab", "org/repo#8"}, "--platform", 2},
-		{[]string{"g/p!8", "--platform=github"}, "--platform", 2},
+		{[]string{"--platform=gitlab", "org/repo#8"}, "--platform conflicts", 2},
+		{[]string{"--platform=gitlab", "https://github.example.test/org/repo/pulls/8/files"}, "--platform conflicts", 2},
+		{[]string{"g/p!8", "--platform=github"}, "--platform conflicts", 2},
+		{[]string{"--platform", "gitlab", "123"}, "expected a GitLab reference", 2},
+		{[]string{"--platform", "gitlab", "group/project/123"}, "expected a GitLab reference", 2},
+		{[]string{"--platform", "gitlab", "https://mirror.example.test/g/sub/p/merge_requests/8#note_3"}, "invalid GitLab merge request URL path", 2},
+		{[]string{"123"}, "expected a GitLab reference", 2},
+		{[]string{"--platform", "github", "123"}, "expected owner/repo#123 or GitHub URL", 2},
 		{[]string{"--platform=unknown", "g/p!8"}, "--platform", 2},
 		{[]string{"--platform=", "g/p!8"}, "--platform", 2},
 		{[]string{"https://other.test/g/p/-/merge_requests/8"}, "host", 2},
@@ -253,6 +279,19 @@ func TestPackUnreadableGitLabConfig(t *testing.T) {
 	}
 	if code := h.app.run(context.Background(), []string{"pack", "g/p!1"}); code != 1 || !strings.Contains(h.stderr.String(), "readable config") {
 		t.Fatalf("unexpected result: %d %s", code, h.stderr)
+	}
+}
+
+func TestGitLabPackChecksLocalSourceBeforeAuth(t *testing.T) {
+	testFetchRemotes(t, []string{"remote", "add", "origin", "git@github.com:org/repo.git"})
+	h := newTestHarness(nil, nil)
+	h.app.gitlabPack = func(context.Context, string) (gitlabPackReader, error) {
+		t.Fatal("unusable local source should not trigger authentication")
+		return nil, nil
+	}
+	if code := h.app.run(context.Background(), []string{"pack", "--platform", "gitlab"}); code != 1 ||
+		!strings.Contains(h.stderr.String(), "cannot identify the GitLab source project") {
+		t.Fatalf("exit %d: %s", code, h.stderr)
 	}
 }
 

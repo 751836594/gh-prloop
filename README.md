@@ -111,6 +111,8 @@ For a self-managed instance, set the API host in `config.json` first, for exampl
 
 Merge requests appear as `group/subgroup/project!123`. The same filters, sorting, grouping, and language options apply. Use `--format md` for Markdown or `--json` for an array whose entries include `"platform": "gitlab"` and a `pr` field.
 
+Reviewer mode uses GitLab system events to detect commits after your approval. If the approval time is unavailable, check the latest commit before relying on the approval status.
+
 The GitLab inbox bypasses GitHub's local state files and runs with implicit `--no-acks`. It ignores `cacheTTL` and returns an error if you pass `--cache` or `--changes`. The `ack`, `watch`, `ci`, `stats`, and `doctor` commands are GitHub-only.
 
 ### 2. Diagnose failing CI jobs (flake vs. PR regression)
@@ -155,7 +157,7 @@ Omit the reference and select GitLab with `--platform gitlab` or `defaultPlatfor
 
 `--role reviewer` includes the MR description and filtered diff by default. Use `--diff=false` to skip the full diff. Diff filters, comment anchors, bot filters (`--include-bots` and `--ignore-bots`), and output flags work on both platforms.
 
-The GitLab CI section shows the pipeline status and link when available. Use `--ci=false` to skip pipeline details. If GitLab omits diff content, `pack` reports a warning. GitLab JSON adds `"platform": "gitlab"` alongside the `pr` field.
+The GitLab CI section shows the pipeline status and link when available. Use `--ci=false` to skip pipeline details. If GitLab omits diffs, Markdown lists up to five affected files and summarizes the rest. GitLab JSON includes all `warnings` and adds `"platform": "gitlab"` alongside the `pr` field.
 
 ### 4. Acknowledge non-blocking maintainer notes & known CI flakes locally
 ```bash

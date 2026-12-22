@@ -12,6 +12,31 @@ import (
 	"github.com/751836594/gh-prloop/internal/config"
 )
 
+func TestReferencePlatform(t *testing.T) {
+	for _, tt := range []struct{ ref, want string }{
+		{"", ""},
+		{"123", ""},
+		{"group/project/123", ""},
+		{"gitlab.example.test/group/project/merge_requests/123#note_1", ""},
+		{"https://gitlab.example.test/group/project/merge_requests/123#note_1", ""},
+		{"https://example.test/owner/repo/issues/123?next=/-/merge_requests/123#note_1", ""},
+		{"https://example.test/owner/repo/issues/123#/pull/123", ""},
+		{"  owner/repo#123  ", "github"},
+		{"https://github.com/owner/repo/pull/123", "github"},
+		{"https://github.example.test/owner/repo/pulls/123/files", "github"},
+		{"https://github.com/owner/repo/p%75ll/123", "github"},
+		{"group/subgroup/project!123", "gitlab"},
+		{"https://gitlab.example.test/group/project/-/merge_requests/123/diffs#note_1", "gitlab"},
+		{"https://gitlab.example.test/group/%zz/-/merge_requests/123", "gitlab"},
+	} {
+		t.Run(tt.ref, func(t *testing.T) {
+			if got := referencePlatform(tt.ref); got != tt.want {
+				t.Errorf("referencePlatform(%q) = %q, want %q", tt.ref, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestResolvePlatformPrecedence(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	tests := []struct {

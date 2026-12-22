@@ -28,10 +28,7 @@ func (u user) author() *review.Author {
 
 type reviewer struct {
 	user
-	MergeRequestInteraction struct {
-		ReviewState string
-		ApprovedAt  time.Time
-	}
+	MergeRequestInteraction struct{ ReviewState string }
 }
 
 type mergeRequest struct {
@@ -70,11 +67,12 @@ type mergeRequest struct {
 type pipeline struct{ SHA, Status, Path string }
 
 type note struct {
-	ID, Body, URL string
-	Author        user
-	CreatedAt     time.Time
-	System        bool
-	Discussion    struct {
+	ID, Body, URL      string
+	Author             user
+	CreatedAt          time.Time
+	System             bool
+	SystemNoteMetadata struct{ Action string }
+	Discussion         struct {
 		ID                   string
 		Resolved, Resolvable bool
 	}
@@ -141,30 +139,53 @@ func (mr *mergeRequest) ciState() string {
 
 func (mr *mergeRequest) applyReviews(pr *review.Change) {
 	pr.ReviewDecision = "REVIEW_REQUIRED"
-	approvedAt := make(map[string]time.Time)
-	for _, r := range mr.Reviewers.Nodes {
-		switch r.MergeRequestInteraction.ReviewState {
-		case "APPROVED":
-			approvedAt[r.Username] = r.MergeRequestInteraction.ApprovedAt
-		case "REQUESTED_CHANGES":
-			pr.Reviews = append(pr.Reviews, review.Review{Author: r.author(), State: "CHANGES_REQUESTED"})
-			pr.ReviewDecision = "CHANGES_REQUESTED"
-		}
-	}
 	if mr.DetailedMergeStatus == "REQUESTED_CHANGES" {
+		pr.ReviewDecision = "CHANGES_REQUESTED"
+	}
+	// A current change request takes precedence over a retained approval by the same user.
+	byUser := make(map[string]int)
+	for _, r := range mr.Reviewers.Nodes {
+		if r.MergeRequestInteraction.ReviewState != "REQUESTED_CHANGES" {
+			continue
+		}
+		byUser[strings.ToLower(r.Username)] = len(pr.Reviews)
+		pr.Reviews = append(pr.Reviews, review.Review{Author: r.author(), State: "CHANGES_REQUESTED"})
 		pr.ReviewDecision = "CHANGES_REQUESTED"
 	}
 	// GitLab can report approved=true when no approvals are required or given.
 	for _, u := range mr.ApprovedBy.Nodes {
-		author := u.author()
-		if author == nil {
+		key := strings.ToLower(u.Username)
+		if _, exists := byUser[key]; exists || key == "" {
 			continue
 		}
-		pr.Reviews = append(pr.Reviews, review.Review{
-			Author: author, State: "APPROVED", SubmittedAt: approvedAt[u.Username],
-		})
+		byUser[key] = len(pr.Reviews)
+		pr.Reviews = append(pr.Reviews, review.Review{Author: u.author(), State: "APPROVED"})
 		if mr.Approved && !u.Bot && pr.ReviewDecision != "CHANGES_REQUESTED" {
 			pr.ReviewDecision = "APPROVED"
+		}
+	}
+	if len(byUser) > 0 {
+		mr.setReviewTimes(pr.Reviews, byUser)
+	}
+}
+
+// Use the latest matching event only to date a decision that is still active.
+func (mr *mergeRequest) setReviewTimes(reviews []review.Review, byUser map[string]int) {
+	for i := range mr.Notes.Nodes {
+		n := &mr.Notes.Nodes[i]
+		if !n.System {
+			continue
+		}
+		index, ok := byUser[strings.ToLower(n.Author.Username)]
+		if !ok {
+			continue
+		}
+		r := &reviews[index]
+		action := n.SystemNoteMetadata.Action
+		matches := action == "approved" && r.State == "APPROVED" ||
+			action == "requested_changes" && r.State == "CHANGES_REQUESTED"
+		if matches && n.CreatedAt.After(r.SubmittedAt) {
+			r.SubmittedAt = n.CreatedAt
 		}
 	}
 }
@@ -172,7 +193,8 @@ func (mr *mergeRequest) applyReviews(pr *review.Change) {
 func (mr *mergeRequest) applyNotes(pr *review.Change) error {
 	seen := make(map[int64]bool, len(mr.Notes.Nodes))
 	threads := make(map[string]int)
-	for _, n := range mr.Notes.Nodes {
+	for j := range mr.Notes.Nodes {
+		n := &mr.Notes.Nodes[j]
 		if n.System {
 			continue
 		}
@@ -194,7 +216,7 @@ func (mr *mergeRequest) applyNotes(pr *review.Change) error {
 			continue
 		}
 		i, ok := threads[n.Discussion.ID]
-		if !ok {
+		if !ok || n.Discussion.ID == "" {
 			i = len(pr.ReviewThreads)
 			threads[n.Discussion.ID] = i
 			pr.ReviewThreads = append(pr.ReviewThreads, review.Thread{DiscussionID: n.Discussion.ID, IsResolved: n.Discussion.Resolved})
@@ -203,7 +225,7 @@ func (mr *mergeRequest) applyNotes(pr *review.Change) error {
 		thread.Comments = append(thread.Comments, comment)
 		if pos := n.Position; pos != nil && thread.Path == "" {
 			thread.Path, thread.Line, thread.DiffSide = pos.NewPath, pos.NewLine, "new"
-			if pos.NewLine == nil && pos.OldLine != nil {
+			if pos.NewLine == nil && (pos.OldLine != nil || pos.NewPath == "") {
 				thread.Path, thread.Line, thread.DiffSide = pos.OldPath, pos.OldLine, "old"
 			}
 			head := pos.DiffRefs.HeadSHA

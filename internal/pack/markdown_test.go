@@ -126,6 +126,22 @@ func TestRenderMarkdown(t *testing.T) {
 	})
 }
 
+func TestRenderMarkdownWarnings(t *testing.T) {
+	const summary = "Additional files with omitted diffs"
+	files := []string{"first", "second", "third", "fourth", "fifth", "sixth", "seventh"}
+	opts := Options{FileWarnings: files[:5], Warnings: []string{"missing page"}}
+	atLimit := RenderMarkdown(triage.TriagedPR{}, opts)
+	if !strings.Contains(atLimit, "fifth") || strings.Contains(atLimit, summary) {
+		t.Fatalf("expected all five file warnings: %s", atLimit)
+	}
+	opts.FileWarnings = files
+	md := RenderMarkdown(triage.TriagedPR{}, opts)
+	if !strings.Contains(md, "fifth") || strings.Contains(md, "sixth") ||
+		!strings.Contains(md, summary+": 2") || !strings.Contains(md, "missing page") {
+		t.Fatalf("expected only file warnings to be abbreviated: %s", md)
+	}
+}
+
 func TestRenderMarkdownFileStats(t *testing.T) {
 	out := RenderMarkdown(triage.TriagedPR{
 		PR: github.PullRequest{

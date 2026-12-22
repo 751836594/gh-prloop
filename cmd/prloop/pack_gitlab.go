@@ -20,6 +20,7 @@ type gitlabPackReader interface {
 
 func (a *app) packGitLab(ctx context.Context, f packFlags, projects map[string]string) int {
 	var ref gitlab.MRRef
+	var source, branch string
 	var err error
 	if len(f.args) > 0 {
 		ref, err = gitlab.ParseMRRef(f.args[0], f.cfg.GitLabHost, f.cfg.GitLabRemoteHosts...)
@@ -27,14 +28,20 @@ func (a *app) packGitLab(ctx context.Context, f packFlags, projects map[string]s
 			a.errf("error: %v\n", err)
 			return 2
 		}
+	} else {
+		source, branch, err = gitLabSourceBranch(ctx, projects)
+		if err != nil {
+			a.errf("error: %v\n", err)
+			return 1
+		}
 	}
 	svc, err := a.gitlabPack(ctx, f.cfg.GitLabHost)
 	if err != nil {
 		a.errf("error: %v\n", err)
 		return 1
 	}
-	if len(f.args) == 0 {
-		ref, err = currentMR(ctx, svc, projects)
+	if branch != "" {
+		ref, err = currentMR(ctx, svc, source, projects["upstream"], branch)
 		if err != nil {
 			a.errf("error: %v\n", err)
 			return 1
@@ -71,29 +78,33 @@ func (f *packFlags) loadMRDiff(ctx context.Context, svc gitlabPackReader, ref gi
 			item.PR.ChangedFiles = append(item.PR.ChangedFiles, name)
 		}
 	}
-	f.opts.DiffText, f.opts.Warnings = gitlab.UnifiedDiff(diffs)
+	f.opts.DiffText, f.opts.FileWarnings = gitlab.UnifiedDiff(diffs)
 	if total := len(item.PR.ChangedFiles); len(diffs) < total {
 		f.opts.Warnings = append(f.opts.Warnings, fmt.Sprintf("GitLab returned diffs for %d of %d changed files", len(diffs), total))
 	}
 }
 
-func currentMR(ctx context.Context, svc gitlabPackReader, projects map[string]string) (gitlab.MRRef, error) {
-	source := projects["origin"]
+func gitLabSourceBranch(ctx context.Context, projects map[string]string) (source, branch string, err error) {
+	source = projects["origin"]
 	if len(projects) == 1 {
 		for _, project := range projects {
 			source = project
 		}
 	}
 	if source == "" {
-		return gitlab.MRRef{}, errors.New("cannot identify the GitLab source project (pass group/project!123 explicitly)")
+		return "", "", errors.New("cannot identify the GitLab source project (pass group/project!123 explicitly)")
 	}
 	out, err := exec.CommandContext(ctx, "git", "branch", "--show-current").Output()
-	branch := strings.TrimSpace(string(out))
+	branch = strings.TrimSpace(string(out))
 	if err != nil || branch == "" {
-		return gitlab.MRRef{}, errors.New("cannot determine the current Git branch (pass group/project!123 explicitly)")
+		return "", "", errors.New("cannot determine the current Git branch (pass group/project!123 explicitly)")
 	}
+	return source, branch, nil
+}
+
+func currentMR(ctx context.Context, svc gitlabPackReader, source, upstream, branch string) (gitlab.MRRef, error) {
 	targets := []string{source}
-	if upstream := projects["upstream"]; upstream != "" && !strings.EqualFold(upstream, source) {
+	if upstream != "" && !strings.EqualFold(upstream, source) {
 		targets = append(targets, upstream)
 	}
 	var found gitlab.MRRef

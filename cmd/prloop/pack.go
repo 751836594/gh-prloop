@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"slices"
 	"strings"
 
 	"github.com/751836594/gh-prloop/internal/config"
@@ -165,7 +166,7 @@ func (a *app) emitPackOutput(ctx context.Context, ref string, item triage.Triage
 	md := pack.RenderMarkdown(item, f.opts)
 	bundle := packJSONBundle{
 		Platform:            item.Platform,
-		Warnings:            f.opts.Warnings,
+		Warnings:            slices.Concat(f.opts.FileWarnings, f.opts.Warnings),
 		PR:                  item.PR,
 		Role:                f.opts.Role,
 		State:               strings.ToUpper(strings.TrimSpace(item.PR.State)),
