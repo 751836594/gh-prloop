@@ -1,7 +1,13 @@
 // Package review defines the data shared by review clients, triage, and output.
 package review
 
-import "time"
+import (
+	"strconv"
+	"time"
+)
+
+// GitLab marks merge requests. The zero value preserves existing GitHub data.
+const GitLab = "gitlab"
 
 type Author struct {
 	Login    string `json:"login"`
@@ -67,6 +73,7 @@ type ChangedFile struct {
 
 // Change describes a proposed code change and its review history.
 type Change struct {
+	Platform         string        `json:"-"`
 	Repo             string        `json:"repo"`
 	RepoStars        int           `json:"repoStars"`
 	Number           int           `json:"number"`
@@ -94,4 +101,18 @@ type Change struct {
 	Comments         []Comment     `json:"comments,omitempty"`
 	Reviews          []Review      `json:"reviews,omitempty"`
 	ReviewThreads    []Thread      `json:"reviewThreads,omitempty"`
+}
+
+// NumberRef is the project-local identifier used in grouped inbox rows.
+func (c *Change) NumberRef() string {
+	prefix := "#"
+	if c.Platform == GitLab {
+		prefix = "!"
+	}
+	return prefix + strconv.Itoa(c.Number)
+}
+
+// Ref includes the full project path for use outside a project group.
+func (c *Change) Ref() string {
+	return c.Repo + c.NumberRef()
 }

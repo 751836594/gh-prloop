@@ -38,7 +38,7 @@ brew install 751836594/tap/gh-prloop
 go install github.com/751836594/gh-prloop@latest
 ```
 
-认证自动读取 `GH_TOKEN`、`GITHUB_TOKEN`，或直接复用你当前已登录的 `gh auth token` 会话。
+GitHub 认证自动读取 `GH_TOKEN`、`GITHUB_TOKEN`，或直接复用你当前已登录的 `gh auth token` 会话。
 
 ---
 
@@ -99,6 +99,19 @@ gh prloop inbox --ignore-bots custom-ci-bot --json
 - `APPROVED`：已批准且 CI 正常，坐等合并
 - `AWAITING_RE_REVIEW`：维护者此前留过意见，但你已经推送过新提交或已回复，等待对方复审
 - `WAITING_REVIEW`：状态干净、无冲突，等待初次 Review
+
+#### GitLab 合并请求（MR）
+
+```bash
+gh-prloop inbox --platform gitlab  # 查看你发起的合并请求
+gh-prloop inbox --platform gitlab --role reviewer --repo group/subgroup/project
+```
+
+使用自建 GitLab 时，先在 `config.json` 中设置 API 主机，例如 `{"gitlabHost":"gitlab.example.com"}`。将 `defaultPlatform` 设为 `gitlab` 后，直接运行 `gh-prloop` 即可打开 GitLab 收件箱。认证优先使用 `GITLAB_TOKEN`，其次复用 `glab` 在对应主机上的登录凭据。请勿将令牌写入 `config.json`。
+
+合并请求显示为 `group/subgroup/project!123`。GitLab 收件箱沿用筛选、排序、分组和中英文输出。使用 `--format md` 导出 Markdown，或使用 `--json` 输出数组，每个元素都包含 `"platform": "gitlab"` 和 `pr` 字段。
+
+GitLab 收件箱跳过 GitHub 的本地状态文件，默认按 `--no-acks` 运行。它会忽略 `cacheTTL`，显式传入 `--cache` 或 `--changes` 会报错。`ack`、`watch`、`ci`、`stats`、`doctor` 和 `pack` 仅支持 GitHub。
 
 ### 2. 诊断失败的 CI 任务（区分代码回归 vs 外部 Flake）
 ```bash
@@ -198,6 +211,10 @@ gh prloop stats --lang auto                # 按 LC_ALL / LC_MESSAGES / LANG 自
   "lang": "zh"
 }
 ```
+
+- `defaultPlatform` 为 `inbox` 选择 `github`（默认）、`gitlab` 或 `auto`。显式传入的 `--platform` 优先。只有 `auto` 会检查 Git 远程仓库的拉取地址。没有匹配或匹配结果冲突时，请传入 `--platform github` 或 `--platform gitlab`。
+- `gitlabHost` 设置 GitLab API 主机，格式为 `host[:port]`，不带协议，默认为 `gitlab.com`。GitLab API 请求始终发往此主机。
+- `gitlabRemoteHosts` 是可选的主机别名字符串数组，供 `auto` 识别远程地址，例如 `["gitlab-mirror.example.com"]`。
 
 ---
 

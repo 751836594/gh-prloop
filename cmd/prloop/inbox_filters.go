@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/review"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
@@ -31,7 +31,7 @@ func parseInboxSort(raw string) (inboxSort, error) {
 	}
 }
 
-func filterExcludedRepos(prs []github.PullRequest, patterns []string) []github.PullRequest {
+func filterExcludedRepos(prs []review.Change, patterns []string) []review.Change {
 	if len(prs) == 0 || len(patterns) == 0 {
 		return prs
 	}
@@ -56,7 +56,7 @@ func filterExcludedRepos(prs []github.PullRequest, patterns []string) []github.P
 		return prs
 	}
 
-	out := make([]github.PullRequest, 0, len(prs))
+	out := make([]review.Change, 0, len(prs))
 	for _, pr := range prs {
 		if matchesExcludedRepo(strings.ToLower(pr.Repo), exact, prefixes) {
 			continue
@@ -78,11 +78,11 @@ func matchesExcludedRepo(repo string, exact map[string]struct{}, prefixes []stri
 	return false
 }
 
-func filterStalePRs(prs []github.PullRequest, now time.Time, minAge time.Duration) []github.PullRequest {
+func filterStalePRs(prs []review.Change, now time.Time, minAge time.Duration) []review.Change {
 	if minAge <= 0 || len(prs) == 0 {
 		return prs
 	}
-	out := make([]github.PullRequest, 0, len(prs))
+	out := make([]review.Change, 0, len(prs))
 	for _, pr := range prs {
 		if !pr.UpdatedAt.IsZero() && now.UTC().Sub(pr.UpdatedAt.UTC()) >= minAge {
 			out = append(out, pr)

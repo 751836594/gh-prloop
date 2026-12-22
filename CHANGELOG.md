@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add GitLab merge request triage to `inbox` and the no-argument entry point, including author and reviewer modes. Select the platform with `--platform github|gitlab|auto` or the optional `defaultPlatform` setting. Configure an instance with `gitlabHost` and remote aliases with `gitlabRemoteHosts`. GitHub stays the default.
+
 ## [0.8.0] - 2026-12-21
 
 ### Added

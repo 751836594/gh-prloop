@@ -16,8 +16,10 @@ import (
 
 	"github.com/751836594/gh-prloop/internal/config"
 	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/gitlab"
 	"github.com/751836594/gh-prloop/internal/i18n"
 	"github.com/751836594/gh-prloop/internal/render"
+	"github.com/751836594/gh-prloop/internal/review"
 )
 
 // Version is the CLI version string, injected at build time via -ldflags.
@@ -33,10 +35,15 @@ func buildVersion() string {
 	return "dev"
 }
 
-// githubService is the consumer-side interface required by CLI commands.
+// inboxReader is shared by the GitHub and GitLab inboxes.
+type inboxReader interface {
+	ListOpenPRs(ctx context.Context, repoFilter string, limit int, onProgress func(loaded int)) (string, []review.Change, error)
+	ListReviewRequestedPRs(ctx context.Context, repoFilter string, limit int, onProgress func(loaded int)) (string, []review.Change, error)
+}
+
+// githubService is the consumer-side interface required by GitHub commands.
 type githubService interface {
-	ListOpenPRs(ctx context.Context, repoFilter string, limit int, onProgress func(loaded int)) (string, []github.PullRequest, error)
-	ListReviewRequestedPRs(ctx context.Context, repoFilter string, limit int, onProgress func(loaded int)) (string, []github.PullRequest, error)
+	inboxReader
 	GetPullRequest(ctx context.Context, ref github.PRRef) (string, github.PullRequest, error)
 	FindOpenPRByBranch(ctx context.Context, owner, repo, branch, headRepo string) (github.PRRef, error)
 	FetchJobLog(ctx context.Context, owner, repo string, jobID int64) (string, error)
@@ -52,6 +59,7 @@ type app struct {
 	stdout        io.Writer
 	stderr        io.Writer
 	service       func(context.Context) (githubService, error)
+	gitlabInbox   func(ctx context.Context, host string, stars bool) (inboxReader, error)
 	tokenSource   func(context.Context) (string, error)
 	currentPR     func(context.Context, githubService) (github.PRRef, error)
 	configDir     func() (string, error)
@@ -84,6 +92,14 @@ func defaultApp() *app {
 			}
 			github.UserAgent = "gh-prloop/" + buildVersion()
 			return github.NewClient(tok), nil
+		},
+		gitlabInbox: func(ctx context.Context, host string, stars bool) (inboxReader, error) {
+			c, err := gitlab.NewClient(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			c.IncludeStars = stars
+			return c, nil
 		},
 		tokenSource: func(ctx context.Context) (string, error) {
 			_, src, err := github.ResolveTokenWithSource(ctx)
@@ -348,19 +364,23 @@ func (a *app) writeJSON(v any) int {
 }
 
 func (a *app) loadConfig() config.Config {
+	cfg, _ := a.readConfig()
+	return cfg
+}
+
+func (a *app) readConfig() (config.Config, error) {
 	if a.configDir == nil {
-		return config.Config{}
+		return config.Config{}, nil
 	}
 	dir, err := a.configDir()
 	if err != nil || dir == "" {
-		return config.Config{}
+		return config.Config{}, err
 	}
 	cfg, err := config.LoadConfig(dir)
 	if err != nil {
 		a.errf("warning: could not load config.json: %v\n", err)
-		return config.Config{}
 	}
-	return cfg
+	return cfg, err
 }
 
 func flagProvided(fs *flag.FlagSet, name string) bool {

@@ -1,11 +1,11 @@
 ---
 name: gh-prloop
-description: Close the post-PR follow-up loop with gh prloop — triage authored or review-requested open PRs with bot noise filtered, diagnose flaky vs. real CI failures (including external checks such as CodeQL, Codecov, and Vercel), protect approved PRs (APPROVED_CI_FAIL), pack clean review/diffHunk/file:line anchor context for coding agents, and locally acknowledge non-blocking maintainer notes. Use whenever the user asks to check open PRs, triage PRs awaiting their review, handle PR review feedback, inspect failing PR CI jobs, or review PR contributor stats.
+description: Triage authored or review-requested GitHub pull requests and GitLab merge requests with gh-prloop. For GitHub PRs, also diagnose flaky vs. real CI failures (including external checks such as CodeQL, Codecov, and Vercel), protect approved PRs (APPROVED_CI_FAIL), pack review/diffHunk/file:line context for coding agents, and locally acknowledge non-blocking maintainer notes. Use for open PR or MR triage, GitHub review follow-up, failing GitHub CI jobs, or GitHub contributor stats.
 ---
 
 # `gh-prloop` — Post-PR Follow-up Workflow
 
-Use `gh prloop` (or standalone `gh-prloop`) to inspect, triage, and diagnose open GitHub pull requests without pulling raw bot spam or full GitHub Actions logs into context.
+Use `gh prloop` (or standalone `gh-prloop`) to triage open GitHub PRs or GitLab merge requests (MRs) with bot noise filtered. For GitHub PRs, use the follow-up commands to inspect review feedback and diagnose failing checks.
 
 ## 1. Check Installation
 
@@ -27,17 +27,19 @@ brew install 751836594/tap/gh-prloop
 go install github.com/751836594/gh-prloop@latest
 ```
 
-Authentication automatically uses `GH_TOKEN`, `GITHUB_TOKEN`, or the active `gh auth token` session. Never print or log token values.
+GitHub authentication uses `GH_TOKEN`, `GITHUB_TOKEN`, or the active `gh auth token` session. Never print or log token values.
 
 ## 2. Core Post-PR Playbook
 
-### Step A — Triage Open PRs (`inbox`)
+### Step A — Triage Open PRs and MRs (`inbox`)
 
-Start by triaging actionable PRs with full feedback previews:
+Start GitHub triage with full feedback previews.
 
 ```bash
 gh prloop inbox --verbose
 ```
+
+Pass `--platform github` on GitHub inbox commands when `defaultPlatform` is `gitlab` or `auto`.
 
 Use targeted flags when the user mentions a specific repo, bucket, has a large PR backlog (100+ open PRs), or wants structured output:
 
@@ -62,7 +64,20 @@ In `--role reviewer` mode (`review-requested:@me`), `gh prloop` reuses the same 
 
 Avoid running multiple uncached full-inbox fetches back-to-back on large queues: pass `--cache 60s` (or configure `"cacheTTL": "60s"` in `config.json`) when switching between `--bucket` / `--verbose` / post-`ack` views, and use `--repo owner/a,owner/b` to re-verify specific repositories after pushing.
 
-### Step B — Act According to Triage Bucket
+#### GitLab inbox
+
+```bash
+gh-prloop inbox --platform gitlab  # Merge requests you opened
+gh-prloop inbox --platform gitlab --role reviewer --repo group/subgroup/project
+```
+
+For a self-managed instance, set the API host in `config.json` first, for example `{"gitlabHost":"gitlab.example.com"}`. Set `defaultPlatform` to `gitlab` to open this inbox with `gh-prloop` and no arguments. Authentication uses `GITLAB_TOKEN` first, then `glab` login credentials for the configured host. Keep tokens out of `config.json`.
+
+Use the inbox filters, sorting, grouping, and English or Chinese output. `--format md` exports Markdown. `--json` returns an array whose entries include `"platform": "gitlab"` and a `pr` field. Report MRs using `group/subgroup/project!123` and their GitLab links.
+
+GitLab inbox bypasses GitHub's local state files and runs with implicit `--no-acks`. It ignores `cacheTTL` and returns an error for explicit `--cache` or `--changes`. End the GitLab workflow after reporting inbox results. Keep `ack`, `watch`, `ci`, `stats`, `doctor`, `pack`, and follow-up with `gh pr` or `gh api` scoped to GitHub PRs.
+
+### Step B — Act on GitHub PRs by Triage Bucket
 
 1. **`ACTION_REQUIRED` (unaddressed human feedback)**
    - Pull clean, bot-filtered review context including inline `diffHunk` snippets, automatically extracted `file:line` comment anchors, and CI diagnostics:
@@ -141,6 +156,10 @@ Persistent defaults can be configured in `~/.config/gh-prloop/config.json` (or `
 }
 ```
 
+- `defaultPlatform` selects `github` (default), `gitlab`, or `auto` for `inbox`. An explicit `--platform` takes precedence. Only `auto` checks Git fetch remotes. If no remote matches or matches conflict, pass `--platform github` or `--platform gitlab`.
+- `gitlabHost` sets the GitLab API host as `host[:port]` without a scheme. It defaults to `gitlab.com`. GitLab API requests always use this host.
+- `gitlabRemoteHosts` is an optional string array of remote host aliases recognized by `auto`, for example `["gitlab-mirror.example.com"]`.
+
 Pass `--lang zh` (or `en` / `auto`) on any command, or set `GH_PRLOOP_LANG` / `"lang"` in `config.json`, when the user prefers localized Chinese or English terminal output (`--json` and `pack` remain canonical). Pass `--no-color` (or set `NO_COLOR=1`) to force plain uncolored text.
 
 ## 3. Safety Rules
@@ -148,5 +167,5 @@ Pass `--lang zh` (or `en` / `auto`) on any command, or set `GH_PRLOOP_LANG` / `"
 - `gh prloop` commands are read-only by default on GitHub; only `gh prloop ci --rerun-flakes` (without `--dry-run`) performs a GitHub Actions job re-run write action and must only be invoked with explicit user approval. Local files under `~/.config/gh-prloop/` are written only on opt-in (`state.json` via `ack`, `inbox-cache.json` via `--cache`/`cacheTTL`, and `snapshot.json` via `--changes`).
 - Never push commits, force-push, close PRs, merge PRs, or post GitHub comments without explicit user approval.
 - Before committing in any fresh or temporary clone of a PR repository, inspect the PR's existing commit author (`git log -1 --format='%an <%ae>'`) and set repo-local `user.name` / `user.email` to match so personal or corporate global Git emails are never accidentally leaked into public open-source PRs.
-- Never print, echo, or serialize GitHub tokens or `Authorization` headers.
-- Always run `gh prloop ci` before touching any `APPROVED_CI_FAIL` pull request.
+- Never print, echo, or serialize GitHub or GitLab tokens or authentication headers.
+- Always run `gh prloop ci` before touching any `APPROVED_CI_FAIL` GitHub pull request.

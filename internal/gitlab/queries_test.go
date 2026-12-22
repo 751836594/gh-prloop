@@ -139,7 +139,8 @@ func TestGetMergeRequest(t *testing.T) {
 	})
 	viewer, pr, err := client.GetMergeRequest(context.Background(), MRRef{Project: "g/sub/p", IID: 12})
 	want := review.Change{
-		Repo: "g/sub/p", Number: 12, Title: "Change", Body: "Details", Author: "me",
+		Platform: review.GitLab,
+		Repo:     "g/sub/p", Number: 12, Title: "Change", Body: "Details", Author: "me",
 		URL: "https://example.org/g/sub/p/-/merge_requests/12", State: "OPEN", IsDraft: true,
 		HeadRepo: "me/fork", HeadRef: "topic", BaseRef: "main", HeadSHA: "abc",
 		HeadCommitAuthor: "dev", HeadCommitTitle: "Fix", HeadCommitDate: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
@@ -221,5 +222,24 @@ func TestInvalidProjectFilter(t *testing.T) {
 	client := graphClient(t, 0, func(graphQLRequest) string { return "" })
 	if _, _, err := client.ListOpenPRs(context.Background(), "g/p,group/../p", 0, nil); err == nil {
 		t.Fatal("expected invalid project filter to be rejected before querying")
+	}
+}
+
+func TestInboxProjectStars(t *testing.T) {
+	for _, stars := range []bool{false, true} {
+		client := graphClient(t, 1, func(req graphQLRequest) string {
+			if req.Variables["stars"] != stars || !strings.Contains(req.Query, "starCount @include(if: $stars)") {
+				t.Errorf("unexpected star selection: %v", req.Variables)
+			}
+			if stars {
+				return inboxPage(`{"iid":"1","targetProject":{"fullPath":"g/p","starCount":125}}`, "")
+			}
+			return inboxPage(`{"iid":"1","targetProject":{"fullPath":"g/p"}}`, "")
+		})
+		client.IncludeStars = stars
+		_, changes, err := client.ListOpenPRs(context.Background(), "", 0, nil)
+		if err != nil || len(changes) != 1 || changes[0].Platform != review.GitLab || (changes[0].RepoStars == 125) != stars {
+			t.Fatalf("stars=%v, changes=%+v, err=%v", stars, changes, err)
+		}
 	}
 }

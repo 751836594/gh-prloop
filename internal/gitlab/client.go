@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	defaultHost      = "gitlab.com"
+	// DefaultHost is used when no self-managed instance is configured.
+	DefaultHost      = "gitlab.com"
 	maxResponseBytes = 16 << 20
 	requestTimeout   = 30 * time.Second
 )
@@ -24,16 +25,17 @@ var errQueryComplexity = errors.New("GitLab GraphQL query exceeds the complexity
 
 // Client reads the GitLab API on a single configured host over HTTPS.
 type Client struct {
-	httpClient *http.Client
-	baseURL    string
-	token      string
+	IncludeStars bool // Only fetch project stars when sorting the inbox by popularity.
+	httpClient   *http.Client
+	baseURL      string
+	token        string
 }
 
 // NewClient resolves credentials once for the configured host or host:port.
 // An empty host selects gitlab.com.
 func NewClient(ctx context.Context, host string) (*Client, error) {
 	if host == "" {
-		host = defaultHost
+		host = DefaultHost
 	}
 	baseURL := "https://" + host
 	u, err := url.Parse(baseURL)

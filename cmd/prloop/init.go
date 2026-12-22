@@ -2,6 +2,7 @@ package prloop
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -116,48 +117,22 @@ func (a *app) isInteractiveInput() bool {
 }
 
 func (a *app) buildInitConfig(reader *bufio.Reader, interactive bool, langFlag string, existing config.Config, tr i18n.Bundle) (config.Config, error) {
-	defaultLang := strings.TrimSpace(langFlag)
-	if defaultLang == "" {
-		defaultLang = existing.Lang
+	existing.Lang = cmp.Or(strings.TrimSpace(langFlag), existing.Lang, "auto")
+	existing.CacheTTL = cmp.Or(existing.CacheTTL, defaultInitCacheTTL)
+	if existing.MaxDiffLines == nil {
+		maxDiff := defaultInitMaxDiffLines
+		existing.MaxDiffLines = &maxDiff
 	}
-	if defaultLang == "" {
-		defaultLang = "auto"
-	}
-	defaultTTL := existing.CacheTTL
-	if defaultTTL == "" {
-		defaultTTL = defaultInitCacheTTL
-	}
-	defaultMaxDiff := defaultInitMaxDiffLines
-	if existing.MaxDiffLines != nil {
-		defaultMaxDiff = *existing.MaxDiffLines
-	}
-
 	if !interactive {
-		maxDiff := defaultMaxDiff
-		return config.Config{
-			Lang:          defaultLang,
-			CacheTTL:      defaultTTL,
-			ExcludeDrafts: existing.ExcludeDrafts,
-			MaxDiffLines:  &maxDiff,
-			IgnoreBots:    existing.IgnoreBots,
-			IgnoreRepos:   existing.IgnoreRepos,
-		}, nil
+		return existing, nil
 	}
-
-	return a.collectInteractiveInitConfig(reader, defaultLang, defaultTTL, existing.ExcludeDrafts, defaultMaxDiff, existing.IgnoreBots, existing.IgnoreRepos, tr)
+	return a.collectInteractiveInitConfig(reader, existing, tr)
 }
 
-func (a *app) collectInteractiveInitConfig(
-	reader *bufio.Reader,
-	defaultLang, defaultTTL string,
-	defaultExcludeDrafts bool,
-	defaultMaxDiff int,
-	defaultBots, defaultRepos []string,
-	tr i18n.Bundle,
-) (config.Config, error) {
+func (a *app) collectInteractiveInitConfig(reader *bufio.Reader, cfg config.Config, tr i18n.Bundle) (config.Config, error) {
 	p := tr.InitPrompts()
 
-	langVal, err := a.promptLine(reader, p.Lang, defaultLang)
+	langVal, err := a.promptLine(reader, p.Lang, cfg.Lang)
 	if err != nil {
 		return config.Config{}, err
 	}
@@ -165,7 +140,7 @@ func (a *app) collectInteractiveInitConfig(
 		return config.Config{}, err
 	}
 
-	ttlVal, err := a.promptLine(reader, p.CacheTTL, defaultTTL)
+	ttlVal, err := a.promptLine(reader, p.CacheTTL, cfg.CacheTTL)
 	if err != nil {
 		return config.Config{}, err
 	}
@@ -174,12 +149,12 @@ func (a *app) collectInteractiveInitConfig(
 		return config.Config{}, err
 	}
 
-	excludeDrafts, err := a.promptBool(reader, p.ExcludeDrafts, defaultExcludeDrafts)
+	excludeDrafts, err := a.promptBool(reader, p.ExcludeDrafts, cfg.ExcludeDrafts)
 	if err != nil {
 		return config.Config{}, err
 	}
 
-	maxDiffRaw, err := a.promptLine(reader, p.MaxDiffLines, strconv.Itoa(defaultMaxDiff))
+	maxDiffRaw, err := a.promptLine(reader, p.MaxDiffLines, strconv.Itoa(*cfg.MaxDiffLines))
 	if err != nil {
 		return config.Config{}, err
 	}
@@ -188,23 +163,22 @@ func (a *app) collectInteractiveInitConfig(
 		return config.Config{}, fmt.Errorf("invalid maxDiffLines %q (expected non-negative integer)", maxDiffRaw)
 	}
 
-	botsRaw, err := a.promptLine(reader, p.IgnoreBots, strings.Join(defaultBots, ", "))
+	botsRaw, err := a.promptLine(reader, p.IgnoreBots, strings.Join(cfg.IgnoreBots, ", "))
 	if err != nil {
 		return config.Config{}, err
 	}
-	reposRaw, err := a.promptLine(reader, p.IgnoreRepos, strings.Join(defaultRepos, ", "))
+	reposRaw, err := a.promptLine(reader, p.IgnoreRepos, strings.Join(cfg.IgnoreRepos, ", "))
 	if err != nil {
 		return config.Config{}, err
 	}
 
-	return config.Config{
-		Lang:          langVal,
-		CacheTTL:      ttlVal,
-		ExcludeDrafts: excludeDrafts,
-		MaxDiffLines:  &maxDiff,
-		IgnoreBots:    splitCSV(botsRaw),
-		IgnoreRepos:   splitCSV(reposRaw),
-	}, nil
+	cfg.Lang = langVal
+	cfg.CacheTTL = ttlVal
+	cfg.ExcludeDrafts = excludeDrafts
+	cfg.MaxDiffLines = &maxDiff
+	cfg.IgnoreBots = splitCSV(botsRaw)
+	cfg.IgnoreRepos = splitCSV(reposRaw)
+	return cfg, nil
 }
 
 func normalizeInitTTL(raw string) (string, error) {

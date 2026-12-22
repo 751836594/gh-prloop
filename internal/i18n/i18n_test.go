@@ -220,10 +220,74 @@ func TestSubcommandHelpSpecs(t *testing.T) {
 			if !ok || !strings.Contains(txt, "gh prloop "+spec.Name) {
 				t.Errorf("SubcommandHelp(%q) missing header (ok=%v)", spec.Name, ok)
 			}
+			if spec.Name == "inbox" {
+				for _, want := range []string{"--platform <github|gitlab|auto>", "gh prloop --platform gitlab", "inbox --platform gitlab --role reviewer", "inbox --platform github --changes"} {
+					if !strings.Contains(txt, want) {
+						t.Errorf("%s inbox help missing %q", b.Lang, want)
+					}
+				}
+			}
 		}
 		if _, ok := b.SubcommandHelp("nonexistent"); ok {
 			t.Error("expected SubcommandHelp(nonexistent) to return false")
 		}
+	}
+}
+
+func TestGitLabInboxCopy(t *testing.T) {
+	en := Bundle{Lang: LangEN, GitLab: true}
+	zh := Bundle{Lang: LangZH, GitLab: true}
+	gh := For(LangEN)
+	author, reviewer := triage.RoleAuthor, triage.RoleReviewer
+	for _, tc := range []struct{ name, got, want string }{
+		{"author title", en.InboxTitle(author), "gh-prloop inbox · GitLab"},
+		{"reviewer title", zh.InboxTitle(reviewer), "gh-prloop inbox · GitLab · 审稿视图"},
+		{"author Markdown", en.InboxMarkdownTitle(author, "PR_user"), "GitLab MR Status Summary (@PR_user)"},
+		{"reviewer Markdown", zh.InboxMarkdownTitle(reviewer, "PR_user"), "待评审 GitLab MR 摘要（@PR_user）"},
+		{"singular count", en.OpenPRsCount(1), "1 open MR"},
+		{"plural count", en.OpenPRsCount(2), "2 open MRs"},
+		{"Chinese count", zh.OpenPRsCount(0), "0 个 Open MR"},
+		{"loading author", en.FetchingStatusForRole(author, 0), "Fetching open MRs..."},
+		{"loading reviewer", zh.FetchingStatusForRole(reviewer, 2), "正在拉取待评审 MR... 已加载 2 个"},
+		{"empty author", en.InboxEmptyMessageForRole(author, 0, false), "No open merge requests found."},
+		{"empty reviewer", en.InboxEmptyMessageForRole(reviewer, 0, false), "No open merge requests are currently requesting your review."},
+		{"empty filtered", zh.InboxEmptyMessageForRole(reviewer, 3, true), "没有符合当前筛选条件的 MR。"},
+		{"empty actionable", en.InboxEmptyMessageForRole(author, 3, false), "Inbox zero! No MRs require immediate action."},
+		{"hidden footer", en.InboxHiddenFooter(2, 0), "2 open MRs hidden · rerun with `--platform gitlab --all` to view all"},
+		{"show all tip", zh.InboxEmptyTip(3, 0, false, false), "重新运行时使用 `--platform gitlab --all` 查看全部 MR。"},
+		{"no tip with all", zh.InboxEmptyTip(3, 0, true, false), ""},
+		{"GitHub default title", gh.InboxMarkdownTitle(reviewer, "PR_user"), "PR Review Queue (@PR_user)"},
+		{"GitHub default count", gh.OpenPRsCount(1), "1 open PR"},
+		{"GitHub default tip", gh.InboxEmptyTip(3, 0, false, false), "Tip: run `gh prloop inbox --all` to view approved and waiting PRs."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.got != tc.want {
+				t.Errorf("got %q, want %q", tc.got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGitLabInboxBucketCopy(t *testing.T) {
+	en := Bundle{Lang: LangEN, GitLab: true}
+	zh := Bundle{Lang: LangZH, GitLab: true}
+	reviewer := triage.RoleReviewer
+	approvedTitle, approvedSub := en.BucketHeading(triage.BucketApproved)
+	failedTitle, failedSub := zh.BucketHeadingForRole(reviewer, triage.BucketApprovedCIFail)
+	failed := triage.TriagedPR{Bucket: triage.BucketApprovedCIFail, Reason: "approved by you with a failed pipeline"}
+	conflict := triage.TriagedPR{Bucket: triage.BucketConflicting, PR: github.PullRequest{BaseRef: "release/PR"}}
+	for _, tc := range []struct{ name, got, want string }{
+		{"author approved heading", approvedTitle + " · " + approvedSub, "APPROVED · approval requirements met"},
+		{"reviewer failed heading", failedTitle + " · " + failedSub, "你已审批但 CI 失败 · 在 GitLab 查看失败的流水线"},
+		{"English failed reason", en.FormatTriageReasonForRole(reviewer, failed), failed.Reason},
+		{"Chinese failed reason", zh.FormatTriageReasonForRole(reviewer, failed), "已记录你的审批，但当前提交的流水线失败"},
+		{"conflict reason", zh.FormatTriageReasonForRole(reviewer, conflict), "与目标分支 release/PR 存在合并冲突（需作者处理）"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.got != tc.want {
+				t.Errorf("got %q, want %q", tc.got, tc.want)
+			}
+		})
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/review"
 )
 
 func TestParseRole(t *testing.T) {
@@ -121,4 +122,108 @@ func TestClassifyReviewer(t *testing.T) {
 			t.Fatalf("unexpected sorted reviewer triage: %+v", triaged)
 		}
 	})
+}
+
+func TestClassifyGitLabReviewerFollowUp(t *testing.T) {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	reviewer := &review.Author{Login: "dev"}
+	requested := []review.Review{{Author: reviewer, State: "CHANGES_REQUESTED", SubmittedAt: at}}
+	undated := []review.Review{{Author: reviewer, State: "CHANGES_REQUESTED"}}
+	const waiting = "waiting for @alice to respond to your review"
+	for _, tc := range []struct {
+		name, commitAuthor, commentAuthor string
+		reviews                           []review.Review
+		bucket                            Bucket
+		reason                            string
+	}{
+		{"initial review", "", "", nil, BucketActionRequired, "initial review requested by @alice"},
+		{"undated change request", "alice", "alice", undated, BucketAwaitingReReview, waiting},
+		{"new author commit", "alice", "", requested, BucketActionRequired, "@alice pushed updates after your review"},
+		{"unknown commit author", "", "", requested, BucketAwaitingReReview, waiting},
+		{"third-party activity", "bob", "bob", requested, BucketAwaitingReReview, waiting},
+		{"new author comment", "", "alice", requested, BucketActionRequired, "@alice replied after your review"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mr := review.Change{
+				Platform: review.GitLab, Author: "alice", CIState: "SUCCESS", Reviews: tc.reviews,
+				HeadCommitAuthor: tc.commitAuthor, HeadCommitDate: at.Add(time.Hour),
+			}
+			if tc.commentAuthor != "" {
+				mr.Comments = []review.Comment{{Author: &review.Author{Login: tc.commentAuthor}, CreatedAt: at.Add(time.Hour)}}
+			}
+			got := ClassifyReviewer(mr, reviewer.Login, nil)
+			if got.Bucket != tc.bucket || got.Reason != tc.reason {
+				t.Fatalf("got %s (%q), want %s (%q)", got.Bucket, got.Reason, tc.bucket, tc.reason)
+			}
+		})
+	}
+}
+
+func TestClassifyGitLabReviewerDiscussions(t *testing.T) {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	author := &review.Author{Login: "alice"}
+	reviewer := &review.Author{Login: "dev"}
+	mr := review.Change{
+		Platform: review.GitLab, Author: author.Login,
+		Reviews: []review.Review{{Author: reviewer, State: "CHANGES_REQUESTED"}},
+		ReviewThreads: []review.Thread{
+			{Path: "one.go", Comments: []review.Comment{
+				{DatabaseID: 1, Author: author, CreatedAt: at.Add(time.Minute)},
+				{DatabaseID: 2, Author: reviewer, CreatedAt: at.Add(time.Hour)},
+			}},
+			{Path: "other.go", Comments: []review.Comment{
+				{DatabaseID: 3, Author: reviewer, CreatedAt: at},
+				{DatabaseID: 4, Author: author, CreatedAt: at.Add(time.Minute)},
+			}},
+			{IsResolved: true, Comments: []review.Comment{
+				{DatabaseID: 5, Author: reviewer, CreatedAt: at},
+				{DatabaseID: 6, Author: author, CreatedAt: at.Add(2 * time.Hour)},
+			}},
+		},
+	}
+	got := ClassifyReviewer(mr, reviewer.Login, nil)
+	if got.Bucket != BucketActionRequired || got.Reason != "@alice replied after your review" {
+		t.Fatalf("got %s (%q), want action for the reply in the other discussion", got.Bucket, got.Reason)
+	}
+	if pending := got.UnaddressedFeedback; len(pending) != 1 || pending[0].ID != 4 {
+		t.Fatalf("feedback = %+v, want only the reply in the other discussion", pending)
+	}
+	mr.ReviewDecision = "APPROVED"
+	mr.Reviews = []review.Review{{Author: reviewer, State: "APPROVED", SubmittedAt: at.Add(time.Hour)}}
+	got = ClassifyReviewer(mr, reviewer.Login, nil)
+	if got.Bucket != BucketApproved || len(got.UnaddressedFeedback) != 0 {
+		t.Fatalf("approval after reply gave %s (%q), feedback %+v", got.Bucket, got.Reason, got.UnaddressedFeedback)
+	}
+}
+
+func TestClassifyGitLabReviewerApproval(t *testing.T) {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, decision, ciState string
+		draft, newCommit        bool
+		bucket                  Bucket
+		reason                  string
+	}{
+		{"draft", "REVIEW_REQUIRED", "SUCCESS", true, false, BucketWaitingReview, "draft MR by @alice"},
+		{"remaining approvals", "REVIEW_REQUIRED", "SUCCESS", false, false, BucketApproved, "approved by you, waiting for remaining approvals"},
+		{"changes still requested", "CHANGES_REQUESTED", "SUCCESS", false, false, BucketApproved, "approved by you, changes requested on this MR"},
+		{"pending pipeline", "APPROVED", "PENDING", false, false, BucketApproved, "approved by you, waiting for pipeline"},
+		{"failed pipeline", "APPROVED", "FAILURE", false, false, BucketApprovedCIFail, "approved by you with a failed pipeline"},
+		{"ready to merge", "APPROVED", "SUCCESS", false, false, BucketApproved, "approved by you and ready to merge"},
+		{"author update after approval", "APPROVED", "SUCCESS", false, true, BucketActionRequired, "@alice pushed updates after your review"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mr := review.Change{
+				Platform: review.GitLab, Author: "alice", IsDraft: tc.draft, Mergeable: "MERGEABLE", CIState: tc.ciState, ReviewDecision: tc.decision,
+				Reviews: []review.Review{{Author: &review.Author{Login: "dev"}, State: "APPROVED", SubmittedAt: at}},
+			}
+			if tc.newCommit {
+				mr.HeadCommitAuthor, mr.HeadCommitDate = "alice", at.Add(time.Hour)
+			}
+			got := ClassifyReviewer(mr, "dev", nil)
+			if got.Bucket != tc.bucket || got.Reason != tc.reason || got.EffectiveReview != tc.decision {
+				t.Fatalf("got %s (%q), review %s, want %s (%q), review %s", got.Bucket, got.Reason, got.EffectiveReview, tc.bucket, tc.reason, tc.decision)
+			}
+		})
+	}
 }

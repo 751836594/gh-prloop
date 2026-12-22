@@ -35,14 +35,17 @@ type reviewer struct {
 }
 
 type mergeRequest struct {
-	ID                  string
-	IID                 int `json:"iid,string"`
-	Title, Description  string
-	WebURL, State       string
-	Draft               bool
-	UpdatedAt           time.Time
-	Author              user
-	TargetProject       struct{ FullPath string }
+	ID                 string
+	IID                int `json:"iid,string"`
+	Title, Description string
+	WebURL, State      string
+	Draft              bool
+	UpdatedAt          time.Time
+	Author             user
+	TargetProject      struct {
+		FullPath  string
+		StarCount int
+	}
 	SourceProject       struct{ FullPath string }
 	SourceBranch        string
 	TargetBranch        string
@@ -84,7 +87,8 @@ type note struct {
 
 func (mr *mergeRequest) toChange() (review.Change, error) {
 	pr := review.Change{
-		Repo: mr.TargetProject.FullPath, Number: mr.IID, State: strings.ToUpper(mr.State),
+		Platform: review.GitLab,
+		Repo:     mr.TargetProject.FullPath, RepoStars: mr.TargetProject.StarCount, Number: mr.IID, State: strings.ToUpper(mr.State),
 		Title: mr.Title, Body: mr.Description, URL: mr.WebURL, Author: mr.Author.Username,
 		BaseRef: mr.TargetBranch, HeadRef: mr.SourceBranch, HeadRepo: mr.SourceProject.FullPath,
 		HeadSHA: mr.DiffHeadSHA, IsDraft: mr.Draft, UpdatedAt: mr.UpdatedAt,

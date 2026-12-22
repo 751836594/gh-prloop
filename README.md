@@ -38,7 +38,7 @@ brew install 751836594/tap/gh-prloop
 go install github.com/751836594/gh-prloop@latest
 ```
 
-Authentication uses `GH_TOKEN`, `GITHUB_TOKEN`, or automatically falls back to your active `gh auth token` session.
+GitHub authentication uses `GH_TOKEN`, `GITHUB_TOKEN`, or automatically falls back to your active `gh auth token` session.
 
 ---
 
@@ -99,6 +99,19 @@ Buckets:
 - `APPROVED` — Approved and green; waiting for merge
 - `AWAITING_RE_REVIEW` — Maintainer left feedback, and you already pushed a newer commit or replied
 - `WAITING_REVIEW` — Clean, mergeable, waiting for initial review
+
+#### GitLab merge requests
+
+```bash
+gh-prloop inbox --platform gitlab  # Merge requests you opened
+gh-prloop inbox --platform gitlab --role reviewer --repo group/subgroup/project
+```
+
+For a self-managed instance, set the API host in `config.json` first, for example `{"gitlabHost":"gitlab.example.com"}`. Set `defaultPlatform` to `gitlab` to open the GitLab inbox when running `gh-prloop` with no arguments. Authentication uses `GITLAB_TOKEN` first, then `glab` login credentials for the configured host. Keep tokens out of `config.json`.
+
+Merge requests appear as `group/subgroup/project!123`. The same filters, sorting, grouping, and language options apply. Use `--format md` for Markdown or `--json` for an array whose entries include `"platform": "gitlab"` and a `pr` field.
+
+The GitLab inbox bypasses GitHub's local state files and runs with implicit `--no-acks`. It ignores `cacheTTL` and returns an error if you pass `--cache` or `--changes`. The `ack`, `watch`, `ci`, `stats`, `doctor`, and `pack` commands are GitHub-only.
 
 ### 2. Diagnose failing CI jobs (flake vs. PR regression)
 ```bash
@@ -176,7 +189,7 @@ gh prloop ci --help --lang zh
 gh prloop help pack --lang zh
 ```
 
-Run `gh prloop <command> --help` to see all flags (`--lang`, `--role`, `--group-by`, `--sort`, `--stale`, `--exclude-repo`, `--format`, `--raw`, `--copy`, `--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--anchors=false`, `--file`, `--max-diff-lines`, `--rerun-flakes`, `--all-flakes`, `--dry-run`, `--note`, `--until`, `--yes`, `--force`, `--interval`, `--count`, `--notify`, etc.).
+Run `gh prloop <command> --help` to see all flags (`--lang`, `--platform`, `--role`, `--group-by`, `--sort`, `--stale`, `--exclude-repo`, `--format`, `--raw`, `--copy`, `--no-color`, `--verbose`, `--changes`, `--no-acks`, `--no-drafts`, `--bucket`, `--cache`, `--include-bots`, `--ignore-bots`, `--ci=false`, `--anchors=false`, `--file`, `--max-diff-lines`, `--rerun-flakes`, `--all-flakes`, `--dry-run`, `--note`, `--until`, `--yes`, `--force`, `--interval`, `--count`, `--notify`, etc.).
 
 ### Language selection (`en` / `zh` / `auto`)
 Switch terminal output between English (default) and Simplified Chinese using `--lang`, the `GH_PRLOOP_LANG` environment variable, or `"lang"` in `config.json` (priority: `--lang` > `GH_PRLOOP_LANG` > `config.json` > `en`):
@@ -198,6 +211,10 @@ Set persistent defaults (overridden by CLI flags and configurable via `GH_PRLOOP
   "lang": "en"
 }
 ```
+
+- `defaultPlatform` selects `github` (default), `gitlab`, or `auto` for `inbox`. An explicit `--platform` takes precedence. Only `auto` checks Git fetch remotes. If no remote matches or matches conflict, pass `--platform github` or `--platform gitlab`.
+- `gitlabHost` sets the GitLab API host as `host[:port]` without a scheme. It defaults to `gitlab.com`. GitLab API requests always use this host.
+- `gitlabRemoteHosts` is an optional string array of remote host aliases recognized by `auto`, for example `["gitlab-mirror.example.com"]`.
 
 ---
 

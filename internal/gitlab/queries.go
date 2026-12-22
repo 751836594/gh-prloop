@@ -29,7 +29,7 @@ const (
 }`
 	mrFields = `
   id iid title webUrl state draft updatedAt author { username }
-  targetProject { fullPath } sourceProject { fullPath } sourceBranch targetBranch
+  sourceProject { fullPath } sourceBranch targetBranch
   diffHeadSha commits(first: 1) { nodes { sha title committedDate author { username } } }
   conflicts detailedMergeStatus headPipeline { sha status }
   approved approvedBy(first: 20) ` + approverFields + `
@@ -40,7 +40,7 @@ const (
   currentUser { username }
   project(fullPath: $project) {
     mergeRequest(iid: $iid) {
-      description diffStats { path additions deletions }
+      targetProject { fullPath } description diffStats { path additions deletions }
       ` + mrFields + `
     }
   }
@@ -48,12 +48,15 @@ const (
 )
 
 func inboxQuery(field string) string {
-	return `query Inbox($first: Int!, $after: String, $project: String) {
+	return `query Inbox($first: Int!, $after: String, $project: String, $stars: Boolean!) {
   currentUser {
     username
     requests: ` + field + `(state: opened, sort: UPDATED_DESC, projectPath: $project, first: $first, after: $after) {
       ` + pageFields + `
-      nodes { ` + mrFields + ` }
+      nodes {
+        targetProject { fullPath starCount @include(if: $stars) }
+        ` + mrFields + `
+      }
     }
   }
 }`
@@ -97,7 +100,7 @@ func (c *Client) list(ctx context.Context, field, filter string, limit int, prog
 	if err != nil {
 		return "", nil, err
 	}
-	vars := make(map[string]any)
+	vars := map[string]any{"stars": c.IncludeStars}
 	// GitLab accepts one projectPath. For several, preserve global order and limit after filtering.
 	if len(projects) == 1 {
 		for path := range projects {

@@ -52,7 +52,7 @@ func parseMRURL(input, host string, aliases []string) (MRRef, error) {
 
 func matchesMRHost(actual, host string, aliases []string) bool {
 	if host == "" {
-		host = defaultHost
+		host = DefaultHost
 	}
 	if strings.EqualFold(actual, host) {
 		return true

@@ -71,14 +71,16 @@ func ClassifyReviewerWithAckInfo(pr review.Change, reviewerLogin string, filter 
 		filter = NewBotFilter(false, nil)
 	}
 
-	tl, selfApproved := collectReviewerTimeline(pr, reviewerLogin, filter)
-	hasReviewed := !tl.lastSelf.IsZero()
+	tl := collectTimeline(pr, reviewerLogin, filter, RoleReviewer)
+	selfReview := latestReviewerDecision(pr.Reviews, reviewerLogin)
+	selfApproved := selfReview == "APPROVED"
+	hasReviewed := !tl.lastSelf.IsZero() || (pr.Platform == review.GitLab && selfReview != "")
 	ackedLocally := !ack.At.IsZero() && ack.At.After(tl.lastSelf)
 	if !ack.At.IsZero() {
 		tl.bumpSelf(ack.At)
 	}
 
-	unaddressed := filterUnaddressed(tl, false, time.Time{})
+	unaddressed := tl.unaddressed(&pr, RoleReviewer, tl.lastSelf)
 	authorUpdated := hasAuthorCommitAfter(pr, reviewerLogin, tl.lastSelf)
 	failing := FailingCheckNames(pr.Checks)
 	ciFailed := isCIFailed(pr, failing)
@@ -86,51 +88,46 @@ func ClassifyReviewerWithAckInfo(pr review.Change, reviewerLogin string, filter 
 
 	res := TriagedPR{
 		PR:                  pr,
+		Platform:            pr.Platform,
 		EffectiveReview:     effectiveReviewStatus(pr.ReviewDecision, selfApproved),
 		UnaddressedFeedback: unaddressed,
 		FailingChecks:       failing,
 		LastSelfActionAt:    tl.lastSelf,
 	}
-	if len(tl.allHumans) > 0 {
-		last := tl.allHumans[len(tl.allHumans)-1]
-		t := last.Time
-		res.LastHumanAt = &t
-		res.LastHumanBy = last.Author
-	}
+	res.setLastHuman(tl.allHumans)
 
+	if pr.Platform == review.GitLab && (authorUpdated || len(unaddressed) > 0) {
+		// GitLab may retain the prior approval after a new author update.
+		selfApproved = false
+	}
 	res.Bucket, res.Reason = decideReviewerBucket(pr, selfApproved, hasReviewed, ackedLocally, authorUpdated, ciFailed, ciAcked, unaddressed, failing)
 	res.CIAckedLocally = ciAcked && (res.Bucket == BucketApproved || res.Bucket == BucketAwaitingReReview)
 	res.AckedLocally = (ackedLocally && res.Bucket == BucketAwaitingReReview) || res.CIAckedLocally
 	return res
 }
 
-func collectReviewerTimeline(pr review.Change, reviewerLogin string, filter *BotFilter) (tl prTimeline, selfApproved bool) {
-	collectCommentEvents(&tl, pr.Comments, reviewerLogin, filter)
-	collectReviewEvents(&tl, pr.Reviews, reviewerLogin, filter)
-	collectThreadEvents(&tl, pr.ReviewThreads, reviewerLogin, filter)
-
-	var lastSelfReview time.Time
-	for _, r := range pr.Reviews {
+func latestReviewerDecision(reviews []review.Review, reviewerLogin string) string {
+	var latest reviewerDecision
+	for _, r := range reviews {
 		if !isSameUser(r.Author, reviewerLogin) {
 			continue
 		}
 		if r.State != "APPROVED" && r.State != "CHANGES_REQUESTED" && r.State != "DISMISSED" {
 			continue
 		}
-		if !r.SubmittedAt.Before(lastSelfReview) {
-			lastSelfReview = r.SubmittedAt
-			selfApproved = r.State == "APPROVED"
+		if !r.SubmittedAt.Before(latest.at) {
+			latest = reviewerDecision{state: r.State, at: r.SubmittedAt}
 		}
 	}
-
-	sort.Slice(tl.allHumans, func(i, j int) bool { return tl.allHumans[i].Time.Before(tl.allHumans[j].Time) })
-	sort.Slice(tl.actionable, func(i, j int) bool { return tl.actionable[i].Time.Before(tl.actionable[j].Time) })
-	return tl, selfApproved
+	return latest.state
 }
 
 func hasAuthorCommitAfter(pr review.Change, reviewerLogin string, cutoff time.Time) bool {
 	if cutoff.IsZero() {
 		return false
+	}
+	if pr.Platform == review.GitLab {
+		return lastSelfCommitDate(pr, pr.Author).After(cutoff)
 	}
 	if len(pr.RecentCommits) > 0 {
 		for _, c := range pr.RecentCommits {
@@ -160,23 +157,34 @@ func decideReviewerBucket(
 
 	switch {
 	case pr.IsDraft:
+		if pr.Platform == review.GitLab {
+			return BucketWaitingReview, fmt.Sprintf("draft MR by @%s", author)
+		}
 		return BucketWaitingReview, fmt.Sprintf("draft PR by @%s", author)
-	case selfApproved && effectiveCIFailed:
-		return BucketApprovedCIFail, fmt.Sprintf("approved by you, but %d CI check(s) failing%s", max(1, len(failing)), formatFailingChecks(failing))
-	case selfApproved && ciAcked:
-		return BucketApproved, "approved by you; known CI flake acknowledged locally"
 	case selfApproved:
-		return BucketApproved, "approved by you; ready to merge"
+		if effectiveCIFailed {
+			return failedCIBucket(pr.Platform, true, RoleReviewer, failing)
+		}
+		if ciAcked {
+			return BucketApproved, "approved by you; known CI flake acknowledged locally"
+		}
+		return BucketApproved, approvalReason(&pr, RoleReviewer)
 	case pr.Mergeable == "CONFLICTING":
+		if pr.Platform == review.GitLab {
+			return BucketConflicting, fmt.Sprintf("merge conflicts against %s (author needs to resolve)", pr.BaseRef)
+		}
 		return BucketConflicting, fmt.Sprintf("merge conflicts against %s (author needs to rebase)", pr.BaseRef)
 	case effectiveCIFailed:
-		return BucketCIFailed, fmt.Sprintf("%d CI check(s) failing%s", max(1, len(failing)), formatFailingChecks(failing))
+		return failedCIBucket(pr.Platform, false, RoleReviewer, failing)
 	case !hasReviewed && !ackedLocally:
 		return BucketActionRequired, fmt.Sprintf("initial review requested by @%s", author)
 	case authorUpdated:
 		return BucketActionRequired, fmt.Sprintf("@%s pushed updates after your review", author)
 	case len(unaddressed) > 0:
 		latest := unaddressed[len(unaddressed)-1]
+		if pr.Platform == review.GitLab {
+			return BucketActionRequired, fmt.Sprintf("@%s replied after your review", latest.Author)
+		}
 		return BucketActionRequired, fmt.Sprintf("new %s from @%s after your review", latest.Kind, latest.Author)
 	case ciAcked:
 		return BucketAwaitingReReview, fmt.Sprintf("known CI flake acknowledged locally; waiting for @%s", author)
