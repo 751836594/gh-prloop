@@ -9,10 +9,12 @@ import (
 	"github.com/751836594/gh-prloop/internal/github"
 	"github.com/751836594/gh-prloop/internal/i18n"
 	"github.com/751836594/gh-prloop/internal/render"
+	"github.com/751836594/gh-prloop/internal/review"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
 type ciFailedReport struct {
+	Platform string                  `json:"platform,omitempty"`
 	TotalPRs int                     `json:"totalPRs"`
 	DryRun   bool                    `json:"dryRun,omitempty"`
 	Results  []ciPRResult            `json:"results"`
@@ -91,6 +93,9 @@ func (a *app) runCIFailed(ctx context.Context, cfg config.Config, opts ciOptions
 func (a *app) renderCIFailedEmpty(opts ciOptions, tr i18n.Bundle) int {
 	if opts.jsonOut {
 		rep := ciFailedReport{Results: []ciPRResult{}, Groups: []triage.CIFailureGroup{}}
+		if tr.GitLab {
+			rep.Platform = review.GitLab
+		}
 		if opts.rerunFlakes {
 			empty := []ciRerunResult{}
 			rep.DryRun = opts.dryRun
@@ -114,6 +119,9 @@ func (a *app) renderCIFailedOutput(
 	hasErr := hasBatchCIErrors(results) || hasRerunErrors(reruns)
 	if opts.jsonOut {
 		rep := ciFailedReport{TotalPRs: len(results), Results: results, Groups: groups}
+		if tr.GitLab {
+			rep.Platform = review.GitLab
+		}
 		if opts.rerunFlakes {
 			rep.DryRun = opts.dryRun
 			rep.Reruns = &reruns
@@ -164,9 +172,6 @@ func failingPRRefs(triaged []triage.TriagedPR, buckets map[triage.Bucket]struct{
 func buildCIGroups(results []ciPRResult) []triage.CIFailureGroup {
 	var entries []triage.CIFailureEntry
 	for _, r := range results {
-		if r.err != nil {
-			continue
-		}
 		for _, d := range r.Diagnoses {
 			entries = append(entries, triage.CIFailureEntry{
 				PR:        r.PR,
@@ -180,7 +185,7 @@ func buildCIGroups(results []ciPRResult) []triage.CIFailureGroup {
 
 func hasBatchCIErrors(results []ciPRResult) bool {
 	for _, r := range results {
-		if r.err != nil {
+		if r.Error != "" {
 			return true
 		}
 	}
@@ -189,8 +194,8 @@ func hasBatchCIErrors(results []ciPRResult) bool {
 
 func (a *app) logBatchCIErrors(results []ciPRResult) {
 	for _, r := range results {
-		if r.err != nil {
-			a.errf("error fetching %s: %v\n", r.Ref, r.err)
+		if r.Error != "" {
+			a.errf("error fetching %s: %s\n", r.PR, r.Error)
 		}
 	}
 }
@@ -464,8 +469,8 @@ func formatPRNum(num string, approved bool, st render.Style) string {
 }
 
 func splitPRKey(prKey string) (repo, num string) {
-	if r, n, ok := strings.Cut(prKey, "#"); ok {
-		return r, "#" + n
+	if i := strings.LastIndexAny(prKey, "#!"); i >= 0 {
+		return prKey[:i], prKey[i:]
 	}
 	return prKey, ""
 }

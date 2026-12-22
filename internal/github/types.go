@@ -17,23 +17,9 @@ type (
 	CommitInfo      = review.Commit
 	ChangedFile     = review.ChangedFile
 	PullRequest     = review.Change
+	UserStats       = review.UserStats
+	RepoStatCount   = review.RepoStatCount
 )
-
-type UserStats struct {
-	Login       string          `json:"login"`
-	Name        string          `json:"name"`
-	TotalPRs    int             `json:"totalPRs"`
-	OpenPRs     int             `json:"openPRs"`
-	MergedPRs   int             `json:"mergedPRs"`
-	ClosedPRs   int             `json:"closedPRs"`
-	RecentRepos []RepoStatCount `json:"recentRepos,omitempty"`
-}
-
-type RepoStatCount struct {
-	Repo  string `json:"repo"`
-	Count int    `json:"count"`
-	Stars int    `json:"stars"`
-}
 
 // RateLimitBucket reports GitHub API quota capacity and reset timing.
 type RateLimitBucket struct {

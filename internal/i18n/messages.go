@@ -23,8 +23,8 @@ func (b Bundle) Usage() string {
   pack        导出面向 Coding Agent（Claude/Codex 等）的高信噪比 Markdown 上下文
   ack         本地确认 PR 或 MR 的非阻塞留言，有新动态或到期时恢复提醒
   watch       只读轮询 PR 或 MR，仅在出现新动态时输出（支持桌面通知）
-  stats       查看个人 PR 合并统计、高频仓库与 Pull Shark 成就进度
-  doctor      一键自检 Token 认证、GitHub API 配额与本地配置/缓存健康状态
+  stats       查看个人 PR 或 MR 合并统计及活跃项目
+  doctor      检查 GitHub 或 GitLab 认证、API 及本地状态
   init        交互式创建或更新 ~/.config/gh-prloop/config.json 配置文件
   completion  生成 zsh / bash / fish 自动补全脚本
   version     查看当前版本信息
@@ -59,8 +59,8 @@ Commands:
   pack        Export a token-efficient Markdown prompt bundle for coding agents (Claude/Codex/etc.)
   ack         Acknowledge a PR or MR locally until new human activity or --until expiry
   watch       Poll open PRs or MRs read-only and print only incremental changes (optional desktop notifications)
-  stats       Show PR merge statistics and Pull Shark achievement progress
-  doctor      Check GitHub auth, API rate limits, and local config/state health
+  stats       Show PR or MR merge statistics and recent projects
+  doctor      Check GitHub or GitLab authentication, API access, and local state
   init        Interactively create or update ~/.config/gh-prloop/config.json
   completion  Generate zsh, bash, or fish shell completion scripts
   version     Print version information
@@ -575,11 +575,11 @@ func (b Bundle) DeltaHeading(kind triage.DeltaKind) (title, subtitle string) {
 // CISummaryMeta formats the header metadata for `ci --failed` / batch CI summaries.
 func (b Bundle) CISummaryMeta(prs, checks int) string {
 	if b.IsZH() {
-		return fmt.Sprintf("%d 个 PR · %d 项失败检查", prs, checks)
+		return fmt.Sprintf("%d 个 %s · %d 项失败检查", prs, b.inboxChangeAbbr(), checks)
 	}
-	prWord := "PRs"
-	if prs == 1 {
-		prWord = "PR"
+	prWord := b.inboxChangeAbbr()
+	if prs != 1 {
+		prWord += "s"
 	}
 	checkWord := "failing checks"
 	if checks == 1 {
@@ -615,29 +615,29 @@ func (b Bundle) CIClassHeading(class triage.CIClassification) (title, subtitle s
 	if b.IsZH() {
 		switch class {
 		case triage.CILikelyPRRegression:
-			return "疑似回归", "大概率由本 PR 改动引入"
+			return "疑似回归", "大概率由本 " + b.inboxChangeAbbr() + " 改动引入"
 		case triage.CIUnknown:
 			return "待人工排查", "需要进一步检查日志"
 		default:
-			return "偶发波动", "外部环境/无关单测 · 已审批 PR 请勿直接 force-push"
+			return "偶发波动", "外部环境/无关单测 · 已审批 " + b.inboxChangeAbbr() + " 请勿直接 force-push"
 		}
 	}
 	switch class {
 	case triage.CILikelyPRRegression:
-		return "REGRESSION", "likely caused by your PR diff"
+		return "REGRESSION", "likely caused by your " + b.inboxChangeAbbr() + " diff"
 	case triage.CIUnknown:
 		return "UNKNOWN", "needs manual inspection"
 	default:
-		return "FLAKE", "external/transient — do not force-push approved PRs"
+		return "FLAKE", "external/transient — do not force-push approved " + b.inboxChangeAbbr() + "s"
 	}
 }
 
 // CINoFailingPRs returns the green empty message for `ci --failed`.
 func (b Bundle) CINoFailingPRs() string {
 	if b.IsZH() {
-		return "太棒了！当前没有 CI 失败的 Open PR。"
+		return "太棒了！当前没有 CI 失败的 Open " + b.inboxChangeAbbr() + "。"
 	}
-	return "No open PRs with failing CI checks found."
+	return "No open " + b.inboxChangeAbbr() + "s with failing CI checks found."
 }
 
 // CINoFailingChecks returns the green empty message for single/batch PR checks.
@@ -651,20 +651,20 @@ func (b Bundle) CINoFailingChecks() string {
 // CISingleFlakesTitle returns the collapsed group header for single-PR flakes.
 func (b Bundle) CISingleFlakesTitle(count int) string {
 	if b.IsZH() {
-		return fmt.Sprintf("零星单 PR 波动 (%d)", count)
+		return fmt.Sprintf("零星单 %s 波动 (%d)", b.inboxChangeAbbr(), count)
 	}
-	return fmt.Sprintf("Single-PR flakes (%d)", count)
+	return fmt.Sprintf("Single-%s flakes (%d)", b.inboxChangeAbbr(), count)
 }
 
 // CIGroupCount formats the PR count tag inside a CI root-cause group header.
 func (b Bundle) CIGroupCount(count int) string {
 	if b.IsZH() {
-		return fmt.Sprintf("%d PR", count)
+		return fmt.Sprintf("%d %s", count, b.inboxChangeAbbr())
 	}
 	if count == 1 {
-		return "1 PR"
+		return "1 " + b.inboxChangeAbbr()
 	}
-	return fmt.Sprintf("%d PRs", count)
+	return fmt.Sprintf("%d %ss", count, b.inboxChangeAbbr())
 }
 
 // CIFooterLegend returns optional approved marker legend and next-step hint for CI summaries.
@@ -673,9 +673,9 @@ func (b Bundle) CIGroupCount(count int) string {
 func (b Bundle) CIFooterLegend(hasApproved bool, firstRegressionPR string, showInspectHint bool) (legend, nextStep string) {
 	if hasApproved {
 		if b.IsZH() {
-			legend = "* = 已审批 PR（切勿直接 force-push）"
+			legend = "* = 已审批 " + b.inboxChangeAbbr() + "（切勿直接 force-push）"
 		} else {
-			legend = "* = approved PR (do not force-push)"
+			legend = "* = approved " + b.inboxChangeAbbr() + " (do not force-push)"
 		}
 	}
 	if firstRegressionPR != "" {
@@ -683,6 +683,12 @@ func (b Bundle) CIFooterLegend(hasApproved bool, firstRegressionPR string, showI
 	}
 	if !showInspectHint {
 		return legend, ""
+	}
+	if b.GitLab {
+		if b.IsZH() {
+			return legend, "查看单条日志：gh prloop ci 'group/project!123'"
+		}
+		return legend, "Inspect logs: gh prloop ci 'group/project!123'"
 	}
 	if b.IsZH() {
 		nextStep = "查看单条完整日志: gh prloop ci <owner/repo#编号>"
@@ -693,6 +699,9 @@ func (b Bundle) CIFooterLegend(hasApproved bool, firstRegressionPR string, showI
 }
 
 func (b Bundle) ciRegressionNextStep(pr string, showInspectHint bool) string {
+	if b.GitLab {
+		pr = "'" + pr + "'"
+	}
 	switch {
 	case b.IsZH() && showInspectHint:
 		return fmt.Sprintf("下一步: gh prloop ci %s  ·  gh prloop pack %s --diff", pr, pr)
@@ -820,7 +829,7 @@ type StatsLabels struct {
 func (b Bundle) Stats() StatsLabels {
 	if b.IsZH() {
 		return StatsLabels{
-			Total:           "总 PR",
+			Total:           "总 " + b.inboxChangeAbbr(),
 			Merged:          "已合并",
 			MergedRateFmt:   "%.1f%% 合并率",
 			Open:            "进行中",
@@ -831,7 +840,7 @@ func (b Bundle) Stats() StatsLabels {
 			RemainingFmt:    "还差 %d 个",
 			MaxTierUnlocked: "已解锁最高等级（x4 Gold）！",
 			TopReposHeader:  "高频贡献仓库",
-			TopReposSub:     "最近 100 个已合并 PR",
+			TopReposSub:     "最近 100 个已合并 " + b.inboxChangeAbbr(),
 			MergedUnit:      "已合并",
 		}
 	}
@@ -847,7 +856,7 @@ func (b Bundle) Stats() StatsLabels {
 		RemainingFmt:    "%d remaining",
 		MaxTierUnlocked: "Max tier unlocked (x4 Gold)!",
 		TopReposHeader:  "Top Repositories",
-		TopReposSub:     "last 100 merged PRs",
+		TopReposSub:     "last 100 merged " + b.inboxChangeAbbr() + "s",
 		MergedUnit:      "merged",
 	}
 }
@@ -1286,7 +1295,7 @@ func (b Bundle) Doctor() DoctorLabels {
 	return DoctorLabels{Pass: "Pass", Warn: "Warn", Fail: "Fail"}
 }
 
-// DoctorAuthOK describes a resolved GitHub token source (without exposing any secret).
+// DoctorAuthOK describes a resolved token source (without exposing any secret).
 func (b Bundle) DoctorAuthOK(source string) string {
 	if b.IsZH() {
 		return fmt.Sprintf("认证就绪（Token 来源: %s）", source)
@@ -1294,8 +1303,14 @@ func (b Bundle) DoctorAuthOK(source string) string {
 	return fmt.Sprintf("Authentication ready (token source: %s)", source)
 }
 
-// DoctorAuthMissing describes missing GitHub authentication.
+// DoctorAuthMissing describes missing authentication for the selected platform.
 func (b Bundle) DoctorAuthMissing() string {
+	if b.GitLab {
+		if b.IsZH() {
+			return "未检测到 GitLab 认证（请使用 glab 登录该实例或设置 GITLAB_TOKEN）"
+		}
+		return "GitLab authentication missing (sign in to the instance with glab or set GITLAB_TOKEN)"
+	}
 	if b.IsZH() {
 		return "未检测到 GitHub 认证（请运行 gh auth login 或设置 GH_TOKEN）"
 	}
@@ -1316,6 +1331,28 @@ func (b Bundle) DoctorAPIFailed() string {
 		return "GitHub API 连通性检查失败"
 	}
 	return "GitHub API connectivity check failed"
+}
+
+// DoctorGitLabAPIOK describes a successful GitLab REST or GraphQL probe.
+func (b Bundle) DoctorGitLabAPIOK(api, viewer string) string {
+	if b.IsZH() {
+		if viewer != "" {
+			return fmt.Sprintf("%s 连接正常（已登录 @%s）", api, viewer)
+		}
+		return api + " 连接正常"
+	}
+	if viewer != "" {
+		return fmt.Sprintf("%s reachable (authenticated as @%s)", api, viewer)
+	}
+	return api + " reachable"
+}
+
+// DoctorGitLabAPIFailed describes a failed GitLab REST or GraphQL probe.
+func (b Bundle) DoctorGitLabAPIFailed(api string) string {
+	if b.IsZH() {
+		return api + " 连通性检查失败"
+	}
+	return api + " connectivity check failed"
 }
 
 // DoctorRateLimit formats a GraphQL or REST rate-limit status line.
@@ -1366,6 +1403,38 @@ func (b Bundle) DoctorStateError() string {
 	return "Local state.json parse error"
 }
 
+// DoctorLocalFileOK describes a valid local state file.
+func (b Bundle) DoctorLocalFileOK(path string) string {
+	if b.IsZH() {
+		return path + " 读取正常"
+	}
+	return path + " readable"
+}
+
+// DoctorLocalFileAbsent describes a local state file that has not been created.
+func (b Bundle) DoctorLocalFileAbsent(path string) string {
+	if b.IsZH() {
+		return path + " 尚未创建"
+	}
+	return path + " not present"
+}
+
+// DoctorLocalFileError describes unreadable or invalid local state.
+func (b Bundle) DoctorLocalFileError(path string) string {
+	if b.IsZH() {
+		return path + " 无法读取或内容无效"
+	}
+	return path + " unreadable or invalid"
+}
+
+// DoctorWatchSnapshots counts valid watch snapshots in the current account.
+func (b Bundle) DoctorWatchSnapshots(count int) string {
+	if b.IsZH() {
+		return fmt.Sprintf("watch 快照读取正常（%d 个）", count)
+	}
+	return fmt.Sprintf("Watch snapshots readable (%d)", count)
+}
+
 // DoctorStateSummary summarizes active/CI/expired acks and local storage size.
 func (b Bundle) DoctorStateSummary(active, ciAcks, expired int, totalBytes int64) string {
 	sizeFmt := formatBytesCompact(totalBytes)
@@ -1376,6 +1445,9 @@ func (b Bundle) DoctorStateSummary(active, ciAcks, expired int, totalBytes int64
 		}
 		if expired > 0 {
 			s += fmt.Sprintf(" · 已到期 %d 项", expired)
+		}
+		if b.GitLab {
+			return s + fmt.Sprintf(" · 文件大小 %s", sizeFmt)
 		}
 		return s + fmt.Sprintf(" · 缓存与状态占用 %s", sizeFmt)
 	}
@@ -1409,49 +1481,49 @@ func (b Bundle) AckFlakesHeading(dryRun bool) (title, subtitle string) {
 		return "BATCH CI FLAKE SNOOZE PREVIEW", "dry-run — state.json will not be modified"
 	}
 	if b.IsZH() {
-		return "批量 CI 波动静默", "仅静默全部失败项均为偶发波动的 PR（绑定提交 SHA）"
+		return "批量 CI 波动静默", "仅静默全部失败项均为偶发波动的 " + b.inboxChangeAbbr() + "（绑定提交 SHA）"
 	}
-	return "BATCH CI FLAKE SNOOZE", "snoozing PRs where all failing checks are LIKELY_EXTERNAL_OR_FLAKE"
+	return "BATCH CI FLAKE SNOOZE", "snoozing " + b.inboxChangeAbbr() + "s where all failing checks are LIKELY_EXTERNAL_OR_FLAKE"
 }
 
 // AckFlakesMeta formats the header metadata string for `ack --ci --all-flakes`.
 func (b Bundle) AckFlakesMeta(scanned, eligible, skipped int) string {
 	if b.IsZH() {
-		return fmt.Sprintf("扫描 %d 个红灯 PR · 可静默 %d · 跳过 %d", scanned, eligible, skipped)
+		return fmt.Sprintf("扫描 %d 个红灯 %s · 可静默 %d · 跳过 %d", scanned, b.inboxChangeAbbr(), eligible, skipped)
 	}
-	return fmt.Sprintf("scanned %d failing PR(s) · eligible %d · skipped %d", scanned, eligible, skipped)
+	return fmt.Sprintf("scanned %d failing %s(s) · eligible %d · skipped %d", scanned, b.inboxChangeAbbr(), eligible, skipped)
 }
 
 // AckFlakesNoFailing reports when no unacknowledged failing PRs were found to scan.
 func (b Bundle) AckFlakesNoFailing() string {
 	if b.IsZH() {
-		return "当前没有未静默的红灯 PR，无需批量处理。"
+		return "当前没有未静默的红灯 " + b.inboxChangeAbbr() + "，无需批量处理。"
 	}
-	return "No unacknowledged failing PRs found."
+	return "No unacknowledged failing " + b.inboxChangeAbbr() + "s found."
 }
 
 // AckFlakesNoneEligible reports when failing PRs exist, but none are pure external/flake failures.
 func (b Bundle) AckFlakesNoneEligible(skipped int) string {
 	if b.IsZH() {
-		return fmt.Sprintf("未发现纯偶发波动 PR（已跳过 %d 个疑似回归、未知或抓取失败的 PR）。", skipped)
+		return fmt.Sprintf("未发现纯偶发波动 %s（已跳过 %d 个疑似回归、未知或抓取失败的 %s）。", b.inboxChangeAbbr(), skipped, b.inboxChangeAbbr())
 	}
-	return fmt.Sprintf("No pure-flake PRs found (%d regression/unknown/error PR(s) skipped).", skipped)
+	return fmt.Sprintf("No pure-flake %ss found (%d regression/unknown/error %s(s) skipped).", b.inboxChangeAbbr(), skipped, b.inboxChangeAbbr())
 }
 
 // AckFlakesDryRunTip guides the user to apply the previewed batch CI snooze.
 func (b Bundle) AckFlakesDryRunTip(count int) string {
 	if b.IsZH() {
-		return fmt.Sprintf("提示：去掉 --dry-run 即可将上述 %d 个偶发波动 PR 写入本地静默。", count)
+		return fmt.Sprintf("提示：去掉 --dry-run 即可将上述 %d 个偶发波动 %s 写入本地静默。", count, b.inboxChangeAbbr())
 	}
-	return fmt.Sprintf("Tip: remove --dry-run to locally snooze %d flaky PR(s).", count)
+	return fmt.Sprintf("Tip: remove --dry-run to locally snooze %d flaky %s(s).", count, b.inboxChangeAbbr())
 }
 
 // AckFlakesSkippedHeader labels the skipped section of `ack --ci --all-flakes`.
 func (b Bundle) AckFlakesSkippedHeader(count int) string {
 	if b.IsZH() {
-		return fmt.Sprintf("已跳过 %d 个非纯偶发 PR（需人工排查）", count)
+		return fmt.Sprintf("已跳过 %d 个非纯偶发 %s（需人工排查）", count, b.inboxChangeAbbr())
 	}
-	return fmt.Sprintf("Skipped %d non-flake PR(s) (manual review needed)", count)
+	return fmt.Sprintf("Skipped %d non-flake %s(s) (manual review needed)", count, b.inboxChangeAbbr())
 }
 
 // AckFlakesSkipReason explains why a failing PR was skipped by `--all-flakes`.
@@ -1459,7 +1531,7 @@ func (b Bundle) AckFlakesSkipReason(kind string) string {
 	if b.IsZH() {
 		switch kind {
 		case "regression":
-			return "包含疑似 PR 回归失败"
+			return "包含疑似 " + b.inboxChangeAbbr() + " 回归失败"
 		case "unknown":
 			return "包含未归类 / 需排查的失败项"
 		case "no_sha":
@@ -1486,36 +1558,45 @@ func (b Bundle) AckFlakesSkipReason(kind string) string {
 
 // InitPromptLabels holds localized interactive prompt strings for `gh prloop init`.
 type InitPromptLabels struct {
-	Overwrite     string
-	Lang          string
-	CacheTTL      string
-	ExcludeDrafts string
-	MaxDiffLines  string
-	IgnoreBots    string
-	IgnoreRepos   string
+	Overwrite         string
+	Lang              string
+	CacheTTL          string
+	ExcludeDrafts     string
+	MaxDiffLines      string
+	IgnoreBots        string
+	IgnoreRepos       string
+	Platform          string
+	GitLabHost        string
+	GitLabRemoteHosts string
 }
 
 // InitPrompts returns localized prompts for `gh prloop init`.
 func (b Bundle) InitPrompts() InitPromptLabels {
 	if b.IsZH() {
 		return InitPromptLabels{
-			Overwrite:     "配置文件已存在，是否覆盖？",
-			Lang:          "默认输出语言 (auto / en / zh)",
-			CacheTTL:      "Inbox 本地缓存时长 (如 60s，0 表示禁用)",
-			ExcludeDrafts: "默认排除 Draft 草稿 PR？",
-			MaxDiffLines:  "pack --diff 最大行数上限 (默认 400，0 表示不截断)",
-			IgnoreBots:    "额外忽略的机器人账号 (逗号分隔，留空跳过)",
-			IgnoreRepos:   "默认忽略的仓库 (逗号分隔 owner/repo 或 owner/*，留空跳过)",
+			Overwrite:         "配置文件已存在，是否覆盖？",
+			Lang:              "默认输出语言 (auto / en / zh)",
+			CacheTTL:          "Inbox 本地缓存时长 (如 60s，0 表示禁用)",
+			ExcludeDrafts:     "默认排除 Draft 草稿 PR？",
+			MaxDiffLines:      "pack --diff 最大行数上限 (默认 400，0 表示不截断)",
+			IgnoreBots:        "额外忽略的机器人账号 (逗号分隔，留空跳过)",
+			IgnoreRepos:       "默认忽略的仓库 (逗号分隔 owner/repo 或 owner/*，留空跳过)",
+			Platform:          "默认平台 (github / gitlab / auto)",
+			GitLabHost:        "GitLab 实例 (主机、主机:端口或 HTTPS 首页)",
+			GitLabRemoteHosts: "GitLab 远程主机别名 (逗号分隔，可选)",
 		}
 	}
 	return InitPromptLabels{
-		Overwrite:     "Config file already exists. Overwrite?",
-		Lang:          "Default output language (auto / en / zh)",
-		CacheTTL:      "Inbox local cache TTL (e.g. 60s, or 0 to disable)",
-		ExcludeDrafts: "Exclude draft PRs by default?",
-		MaxDiffLines:  "Max diff lines for pack --diff (default 400, 0 = unlimited)",
-		IgnoreBots:    "Extra bot logins to ignore (comma-separated, blank to skip)",
-		IgnoreRepos:   "Repositories to ignore by default (comma-separated owner/repo or owner/*, blank to skip)",
+		Overwrite:         "Config file already exists. Overwrite?",
+		Lang:              "Default output language (auto / en / zh)",
+		CacheTTL:          "Inbox local cache TTL (e.g. 60s, or 0 to disable)",
+		ExcludeDrafts:     "Exclude draft PRs by default?",
+		MaxDiffLines:      "Max diff lines for pack --diff (default 400, 0 = unlimited)",
+		IgnoreBots:        "Extra bot logins to ignore (comma-separated, blank to skip)",
+		IgnoreRepos:       "Repositories to ignore by default (comma-separated owner/repo or owner/*, blank to skip)",
+		Platform:          "Default platform (github / gitlab / auto)",
+		GitLabHost:        "GitLab instance (host, host:port, or HTTPS homepage)",
+		GitLabRemoteHosts: "GitLab remote host aliases (comma-separated, optional)",
 	}
 }
 
@@ -1552,7 +1633,13 @@ func (b Bundle) InitSaved(path string) string {
 }
 
 // InitNextStep suggests running doctor and inbox after init.
-func (b Bundle) InitNextStep() string {
+func (b Bundle) InitNextStep(platform string) string {
+	if platform == "gitlab" || platform == "auto" {
+		if b.IsZH() {
+			return "下一步：运行 gh prloop doctor --lang zh 检查认证和 API 连通性，或运行 gh prloop --lang zh 查看收件箱。"
+		}
+		return "Next: run `gh prloop doctor` to verify auth and API access, or `gh prloop` to open your inbox."
+	}
 	if b.IsZH() {
 		return "下一步：运行 gh prloop doctor --lang zh 检查认证与配额，或运行 gh prloop --lang zh 查看 PR 收件箱。"
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/751836594/gh-prloop/internal/github"
 	"github.com/751836594/gh-prloop/internal/i18n"
 	"github.com/751836594/gh-prloop/internal/render"
+	"github.com/751836594/gh-prloop/internal/review"
 )
 
 type doctorStatus string
@@ -33,6 +34,7 @@ type doctorCheck struct {
 }
 
 type doctorReport struct {
+	Platform   string            `json:"platform,omitempty"`
 	Version    string            `json:"version"`
 	Runtime    string            `json:"runtime"`
 	Healthy    bool              `json:"healthy"`
@@ -47,6 +49,7 @@ func (a *app) runDoctor(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
 	langFlag := fs.String("lang", "", "Output language (en, zh, auto)")
+	platformFlag := fs.String("platform", "", "Platform: github, gitlab, or auto")
 	jsonOut := fs.Bool("json", false, "Output machine-readable JSON")
 	noColor := fs.Bool("no-color", false, "Disable ANSI color output")
 	if handled, code := a.parseSubcommandFlags(fs, "doctor", args, false); handled {
@@ -57,45 +60,69 @@ func (a *app) runDoctor(ctx context.Context, args []string) int {
 		return 2
 	}
 
-	cfg := a.loadConfig()
+	platform, err := parsePlatformFlag(fs, *platformFlag)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 2
+	}
+	dir, cfg, present, configErr := a.readDoctorConfig(platform)
 	tr, langCode := a.resolveLang(*langFlag, cfg)
 	if langCode != 0 {
 		return langCode
 	}
 
-	report := a.buildDoctorReport(ctx, tr)
+	if configErr == nil {
+		platform, err = resolvePlatform(ctx, platform, cfg)
+		if err != nil {
+			a.errf("error: %v\n", err)
+			return 2
+		}
+	} else if platform == "" && strings.EqualFold(cfg.DefaultPlatform, review.GitLab) {
+		platform = review.GitLab
+	}
+	tr.GitLab = platform == review.GitLab
+	report := a.buildDoctorReport(ctx, platform, cfg.GitLabHost, dir, inspectDoctorConfig(dir, cfg, present, configErr, tr), tr)
 	if *jsonOut {
 		if code := a.writeJSON(report); code != 0 {
 			return code
 		}
-		if !report.Healthy {
-			return 1
-		}
-		return 0
+	} else {
+		a.renderDoctorReport(report, render.NewStyleFor(a.stdout, *noColor), tr)
 	}
-
-	st := render.NewStyleFor(a.stdout, *noColor)
-	a.renderDoctorReport(report, st, tr)
 	if !report.Healthy {
 		return 1
 	}
 	return 0
 }
 
-func (a *app) buildDoctorReport(ctx context.Context, tr i18n.Bundle) doctorReport {
+func (a *app) buildDoctorReport(ctx context.Context, platform, host, dir string, configCheck doctorCheck, tr i18n.Bundle) doctorReport {
 	ver := buildVersion()
 	rt := fmt.Sprintf("%s %s/%s", runtime.Version(), runtime.GOOS, runtime.GOARCH)
 	rep := doctorReport{
-		Version: ver,
-		Runtime: rt,
-		Healthy: true,
+		Version:   ver,
+		Runtime:   rt,
+		Healthy:   true,
+		ConfigDir: dir,
 		Checks: []doctorCheck{
 			{Name: "cli", Status: doctorOK, Summary: fmt.Sprintf("gh-prloop %s (%s)", ver, rt)},
 		},
 	}
 
-	a.appendDoctorAuthAndAPI(ctx, &rep, tr)
-	a.appendDoctorLocalFiles(&rep, tr)
+	if platform == platformGitHub {
+		a.appendDoctorAuthAndAPI(ctx, &rep, tr)
+	}
+	rep.Checks = append(rep.Checks, configCheck)
+	switch platform {
+	case platformGitHub:
+		if dir != "" {
+			rep.Checks = append(rep.Checks, inspectDoctorState(dir, a.now().UTC(), tr))
+		}
+	case review.GitLab:
+		rep.Platform = review.GitLab
+		if configCheck.Status == doctorOK {
+			a.appendGitLabDoctorChecks(ctx, &rep, host, tr)
+		}
+	}
 
 	for _, ch := range rep.Checks {
 		if ch.Status == doctorError {
@@ -104,6 +131,38 @@ func (a *app) buildDoctorReport(ctx context.Context, tr i18n.Bundle) doctorRepor
 		}
 	}
 	return rep
+}
+
+func (a *app) appendGitLabDoctorChecks(ctx context.Context, rep *doctorReport, host string, tr i18n.Bundle) {
+	instance, err := gitlabInstanceDir(rep.ConfigDir, host)
+	if err != nil {
+		rep.Checks = append(rep.Checks, doctorLocalFileCheck("state", "gitlab/", err, tr))
+		return
+	}
+	svc, err := a.gitlabDoctor(ctx, host)
+	if err != nil {
+		rep.Checks = append(rep.Checks, doctorCheck{
+			Name: "auth", Status: doctorError, Summary: tr.DoctorAuthMissing(), Detail: err.Error(),
+		})
+		return
+	}
+	rep.AuthSource = svc.AuthSource()
+	rep.Checks = append(rep.Checks, doctorCheck{Name: "auth", Status: doctorOK, Summary: tr.DoctorAuthOK(rep.AuthSource)})
+
+	account, viewer, err := gitlabAccountDir(ctx, svc, instance)
+	rep.Viewer = viewer
+	rep.Checks = append(rep.Checks, gitLabDoctorAPICheck("gitlab_rest", "GitLab REST /user", viewer, err, tr))
+	rep.Checks = append(rep.Checks, gitLabDoctorAPICheck("gitlab_graphql", "GitLab GraphQL", "", svc.CheckHealth(ctx), tr))
+	if err == nil {
+		rep.Checks = append(rep.Checks, inspectGitLabDoctorFiles(instance, account, a.now().UTC(), tr)...)
+	}
+}
+
+func gitLabDoctorAPICheck(name, label, viewer string, err error, tr i18n.Bundle) doctorCheck {
+	if err != nil {
+		return doctorCheck{Name: name, Status: doctorError, Summary: tr.DoctorGitLabAPIFailed(label), Detail: err.Error()}
+	}
+	return doctorCheck{Name: name, Status: doctorOK, Summary: tr.DoctorGitLabAPIOK(label, viewer)}
 }
 
 func (a *app) appendDoctorAuthAndAPI(ctx context.Context, rep *doctorReport, tr i18n.Bundle) {
@@ -182,33 +241,51 @@ func makeRateLimitCheck(name, apiLabel string, bucket github.RateLimitBucket, no
 	}
 }
 
-func (a *app) appendDoctorLocalFiles(rep *doctorReport, tr i18n.Bundle) {
-	dir, err := a.resolveConfigDir()
-	if err != nil {
-		rep.Checks = append(rep.Checks, doctorCheck{
-			Name:    "config",
-			Status:  doctorError,
-			Summary: tr.DoctorConfigError(),
-			Detail:  err.Error(),
-		})
-		return
+func (a *app) readDoctorConfig(platform string) (dir string, cfg config.Config, present bool, err error) {
+	dir, err = a.resolveConfigDir()
+	if err != nil || strings.TrimSpace(dir) == "" {
+		return "", config.Config{}, false, errors.New("config directory unavailable")
 	}
-	rep.ConfigDir = dir
-	rep.Checks = append(rep.Checks, inspectDoctorConfig(dir, tr))
-	rep.Checks = append(rep.Checks, inspectDoctorState(dir, a.now().UTC(), tr))
+	path := filepath.Join(dir, "config.json")
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return dir, config.Config{}, false, nil
+	}
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		info, err = os.Stat(path)
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return dir, config.Config{}, true, errors.New("cannot read config.json")
+	}
+	cfg, err = config.LoadConfig(dir)
+	if err != nil {
+		return dir, config.Config{}, true, errors.New("config.json could not be read or contains invalid settings")
+	}
+	return dir, cfg, true, validateDoctorConfig(platform, cfg)
 }
 
-func inspectDoctorConfig(dir string, tr i18n.Bundle) doctorCheck {
-	cfgPath := filepath.Join(dir, "config.json")
-	if _, err := os.Stat(cfgPath); errors.Is(err, os.ErrNotExist) {
-		return doctorCheck{
-			Name:    "config",
-			Status:  doctorOK,
-			Summary: tr.DoctorConfigDefault(),
-			Detail:  cfgPath,
+func validateDoctorConfig(explicit string, cfg config.Config) error {
+	platform, err := selectPlatform(explicit, "", cfg.DefaultPlatform)
+	if err != nil || platform == platformGitHub {
+		return err
+	}
+	if cfg.GitLabHost != "" && !validDoctorGitLabHost(cfg.GitLabHost) {
+		return errors.New("invalid gitlabHost (expected host or host:port)")
+	}
+	for _, host := range cfg.GitLabRemoteHosts {
+		if !validDoctorGitLabHost(host) {
+			return errors.New("invalid gitlabRemoteHosts entry (expected host or host:port)")
 		}
 	}
-	cfg, err := config.LoadConfig(dir)
+	return nil
+}
+
+func validDoctorGitLabHost(host string) bool {
+	_, err := normalizeInitGitLabHost(host)
+	return err == nil && !strings.Contains(host, "/")
+}
+
+func inspectDoctorConfig(dir string, cfg config.Config, present bool, err error, tr i18n.Bundle) doctorCheck {
 	if err != nil {
 		return doctorCheck{
 			Name:    "config",
@@ -216,6 +293,10 @@ func inspectDoctorConfig(dir string, tr i18n.Bundle) doctorCheck {
 			Summary: tr.DoctorConfigError(),
 			Detail:  err.Error(),
 		}
+	}
+	cfgPath := filepath.Join(dir, "config.json")
+	if !present {
+		return doctorCheck{Name: "config", Status: doctorOK, Summary: tr.DoctorConfigDefault(), Detail: cfgPath}
 	}
 	var active []string
 	if cfg.Lang != "" {
@@ -255,6 +336,10 @@ func inspectDoctorState(dir string, now time.Time, tr i18n.Bundle) doctorCheck {
 			Detail:  err.Error(),
 		}
 	}
+	return summarizeDoctorState("state", st, now, localFilesSize(dir, "state.json", "inbox-cache.json", "snapshot.json"), tr)
+}
+
+func summarizeDoctorState(name string, st config.State, now time.Time, totalBytes int64, tr i18n.Bundle) doctorCheck {
 	activeCount, ciCount, expiredCount := 0, 0, 0
 	for k := range st.Acks {
 		if st.IsAckExpired(k, now) {
@@ -266,16 +351,108 @@ func inspectDoctorState(dir string, now time.Time, tr i18n.Bundle) doctorCheck {
 			ciCount++
 		}
 	}
-	totalBytes := localFilesSize(dir, "state.json", "inbox-cache.json", "snapshot.json")
 	status := doctorOK
 	if expiredCount > 0 {
 		status = doctorWarn
 	}
 	return doctorCheck{
-		Name:    "state",
+		Name:    name,
 		Status:  status,
 		Summary: tr.DoctorStateSummary(activeCount, ciCount, expiredCount, totalBytes),
 	}
+}
+
+func inspectGitLabDoctorFiles(instance, account string, now time.Time, tr i18n.Bundle) []doctorCheck {
+	for _, dir := range []string{filepath.Dir(instance), instance, account} {
+		if err := checkDoctorDirectory(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return []doctorCheck{doctorLocalFileCheck("state", "gitlab/", err, tr)}
+		}
+	}
+	_, cacheErr := readDoctorFile(account, "inbox-cache.json", config.CheckInboxCache)
+	_, snapshotErr := readDoctorFile(account, "snapshot.json", config.CheckSnapshotStore)
+	return []doctorCheck{
+		inspectDoctorGitLabACKs(account, "state", "state.json", now, tr),
+		inspectDoctorGitLabACKs(account, "ci_state", "ci/state.json", now, tr),
+		doctorLocalFileCheck("inbox_cache", "inbox-cache.json", cacheErr, tr),
+		doctorLocalFileCheck("snapshot", "snapshot.json", snapshotErr, tr),
+		inspectDoctorWatchSnapshots(account, tr),
+	}
+}
+
+func inspectDoctorGitLabACKs(account, name, path string, now time.Time, tr i18n.Bundle) doctorCheck {
+	var st config.State
+	size, err := readDoctorFile(filepath.Join(account, filepath.Dir(path)), "state.json", func(dir string) error {
+		var err error
+		st, err = config.LoadState(dir)
+		return err
+	})
+	if err != nil {
+		return doctorLocalFileCheck(name, path, err, tr)
+	}
+	check := summarizeDoctorState(name, st, now, size, tr)
+	check.Summary = path + " · " + check.Summary
+	return check
+}
+
+func inspectDoctorWatchSnapshots(account string, tr i18n.Bundle) doctorCheck {
+	const name, label = "watch_snapshots", "watch/*/snapshot.json"
+	dir := filepath.Join(account, "watch")
+	if err := checkDoctorDirectory(dir); err != nil {
+		return doctorLocalFileCheck(name, label, err, tr)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return doctorLocalFileCheck(name, label, err, tr)
+	}
+	count := 0
+	for _, entry := range entries {
+		if !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
+			continue
+		}
+		_, err := readDoctorFile(filepath.Join(dir, entry.Name()), "snapshot.json", config.CheckSnapshotStore)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return doctorLocalFileCheck(name, label, err, tr)
+		}
+		count++
+	}
+	return doctorCheck{Name: name, Status: doctorOK, Summary: tr.DoctorWatchSnapshots(count)}
+}
+
+func doctorLocalFileCheck(name, path string, err error, tr i18n.Bundle) doctorCheck {
+	switch {
+	case err == nil:
+		return doctorCheck{Name: name, Status: doctorOK, Summary: tr.DoctorLocalFileOK(path)}
+	case errors.Is(err, os.ErrNotExist):
+		return doctorCheck{Name: name, Status: doctorOK, Summary: tr.DoctorLocalFileAbsent(path)}
+	default:
+		return doctorCheck{Name: name, Status: doctorError, Summary: tr.DoctorLocalFileError(path)}
+	}
+}
+
+func checkDoctorDirectory(dir string) error {
+	info, err := os.Lstat(dir)
+	if err == nil && !info.IsDir() {
+		return errors.New("expected a state directory")
+	}
+	return err
+}
+
+func readDoctorFile(dir, name string, check func(string) error) (int64, error) {
+	if err := checkDoctorDirectory(dir); err != nil {
+		return 0, err
+	}
+	info, err := os.Lstat(filepath.Join(dir, name))
+	if err != nil {
+		return 0, err
+	}
+	// Scope state to the current account and read only files the CLI writes.
+	if !info.Mode().IsRegular() {
+		return 0, errors.New("expected a regular state file")
+	}
+	return info.Size(), check(dir)
 }
 
 func localFilesSize(dir string, names ...string) int64 {
@@ -309,6 +486,9 @@ func (a *app) renderDoctorReport(rep doctorReport, st render.Style, tr i18n.Bund
 	meta := rep.Version
 	if rep.Viewer != "" {
 		meta = "@" + rep.Viewer + " · " + rep.Version
+	}
+	if rep.Platform == review.GitLab {
+		meta = "GitLab · " + meta
 	}
 	a.outstr(render.HeaderCard(st, "gh-prloop doctor", meta, metrics))
 	a.outln()

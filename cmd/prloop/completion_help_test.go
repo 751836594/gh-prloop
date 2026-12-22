@@ -3,7 +3,9 @@ package prloop
 import (
 	"context"
 	"flag"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -224,8 +226,12 @@ printf '%s\n' "${COMPREPLY[@]}"
 		{[]string{"gh-prloop", "ack", "--platform", "="}, "github gitlab auto"},
 		{[]string{"gh", "prloop", "watch", "--platform", "=", "aut"}, "auto"},
 		{[]string{"gh-prloop", "watch", "--platform=gitl"}, "--platform=gitlab"},
-		{[]string{"gh", "prloop", "ci", "--platform", "gitl"}, ""},
-		{[]string{"gh", "prloop", "ci", "--platform", "="}, ""},
+		{[]string{"gh", "prloop", "ci", "--platform", "gitl"}, "gitlab"},
+		{[]string{"gh", "prloop", "ci", "--platform", "="}, "github gitlab auto"},
+		{[]string{"gh-prloop", "stats", "--platform", ""}, "github gitlab auto"},
+		{[]string{"gh", "prloop", "doctor", "--platform=aut"}, "--platform=auto"},
+		{[]string{"gh-prloop", "init", "--platform", "=", "gitl"}, "gitlab"},
+		{[]string{"gh", "prloop", "completion", "--platform", "="}, ""},
 	} {
 		args := append([]string{"--noprofile", "--norc", "-c", script, "bash"}, tc.args...)
 		cmd := exec.CommandContext(context.Background(), path, args...)
@@ -249,7 +255,7 @@ CURRENT=6
 _gh_prloop
 `
 	dir := t.TempDir()
-	for _, command := range []string{"inbox", "pack", "ack", "watch"} {
+	for _, command := range []string{"inbox", "ci", "pack", "ack", "watch", "stats", "doctor", "init"} {
 		cmd := exec.CommandContext(context.Background(), path, "-f", "-c", script, "zsh", command)
 		cmd.Env = []string{"PATH=" + dir}
 		out, err := cmd.CombinedOutput()
@@ -268,9 +274,17 @@ func TestFishPlatformCompletion(t *testing.T) {
 		t.Skip("fish not installed")
 	}
 	dir := t.TempDir()
+	// gh's vendor completion script resets gh rules the first time it loads.
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "gh.fish"), []byte("complete -c gh -e\ncomplete -c gh -f -a existing-command\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	script := "set -g fish_complete_path \"$argv[1]\"\n" + generateFishCompletion()
 	script += `
-for subcmd in inbox pack ack watch
+complete -C "gh existing-com"
+for subcmd in inbox ci pack ack watch stats doctor init
     complete -C "gh prloop $subcmd --platform gitl"
     complete -C "gh-prloop $subcmd --platform=aut"
 end
@@ -283,7 +297,7 @@ end
 		value, _, _ := strings.Cut(line, "\t")
 		choices = append(choices, value)
 	}
-	if err != nil || strings.Join(choices, " ") != strings.TrimSpace(strings.Repeat("gitlab --platform=auto ", 4)) {
+	if err != nil || strings.Join(choices, " ") != "existing-command "+strings.TrimSpace(strings.Repeat("gitlab --platform=auto ", 8)) {
 		t.Fatalf("fish platform completion got %q (err=%v)", out, err)
 	}
 }

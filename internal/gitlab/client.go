@@ -1,4 +1,4 @@
-// Package gitlab reads merge requests and file diffs from a configured GitLab instance.
+// Package gitlab reads merge requests, file diffs, and CI results from a configured GitLab instance.
 package gitlab
 
 import (
@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -21,6 +23,8 @@ const (
 	// DefaultHost is used when no self-managed instance is configured.
 	DefaultHost      = "gitlab.com"
 	maxResponseBytes = 16 << 20
+	restPageSize     = 100
+	maxRESTPages     = 100
 	requestTimeout   = 30 * time.Second
 )
 
@@ -33,6 +37,7 @@ type Client struct {
 	httpClient     *http.Client
 	baseURL        string
 	token          string
+	authSource     string
 }
 
 // NewClient resolves credentials once for the configured host or host:port.
@@ -46,7 +51,7 @@ func NewClient(ctx context.Context, host string) (*Client, error) {
 	if err != nil || u.Host != host || u.Hostname() == "" || strings.HasSuffix(host, ":") {
 		return nil, errors.New("invalid GitLab host (expected host or host:port)")
 	}
-	token, err := resolveToken(ctx, host)
+	token, source, err := resolveToken(ctx, host)
 	if err != nil {
 		return nil, err
 	}
@@ -57,9 +62,15 @@ func NewClient(ctx context.Context, host string) (*Client, error) {
 				return http.ErrUseLastResponse
 			},
 		},
-		baseURL: baseURL,
-		token:   token,
+		baseURL:    baseURL,
+		token:      token,
+		authSource: source,
 	}, nil
+}
+
+// AuthSource reports whether the client took its credentials from GITLAB_TOKEN or glab.
+func (c *Client) AuthSource() string {
+	return c.authSource
 }
 
 // CurrentUser returns the authenticated GitLab user's numeric ID and username.
@@ -124,12 +135,16 @@ func (c *Client) query(ctx context.Context, query string, vars map[string]any, d
 }
 
 func (c *Client) request(ctx context.Context, method, path string, payload []byte) ([]byte, http.Header, error) {
+	return c.requestWithLimit(ctx, method, path, payload, "application/json", maxResponseBytes)
+}
+
+func (c *Client) requestWithLimit(ctx context.Context, method, path string, payload []byte, accept string, maxBytes int) ([]byte, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(payload))
 	if err != nil {
 		return nil, nil, errors.New("create GitLab API request")
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	req.Header.Set("User-Agent", "gh-prloop")
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -143,12 +158,12 @@ func (c *Client) request(ctx context.Context, method, path string, payload []byt
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, nil, fmt.Errorf("GitLab API HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1))
 	if err != nil {
 		return nil, nil, apiIOError("read GitLab API response", err)
 	}
-	if len(body) > maxResponseBytes {
-		return nil, nil, fmt.Errorf("GitLab API response exceeds %d bytes", maxResponseBytes)
+	if len(body) > maxBytes {
+		return nil, nil, fmt.Errorf("GitLab API response exceeds %d bytes", maxBytes)
 	}
 	return body, resp.Header, nil
 }
@@ -163,4 +178,61 @@ func apiIOError(action string, err error) error {
 	default:
 		return errors.New(action)
 	}
+}
+
+// fetchPages keeps paginated REST reads on the original endpoint and limits
+// the entire result, even when each individual page is small.
+func fetchPages[T any](ctx context.Context, c *Client, path, resource string) ([]T, error) {
+	var all []T
+	remaining := maxResponseBytes
+	for page := 1; page <= maxRESTPages; page++ {
+		body, headers, err := c.request(ctx, http.MethodGet, path+"&page="+strconv.Itoa(page), nil)
+		if err != nil {
+			return nil, fmt.Errorf("fetch GitLab %s page %d: %w", resource, page, err)
+		}
+		remaining -= len(body)
+		if remaining < 0 {
+			return nil, fmt.Errorf("GitLab %s response exceeds %d bytes", resource, maxResponseBytes)
+		}
+		var batch []T
+		if err := json.Unmarshal(body, &batch); err != nil {
+			return nil, fmt.Errorf("decode GitLab %s page %d", resource, page)
+		}
+		all = append(all, batch...)
+		next, err := nextPage(headers)
+		if err != nil {
+			return nil, fmt.Errorf("read GitLab %s pagination after page %d: %w", resource, page, err)
+		}
+		if next == "" {
+			return all, nil
+		}
+		if next != strconv.Itoa(page+1) {
+			return nil, fmt.Errorf("invalid GitLab %s pagination after page %d", resource, page)
+		}
+	}
+	return nil, fmt.Errorf("GitLab %s response exceeds the %d-page limit", resource, maxRESTPages)
+}
+
+var nextPageLink = regexp.MustCompile(`(?:^|,)\s*<([^>]+)>\s*;\s*rel\s*=\s*(?:"next"|next)\s*(?:[,;]|$)`)
+
+func nextPage(headers http.Header) (string, error) {
+	if next := headers.Get("X-Next-Page"); next != "" {
+		return next, nil
+	}
+	for _, link := range headers.Values("Link") {
+		match := nextPageLink.FindStringSubmatch(link)
+		if match == nil {
+			continue
+		}
+		u, err := url.Parse(match[1])
+		if err != nil {
+			return "", errors.New("invalid GitLab pagination link")
+		}
+		// Keep the URL and credentials pinned to the configured API endpoint.
+		if page := u.Query().Get("page"); page != "" {
+			return page, nil
+		}
+		return "", errors.New("missing page in GitLab pagination link")
+	}
+	return "", nil
 }

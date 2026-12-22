@@ -438,7 +438,11 @@ func writeNextSteps(b *strings.Builder, item triage.TriagedPR, opts Options, kin
 	pr := item.PR
 	b.WriteString("## Recommended Next Steps\n\n")
 	if pr.Platform == review.GitLab && (item.Bucket == triage.BucketCIFailed || item.Bucket == triage.BucketApprovedCIFail) {
-		b.WriteString("1. Inspect the failed jobs in the GitLab pipeline for the current commit.\n")
+		if len(opts.Diagnoses) > 0 {
+			b.WriteString("1. Review the CI diagnosis above for the current MR commit.\n")
+		} else {
+			b.WriteString("1. Inspect the failed jobs in the GitLab pipeline for the current commit.\n")
+		}
 		if item.Bucket == triage.BucketApprovedCIFail {
 			b.WriteString("2. This MR is already approved. Check whether the failure is transient before pushing changes.\n")
 		}

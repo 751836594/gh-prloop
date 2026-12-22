@@ -17,6 +17,10 @@ func TestGitLabEnvironmentTokenWins(t *testing.T) {
 	if err != nil || client.token != "synthetic-from-env" {
 		t.Fatalf("NewClient did not use GITLAB_TOKEN: %v", err)
 	}
+	t.Setenv("GITLAB_TOKEN", "")
+	if got := client.AuthSource(); got != "GITLAB_TOKEN" {
+		t.Fatalf("AuthSource() = %q, want GITLAB_TOKEN", got)
+	}
 }
 
 func TestGitLabEnvironmentTokenRejectsEmbeddedWhitespace(t *testing.T) {
@@ -58,6 +62,10 @@ esac
 	client, err := NewClient(context.Background(), "gitlab.example.invalid:8443")
 	if err != nil || client.token != "synthetic-host-token" {
 		t.Fatalf("NewClient did not use the configured host's glab token: %v", err)
+	}
+	t.Setenv("GITLAB_TOKEN", "synthetic-added-after-client-creation")
+	if got := client.AuthSource(); got != "glab" {
+		t.Fatalf("AuthSource() = %q, want glab", got)
 	}
 	calls, err := os.ReadFile(logPath)
 	if err != nil || string(calls) != "host\nunscoped\n" {

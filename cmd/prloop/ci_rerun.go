@@ -64,7 +64,7 @@ func executeFlakeReruns(
 	var liveTargets []rerunTarget
 
 	for _, r := range results {
-		if r.err != nil {
+		if r.Error != "" {
 			continue
 		}
 		repo := r.Ref.Owner + "/" + r.Ref.Repo

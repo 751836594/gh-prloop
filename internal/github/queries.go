@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -781,34 +780,19 @@ func (c *Client) GetUserStats(ctx context.Context) (UserStats, error) {
 	if err := c.DoGraphQL(ctx, userStatsQuery, nil, &resp); err != nil {
 		return UserStats{}, err
 	}
-	counts := map[string]int{}
-	stars := map[string]int{}
-	for _, n := range resp.Viewer.RecentMerged.Nodes {
-		r := n.Repository.NameWithOwner
-		counts[r]++
-		stars[r] = n.Repository.StargazerCount
+	viewer := resp.Viewer
+	repos := make([]RepoStatCount, len(viewer.RecentMerged.Nodes))
+	for i, n := range viewer.RecentMerged.Nodes {
+		repos[i] = RepoStatCount{Repo: n.Repository.NameWithOwner, Count: 1, Stars: n.Repository.StargazerCount}
 	}
-	repos := make([]RepoStatCount, 0, len(counts))
-	for r, cnt := range counts {
-		repos = append(repos, RepoStatCount{Repo: r, Count: cnt, Stars: stars[r]})
-	}
-	sort.Slice(repos, func(i, j int) bool {
-		if repos[i].Count != repos[j].Count {
-			return repos[i].Count > repos[j].Count
-		}
-		if repos[i].Stars != repos[j].Stars {
-			return repos[i].Stars > repos[j].Stars
-		}
-		return repos[i].Repo < repos[j].Repo
-	})
 	return UserStats{
-		Login:       resp.Viewer.Login,
-		Name:        resp.Viewer.Name,
-		TotalPRs:    resp.Viewer.Total.TotalCount,
-		OpenPRs:     resp.Viewer.Open.TotalCount,
-		MergedPRs:   resp.Viewer.Merged.TotalCount,
-		ClosedPRs:   resp.Viewer.Closed.TotalCount,
-		RecentRepos: repos,
+		Login:       viewer.Login,
+		Name:        viewer.Name,
+		TotalPRs:    viewer.Total.TotalCount,
+		OpenPRs:     viewer.Open.TotalCount,
+		MergedPRs:   viewer.Merged.TotalCount,
+		ClosedPRs:   viewer.Closed.TotalCount,
+		RecentRepos: review.AggregateRepoStats(repos),
 	}, nil
 }
 

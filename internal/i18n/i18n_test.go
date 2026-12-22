@@ -244,8 +244,8 @@ func TestSubcommandHelpSpecs(t *testing.T) {
 			t.Errorf("%s inbox help missing %q", b.Lang, cacheOptIn)
 		}
 		ack, _ := b.SubcommandHelp("ack")
-		if strings.Count(ack, githubOnly) != 2 {
-			t.Errorf("%s ack help should mark both --ci and --all-flakes as GitHub only", b.Lang)
+		if strings.Contains(ack, githubOnly) || !strings.Contains(ack, "ack --platform gitlab --ci --all-flakes") {
+			t.Errorf("%s ack help must describe GitLab CI snoozing", b.Lang)
 		}
 	}
 }

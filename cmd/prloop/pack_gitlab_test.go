@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,12 +19,19 @@ import (
 )
 
 type fakeGitLabPack struct {
-	mr        review.Change
-	ref       gitlab.MRRef
-	diffs     []gitlab.Diff
-	diffErr   error
-	diffCalls int
-	find      func(target, source, branch string) (gitlab.MRRef, error)
+	mu                                             sync.Mutex
+	pipeline                                       gitlab.Pipeline
+	jobs                                           []review.Check
+	jobsErr                                        error
+	traces                                         map[int64]string
+	traceCalls, pipelineCalls, jobCalls, fileCalls int
+	filesErr                                       error
+	mr                                             review.Change
+	ref                                            gitlab.MRRef
+	diffs                                          []gitlab.Diff
+	diffErr                                        error
+	diffCalls                                      int
+	find                                           func(target, source, branch string) (gitlab.MRRef, error)
 }
 
 func (s *fakeGitLabPack) FindOpenMRByBranch(_ context.Context, target, source, branch string) (gitlab.MRRef, error) {
@@ -31,8 +39,44 @@ func (s *fakeGitLabPack) FindOpenMRByBranch(_ context.Context, target, source, b
 }
 
 func (s *fakeGitLabPack) GetMergeRequest(_ context.Context, ref gitlab.MRRef) (string, review.Change, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.ref = ref
-	return "me", s.mr, nil
+	mr := s.mr
+	mr.Repo, mr.Number = ref.Project, ref.IID
+	return "me", mr, nil
+}
+
+func (s *fakeGitLabPack) HeadPipeline(context.Context, gitlab.MRRef) (gitlab.Pipeline, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pipelineCalls++
+	return s.pipeline, nil
+}
+
+func (s *fakeGitLabPack) FailedJobs(context.Context, gitlab.Pipeline) ([]review.Check, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.jobCalls++
+	return s.jobs, s.jobsErr
+}
+
+func (s *fakeGitLabPack) FetchJobTrace(_ context.Context, projectID, jobID int64) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.traceCalls++
+	trace, ok := s.traces[jobID]
+	if projectID != s.pipeline.ProjectID || !ok {
+		return "", errors.New("trace unavailable")
+	}
+	return trace, nil
+}
+
+func (s *fakeGitLabPack) CIChangedFiles(context.Context, gitlab.MRRef, string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.fileCalls++
+	return s.mr.ChangedFiles, s.filesErr
 }
 
 func (s *fakeGitLabPack) FetchMRDiff(_ context.Context, ref gitlab.MRRef) ([]gitlab.Diff, error) {
@@ -259,7 +303,7 @@ func TestGitLabPackGeneratedDiff(t *testing.T) {
 
 func TestGitLabPackCopyAndWarnings(t *testing.T) {
 	s := &fakeGitLabPack{
-		mr:    review.Change{Platform: review.GitLab, Repo: "g/p", Number: 5, CIState: "FAILURE", PipelineURL: "https://gitlab.example.test/g/p/-/pipelines/7"},
+		mr:    review.Change{Platform: review.GitLab, Repo: "g/p", Number: 5, HeadSHA: "abc", CIState: "FAILURE", PipelineURL: "https://gitlab.example.test/g/p/-/pipelines/7"},
 		diffs: []gitlab.Diff{{NewPath: "a.go", Patch: "@@ -0,0 +1 @@\n+value\n"}, {NewPath: "big.go", TooLarge: true}},
 	}
 	h := gitLabPackHarness(s)
@@ -274,17 +318,17 @@ func TestGitLabPackCopyAndWarnings(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertContainsAll(t, h.stdout.String(), "Copied g/p!5 raw JSON")
-	if s.diffCalls != 1 || len(bundle.Warnings) != 1 || len(bundle.PR.ChangedFiles) != 2 || strings.Contains(bundle.Markdown, "gh prloop ci") {
+	if s.diffCalls != 1 || len(bundle.Warnings) != 2 || s.pipelineCalls != 1 || len(bundle.PR.ChangedFiles) != 2 || strings.Contains(bundle.Markdown, "gh prloop ci") {
 		t.Fatalf("unexpected bundle or extra requests: %+v", bundle)
 	}
-	assertContainsAll(t, bundle.Markdown, bundle.Warnings[0], "big.go", "too large", s.mr.PipelineURL, "failed jobs", "a.go")
+	assertContainsAll(t, bundle.Markdown, bundle.Warnings[0], bundle.Warnings[1], "GitLab CI", "big.go", "too large", s.mr.PipelineURL, "failed jobs", "a.go")
 	s.diffErr = errors.New("offline")
 	h.stdout.Reset()
 	if code := h.app.run(context.Background(), []string{"pack", "g/p!5", "--copy", "--ci=false", "--role=reviewer"}); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.stderr)
 	}
 	assertContainsAll(t, copied, "MR Review Context", "Warning", "offline", "inspect missing diffs in GitLab")
-	if strings.Contains(copied, s.mr.PipelineURL) || strings.Contains(copied, "--diff=false") {
+	if s.pipelineCalls != 1 || strings.Contains(copied, s.mr.PipelineURL) || strings.Contains(copied, "--diff=false") {
 		t.Fatalf("unexpected pipeline link: %s", copied)
 	}
 }

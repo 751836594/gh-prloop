@@ -11,7 +11,7 @@
 **Follow up on GitHub pull requests and GitLab merge requests from your terminal.**
 
 > `tuicr` handles pre-PR review. `gh-dash` lists your PRs.
-> **`gh-prloop`** filters bot noise, shows which reviews need your attention across **GitHub & GitLab** (including self-managed instances), and packs feedback and diffs into Markdown for coding agents. On GitHub, it also separates flaky CI failures from real regressions.
+> **`gh-prloop`** filters bot noise, shows which reviews need your attention, and packs feedback and diffs into Markdown for coding agents. It diagnoses CI failures on **GitHub and GitLab**, including self-managed GitLab instances.
 
 - **GitHub PRs & GitLab MRs in one CLI** — triage author & reviewer queues and pack review context for GitHub.com, GitLab.com, and self-managed GitLab (`--platform github|gitlab|auto`).
 - **Zero external dependencies in core CLI** — pure Go standard library, fast single binary.
@@ -30,8 +30,9 @@
 | `pack` — Author & reviewer Markdown/JSON bundles, `--diff`, `--file`, `file:line` & blob anchors, `--copy` | ✅ | ✅ |
 | `ack` — Acknowledge non-blocking feedback locally | ✅ | ✅ |
 | `watch` — Monitor queue changes with optional desktop alerts | ✅ | ✅ |
-| `ci` / `ack --ci` — CI diagnosis, `--rerun-flakes` & local flake snoozing | ✅ | Pipeline status & link in `inbox`/`pack` |
-| `stats` / `doctor` — Contributor stats, quotas & health check | ✅ | — |
+| `ci` / `ack --ci` — CI diagnosis and local flake snoozing | ✅ | ✅ |
+| `ci --rerun-flakes` (including `--dry-run`) | ✅ | — |
+| `stats` / `doctor` / `init` — Contributor stats, health check & setup | ✅ | ✅ |
 
 ---
 
@@ -140,7 +141,7 @@ GitLab inbox caching requires an explicit `--cache` duration. The `cacheTTL` set
 
 GitLab change JSON from `inbox --changes` or `watch` has a top-level `"platform": "gitlab"` and a `key` like `group/subgroup/project!123` for each change. The `NEW_PR` event also labels new MRs. `REMOVED` means the MR left the queried open queue with its final state unconfirmed.
 
-### 2. Diagnose failing GitHub CI jobs (flake vs. PR regression)
+### 2. Diagnose failing CI jobs on GitHub and GitLab
 ```bash
 gh prloop ci                                # Auto-detect current git branch's PR
 gh prloop ci owner/repo#123
@@ -152,6 +153,23 @@ gh prloop ci --failed --bucket APPROVED_CI_FAIL --json
 gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
 Concurrently fetches failing GitHub Actions job logs — and extracts `CheckRun` output (`title`, `summary`, `annotations` with `file:line`) plus `StatusContext.description` for non-Actions checks (CodeQL, Codecov, CircleCI, Vercel, etc.) — strips timestamps/ANSI noise, classifies whether the failure overlaps with your PR's modified files (`LIKELY_PR_REGRESSION`) or matches transient/external issues (`LIKELY_EXTERNAL_OR_FLAKE`), and clusters shared failure signatures across PRs in batch / `--failed` runs.
+
+#### Diagnose GitLab pipelines
+
+```bash
+gh prloop ci 'group/subgroup/project!123'
+gh prloop ci 'group/subgroup/project!123' 'group/subgroup/project!456'
+gh prloop ci 'https://gitlab.com/group/subgroup/project/-/merge_requests/123' --json
+gh prloop ci --platform gitlab  # Match the current branch's open MR
+gh prloop ci --platform gitlab --failed --summary \
+  --repo group/subgroup/project --limit 20 --bucket APPROVED_CI_FAIL --cache 60s
+```
+
+`ci` reads failed GitLab job logs and groups failures by root cause. Use `--failed` to scan your open MRs in `CI_FAILED` and `APPROVED_CI_FAIL`. Use `--repo` for project paths, `--limit` to bound the scan, `--bucket` to pick a failing bucket, and `--cache` to opt in to reusing a recent inbox fetch. `--summary` shows the grouped failures, and `--json` exports structured results.
+
+GitLab diagnosis uses required failed jobs on the current commit and skips superseded attempts. If a log is unavailable or exceeds 4 MiB, `ci` keeps the other results, marks that job `UNKNOWN`, and exits with code 1. `pack` includes a warning, and `ack --ci --all-flakes` skips the MR.
+
+MR references and HTTPS URLs on the configured GitLab host or its aliases select GitLab. Use `--platform github|gitlab|auto` to select the platform explicitly. Reruns and their `--dry-run` previews are specific to GitHub Actions.
 
 ### 3. Pack clean follow-up & review context for your coding agent (GitHub & GitLab)
 ```bash
@@ -186,7 +204,7 @@ Omit the reference and select GitLab with `--platform gitlab` or `defaultPlatfor
 
 Pack uses the destination of a Markdown link, including relative and reference links. It attaches GitLab blob snippets only for the source branch in its own project or the exact head commit in the source or target project. Each discussion shows a given snippet once.
 
-The GitLab CI section shows the pipeline status and link when available. Use `--ci=false` to skip pipeline details. If GitLab omits diffs, Markdown lists up to five affected files and summarizes the rest. GitLab JSON includes all `warnings` and adds `"platform": "gitlab"` alongside the `pr` field.
+By default, the GitLab CI section shows the pipeline status and link when available and includes diagnostics for a failed pipeline. Use `--ci=false` to skip CI details. If GitLab omits diffs, Markdown lists up to five affected files and summarizes the rest. GitLab JSON includes all `warnings` and adds `"platform": "gitlab"` alongside the `pr` field.
 
 ### 4. Acknowledge non-blocking maintainer notes & known CI flakes locally
 ```bash
@@ -201,7 +219,7 @@ gh prloop ack --list                         # List locally acknowledged PRs
 gh prloop ack --undo owner/repo#123          # Restore one or more PRs to normal triage
 gh prloop ack --platform github --clear      # Clear GitHub acknowledgments
 ```
-GitHub acknowledgments are stored locally in `~/.config/gh-prloop/state.json`. Merge conflicts stay visible. Plain `ack` leaves failing CI checks visible. GitHub-only `ack --ci` (including `--all-flakes`) binds to the current `headSHA` and failing check set and resurfaces on any new commit, new failing check, new human comment, or `--until` expiry.
+GitHub acknowledgments are stored locally in `~/.config/gh-prloop/state.json`. Merge conflicts stay visible. Plain `ack` leaves failing CI checks visible. On GitHub, `ack --ci` (including `--all-flakes`) binds to the current `headSHA` and failing check set and resurfaces on any new commit, new failing check, new human comment, or `--until` expiry.
 
 #### Acknowledge GitLab MRs
 
@@ -216,9 +234,28 @@ gh prloop ack --platform gitlab --clear        # Clear for the current GitLab ho
 
 `ack` uses the same reference and branch lookup rules as `pack`, including HTTPS MR URLs on `gitlabHost` or a configured alias. Each batch must use references from a single platform.
 
-New human feedback or `--until` expiry can bring an acknowledged MR back into the actionable queue. Formal change requests, re-review reminders after new commits, CI failures, and merge conflicts stay visible. On either platform, use `--no-acks` with `inbox` or `watch` to ignore local acknowledgments.
+New human feedback or `--until` expiry can bring an acknowledged MR back into the actionable queue. Plain `ack` handles non-blocking feedback. Formal change requests, re-review reminders after new commits, and merge conflicts stay visible. On either platform, use `--no-acks` with `inbox` or `watch` to ignore local acknowledgments.
 
 GitLab acknowledgments, inbox cache, and snapshots live under `gitlab/` in the configuration directory, scoped by the API host (including its port) and numeric GitLab user ID. The CLI confirms the account with GitLab before using acknowledgments or cached data. GitHub continues to use `state.json`, `inbox-cache.json`, and `snapshot.json` in the configuration root.
+
+#### Snooze known GitLab CI flakes
+
+```bash
+gh prloop ack 'group/subgroup/project!123' --ci --until 7d --note "Runner timeout"
+gh prloop ack 'group/subgroup/project!123' 'group/subgroup/project!456' --ci
+gh prloop ack --platform gitlab --ci  # Current branch's MR
+gh prloop ack --platform gitlab --ci --all-flakes --dry-run --json \
+  --repo group/subgroup/project --limit 20
+gh prloop ack --platform gitlab --ci --list --json
+gh prloop ack 'group/subgroup/project!123' --ci --undo
+gh prloop ack --platform gitlab --ci --clear
+```
+
+For specific MRs, diagnose the failures with `ci` and use `ack --ci` once you confirm that every failed job is a flake. `--all-flakes` automatically selects MRs whose failed jobs are all classified `LIKELY_EXTERNAL_OR_FLAKE`. Add `--dry-run` to preview the batch.
+
+A snooze is tied to the head commit SHA and failed job IDs. Use `--until` to set its expiry and `--note` to add a local note.
+
+GitLab stores CI acknowledgments in `ci/state.json` under the host and account directory. Combine `--ci` with `--list`, `--undo`, or `--clear` to manage just those records. `--no-acks` bypasses both feedback and CI acknowledgments.
 
 ### 5. Watch for incremental PR or MR changes (read-only background monitor)
 ```bash
@@ -240,9 +277,14 @@ gh prloop init                              # Interactive wizard to create ~/.co
 gh prloop init --yes --force --lang en      # Non-interactive defaults (overwrite existing config.json)
 gh prloop doctor                            # Check token source, GraphQL/REST quotas, config.json & state.json
 gh prloop doctor --json
+gh prloop stats --platform gitlab --json
+gh prloop doctor --platform gitlab --json
+gh prloop init --platform gitlab
 ```
 
-`stats` and `doctor` are GitHub-only.
+GitLab `stats` counts MRs you authored. Merge rate is `merged / (merged + closed)`. The project ranking uses up to 100 merged MRs, ordered by most recent update. Pull Shark progress is specific to GitHub.
+
+GitLab `doctor` runs read-only checks for the current account and configured host. `init --platform` saves the selected `defaultPlatform`. Interactive `init --platform gitlab` prompts for `gitlabHost` and `gitlabRemoteHosts`.
 
 ### 7. Shell completions (`zsh` / `bash` / `fish`) & bilingual `--help`
 Generate zero-dependency tab completion scripts (supporting subcommands, flags, enum values like `--platform` / `--bucket` / `--role` / `--lang` / `--format`, and both `gh prloop` and standalone `gh-prloop`):
@@ -282,7 +324,7 @@ Set persistent defaults (overridden by CLI flags and configurable via `GH_PRLOOP
 }
 ```
 
-- Set `defaultPlatform` to `github` (default), `gitlab`, or `auto` for `inbox`, `watch`, and reference-free `pack` and `ack`. Use `--platform github|gitlab|auto` to override it. Without a reference, `auto` uses Git fetch remotes. If no remote matches or both platforms match, pass `--platform github` or `--platform gitlab`.
+- Set `defaultPlatform` to `github` (default), `gitlab`, or `auto` for `inbox`, `watch`, `stats`, `doctor`, and reference-free `ci`, `pack`, and `ack`. Use `--platform github|gitlab|auto` to override it. Without a reference, `auto` uses Git fetch remotes. If no remote matches or both platforms match, pass `--platform github` or `--platform gitlab`.
 - `gitlabHost` sets the GitLab API host as `host[:port]` without a scheme. It defaults to `gitlab.com`. GitLab API requests use this host and its credentials.
 - `gitlabRemoteHosts` lists optional aliases for Git fetch remotes and HTTPS MR URLs, for example `["gitlab-mirror.example.com"]`. HTTPS must match the configured host and port (default 443). SSH can use a different port.
 
@@ -290,7 +332,7 @@ Set persistent defaults (overridden by CLI flags and configurable via `GH_PRLOOP
 
 ## Use with Coding Agents (Official Skill)
 
-The bundled Skill teaches coding agents to triage, pack, and follow up on GitHub PRs and GitLab MRs. For GitHub, it also covers CI diagnosis and safe handling of `APPROVED_CI_FAIL`.
+The bundled Skill covers triage, review bundles, CI diagnosis, and local follow-up on GitHub PRs and GitLab MRs, including how to handle `APPROVED_CI_FAIL`.
 
 Install with the Agent Skills CLI:
 ```bash
@@ -331,7 +373,7 @@ Pipe `gh prloop pack` into your CLI agent or clipboard. Omit the reference to lo
 gh prloop pack | claude -p -
 gh prloop pack owner/repo#123 --diff | pbcopy
 ```
-By default, `pack` excludes bot chatter and includes available inline diff snippets for unaddressed review threads. For GitHub PRs, it also extracts key CI error lines. Passing `--diff` skips noisy lockfiles and generated files (`go.sum`, `package-lock.json`, `*.pb.go`, etc.) and caps output to `--max-diff-lines` (default `400`, `0` for unlimited). You can also install the official Agent Skill with `npx skills add 751836594/gh-prloop`.
+By default, `pack` excludes bot chatter and includes available inline diff snippets for unaddressed review threads. It includes CI failure diagnostics for both GitHub PRs and GitLab MRs. Passing `--diff` skips noisy lockfiles and generated files (`go.sum`, `package-lock.json`, `*.pb.go`, etc.) and caps output to `--max-diff-lines` (default `400`, `0` for unlimited). You can also install the official Agent Skill with `npx skills add 751836594/gh-prloop`.
 
 ### Does `gh-prloop` write to GitHub or GitLab?
 Review data is read-only on both platforms. The only remote write is an explicit `gh prloop ci --rerun-flakes` to rerun GitHub Actions jobs classified as `LIKELY_EXTERNAL_OR_FLAKE`. Use `--dry-run` to preview, and follow the job link if GitHub returns HTTP 403. Acknowledgments, inbox cache, and queue snapshots are saved locally.

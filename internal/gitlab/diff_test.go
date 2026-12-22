@@ -129,7 +129,7 @@ func TestFetchMRDiffPaginates(t *testing.T) {
 			t.Error("missing REST request headers")
 		}
 		if r.Method != http.MethodGet || r.URL.EscapedPath() != path ||
-			query.Get("unidiff") != "true" || query.Get("per_page") != strconv.Itoa(mrDiffPageSize) {
+			query.Get("unidiff") != "true" || query.Get("per_page") != strconv.Itoa(restPageSize) {
 			t.Errorf("unexpected diff request: %s %s", r.Method, r.URL.RequestURI())
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -220,7 +220,7 @@ func TestFetchMRDiffPageLimit(t *testing.T) {
 	var requests atomic.Int32
 	client := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		page := int(requests.Add(1))
-		if page <= maxMRDiffPages {
+		if page <= maxRESTPages {
 			w.Header().Set("X-Next-Page", strconv.Itoa(page+1))
 		}
 		fmt.Fprint(w, `[]`)
@@ -229,8 +229,8 @@ func TestFetchMRDiffPageLimit(t *testing.T) {
 	if got != nil || err == nil || !strings.Contains(err.Error(), "page limit") {
 		t.Fatalf("FetchMRDiff() = %+v, %v, want a page limit error", got, err)
 	}
-	if count := int(requests.Load()); count != maxMRDiffPages {
-		t.Fatalf("requests = %d, want %d", count, maxMRDiffPages)
+	if count := int(requests.Load()); count != maxRESTPages {
+		t.Fatalf("requests = %d, want %d", count, maxRESTPages)
 	}
 }
 

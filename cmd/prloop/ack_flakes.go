@@ -32,16 +32,7 @@ type ackAllFlakesReport struct {
 	Skipped []ackFlakeSkipped `json:"skipped"`
 }
 
-type ackAllFlakesOptions struct {
-	dryRun     bool
-	repoFilter string
-	limit      int
-	note       string
-	until      time.Time
-	jsonOut    bool
-}
-
-func (a *app) runAckAllFlakes(ctx context.Context, dir string, cfg config.Config, opts ackAllFlakesOptions, now time.Time, style render.Style, tr i18n.Bundle) int {
+func (a *app) runAckAllFlakes(ctx context.Context, dir string, cfg config.Config, opts ackOptions, style render.Style, tr i18n.Bundle) int {
 	fetched, code := a.fetchInboxPRs(ctx, triage.RoleAuthor, opts.repoFilter, opts.limit, 0, tr)
 	if code != 0 {
 		return code
@@ -58,7 +49,7 @@ func (a *app) runAckAllFlakes(ctx context.Context, dir string, cfg config.Config
 		a.errf("error loading state: %v\n", err)
 		return 1
 	}
-	acks := activeAckInfoMap(st, now)
+	acks := activeAckInfoMap(st, opts.now)
 	botFilter := triage.NewBotFilter(false, cfg.IgnoreBots)
 	triaged := triage.TriageAllForRoleWithAckInfo(triage.RoleAuthor, prs, fetched.viewer, botFilter, acks)
 	refs := failingPRRefs(triaged, map[triage.Bucket]struct{}{
@@ -75,10 +66,17 @@ func (a *app) runAckAllFlakes(ctx context.Context, dir string, cfg config.Config
 		return 1
 	}
 	results := diagnosePRs(ctx, svc, refs, botFilter)
+	return a.finishAckAllFlakes(dir, results, opts, style, tr)
+}
+
+func (a *app) finishAckAllFlakes(dir string, results []ciPRResult, opts ackOptions, style render.Style, tr i18n.Bundle) int {
+	if len(results) == 0 {
+		return a.renderAckFlakesEmpty(opts.dryRun, opts.jsonOut, style, tr)
+	}
 	eligible, skipped, hasFetchErr := classifyFlakeAckCandidates(results)
 
 	if !opts.dryRun && len(eligible) > 0 {
-		if err := persistFlakeAcks(dir, st, eligible, opts.note, now, opts.until); err != nil {
+		if err := persistFlakeAcks(dir, eligible, opts); err != nil {
 			a.errf("error saving state: %v\n", err)
 			return 1
 		}
@@ -94,13 +92,9 @@ func (a *app) runAckAllFlakes(ctx context.Context, dir string, cfg config.Config
 		if code := a.writeJSON(report); code != 0 {
 			return code
 		}
-		if hasFetchErr {
-			return 1
-		}
-		return 0
+	} else {
+		a.renderAckAllFlakes(report, opts.note, opts.until, style, tr)
 	}
-
-	a.renderAckAllFlakes(report, opts.note, opts.until, style, tr)
 	if hasFetchErr {
 		return 1
 	}
@@ -111,7 +105,7 @@ func classifyFlakeAckCandidates(results []ciPRResult) (eligible []ackFlakeEntry,
 	eligible = make([]ackFlakeEntry, 0)
 	skipped = make([]ackFlakeSkipped, 0)
 	for _, r := range results {
-		if r.err != nil {
+		if r.Error != "" {
 			hasFetchErr = true
 			skipped = append(skipped, ackFlakeSkipped{PR: r.PR, Kind: "error", Detail: r.Error})
 			continue
@@ -162,16 +156,21 @@ func nonFlakeReason(diags []triage.JobDiagnosis) string {
 	return ""
 }
 
-func persistFlakeAcks(dir string, st config.State, entries []ackFlakeEntry, note string, now, until time.Time) error {
+// Reload after network calls so an intervening acknowledgment is retained.
+func persistFlakeAcks(dir string, entries []ackFlakeEntry, opts ackOptions) error {
+	st, err := config.LoadState(dir)
+	if err != nil {
+		return err
+	}
 	var untilPtr *time.Time
-	if !until.IsZero() {
-		u := until.UTC()
+	if !opts.until.IsZero() {
+		u := opts.until.UTC()
 		untilPtr = &u
 	}
 	for _, e := range entries {
 		key := strings.ToLower(strings.TrimSpace(e.PR))
-		st.SetAckWithMetaEntry(key, now, config.AckMeta{
-			Note:            note,
+		st.SetAckWithMetaEntry(key, opts.now, config.AckMeta{
+			Note:            opts.note,
 			Until:           untilPtr,
 			CIHeadSHA:       e.HeadSHA,
 			CIFailingChecks: e.FailingChecks,

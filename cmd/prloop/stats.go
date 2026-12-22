@@ -5,9 +5,9 @@ import (
 	"flag"
 	"fmt"
 
-	"github.com/751836594/gh-prloop/internal/github"
 	"github.com/751836594/gh-prloop/internal/i18n"
 	"github.com/751836594/gh-prloop/internal/render"
+	"github.com/751836594/gh-prloop/internal/review"
 )
 
 const (
@@ -19,6 +19,7 @@ const (
 func (a *app) runStats(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("stats", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
+	platformFlag := fs.String("platform", "", "Stats platform: github (default), gitlab, or auto")
 	langFlag := fs.String("lang", "", "Output language (en, zh, auto)")
 	jsonOut := fs.Bool("json", false, "Output machine-readable JSON")
 	noColor := fs.Bool("no-color", false, "Disable ANSI color output")
@@ -29,24 +30,39 @@ func (a *app) runStats(ctx context.Context, args []string) int {
 		a.errf("unexpected argument %q\n", fs.Arg(0))
 		return 2
 	}
-
-	tr, langCode := a.resolveLang(*langFlag, a.loadConfig())
-	if langCode != 0 {
-		return langCode
-	}
-
-	svc, err := a.service(ctx)
+	explicit, err := parsePlatformFlag(fs, *platformFlag)
 	if err != nil {
 		a.errf("error: %v\n", err)
-		return 1
+		return 2
 	}
 
-	stats, err := svc.GetUserStats(ctx)
-	if err != nil {
-		a.errf("error fetching stats: %v\n", err)
+	cfg, err := a.readConfig()
+	if err != nil && explicit != platformGitHub {
+		a.errln("error: cannot select a platform without a readable config")
 		return 1
 	}
+	platform, err := resolvePlatform(ctx, explicit, cfg)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 2
+	}
+	tr, code := a.resolveLang(*langFlag, cfg)
+	if code != 0 {
+		return code
+	}
+	tr.GitLab = platform == review.GitLab
+
+	stats, code := a.fetchStats(ctx, platform, cfg.GitLabHost)
+	if code != 0 {
+		return code
+	}
 	if *jsonOut {
+		if tr.GitLab {
+			return a.writeJSON(struct {
+				review.UserStats
+				Platform string `json:"platform"`
+			}{UserStats: stats, Platform: review.GitLab})
+		}
 		return a.writeJSON(stats)
 	}
 
@@ -54,7 +70,27 @@ func (a *app) runStats(ctx context.Context, args []string) int {
 	return 0
 }
 
-func (a *app) renderStats(stats github.UserStats, st render.Style, tr i18n.Bundle) {
+func (a *app) fetchStats(ctx context.Context, platform, host string) (stats review.UserStats, code int) {
+	var err error
+	if platform == review.GitLab {
+		stats, err = a.gitlabStats(ctx, host)
+	} else {
+		var svc githubService
+		svc, err = a.service(ctx)
+		if err != nil {
+			a.errf("error: %v\n", err)
+			return review.UserStats{}, 1
+		}
+		stats, err = svc.GetUserStats(ctx)
+	}
+	if err != nil {
+		a.errf("error fetching stats: %v\n", err)
+		return review.UserStats{}, 1
+	}
+	return stats, 0
+}
+
+func (a *app) renderStats(stats review.UserStats, st render.Style, tr i18n.Bundle) {
 	lbl := tr.Stats()
 	name := stats.Login
 	if stats.Name != "" {
@@ -77,23 +113,9 @@ func (a *app) renderStats(stats github.UserStats, st render.Style, tr i18n.Bundl
 	a.outstr(render.HeaderCardLines(st, "gh-prloop stats", name, []string{summaryLine}))
 	a.outln()
 
-	a.outln(render.SectionDividerWidth(st, st.Cyan("● "+lbl.PullSharkHeader), "", ruleWidth))
-	a.outln()
-	tier, nextTarget, nextLabel := pullSharkProgress(stats.MergedPRs)
-	labelW := max(render.DisplayWidth(lbl.CurrentTier), render.DisplayWidth(lbl.NextTier))
-	a.outf("  %s  %s\n", st.Dim(render.PadRight(lbl.CurrentTier, labelW)), st.Bold(tier))
-	if nextTarget > 0 {
-		rem := fmt.Sprintf(lbl.RemainingFmt, nextTarget-stats.MergedPRs)
-		a.outf("  %s  %s  %s  %s\n\n",
-			st.Dim(render.PadRight(lbl.NextTier, labelW)),
-			st.Bold(nextLabel),
-			render.ProgressBar(stats.MergedPRs, nextTarget, statsProgressBarWidth),
-			st.Dim("("+rem+")"),
-		)
-	} else {
-		a.outf("  %s\n\n", st.Green("✓ "+lbl.MaxTierUnlocked))
+	if !tr.GitLab {
+		a.renderPullShark(stats.MergedPRs, st, lbl, ruleWidth)
 	}
-
 	if len(stats.RecentRepos) == 0 {
 		return
 	}
@@ -118,6 +140,25 @@ func (a *app) renderStats(stats github.UserStats, st render.Style, tr i18n.Bundl
 			st.Dim(stars+" ★"),
 		)
 	}
+}
+
+func (a *app) renderPullShark(merged int, st render.Style, lbl i18n.StatsLabels, ruleWidth int) {
+	a.outln(render.SectionDividerWidth(st, st.Cyan("● "+lbl.PullSharkHeader), "", ruleWidth))
+	a.outln()
+	tier, nextTarget, nextLabel := pullSharkProgress(merged)
+	labelW := max(render.DisplayWidth(lbl.CurrentTier), render.DisplayWidth(lbl.NextTier))
+	a.outf("  %s  %s\n", st.Dim(render.PadRight(lbl.CurrentTier, labelW)), st.Bold(tier))
+	if nextTarget == 0 {
+		a.outf("  %s\n\n", st.Green("✓ "+lbl.MaxTierUnlocked))
+		return
+	}
+	rem := fmt.Sprintf(lbl.RemainingFmt, nextTarget-merged)
+	a.outf("  %s  %s  %s  %s\n\n",
+		st.Dim(render.PadRight(lbl.NextTier, labelW)),
+		st.Bold(nextLabel),
+		render.ProgressBar(merged, nextTarget, statsProgressBarWidth),
+		st.Dim("("+rem+")"),
+	)
 }
 
 func pullSharkProgress(merged int) (current string, nextTarget int, nextLabel string) {

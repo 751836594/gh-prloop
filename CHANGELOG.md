@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Acknowledge GitLab MR feedback locally with `ack` and monitor changes to the author or reviewer queue with `watch`. Select the platform with `--platform` or `defaultPlatform`.
 - Compare GitLab inbox snapshots with `--changes` and opt in to caching with `--cache`. GitLab acknowledgments, caches, and snapshots are isolated by API host and account.
+- Diagnose GitLab pipeline failures with `ci` for specific MRs, the current branch, or the open failed-CI queue. Include failure diagnostics in `pack` by default.
+- Snooze known GitLab CI flakes locally with `ack --ci`. Single and batch acknowledgments match the head commit SHA and failed job IDs and use a separate `ci/state.json`.
+- Use `--platform github|gitlab|auto` with `ci`, `stats`, `doctor`, and `init`, with completion for Bash, Zsh, and Fish. GitLab supports authored MR statistics, current account verification, and interactive host and alias setup.
 
 ### Fixed
 

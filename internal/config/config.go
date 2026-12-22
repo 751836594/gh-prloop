@@ -84,6 +84,18 @@ func SaveConfig(dir string, cfg Config) error {
 	return writeFileAtomic(filepath.Join(dir, configFileName), encoded)
 }
 
+// CheckInboxCache reports read and parse errors for the entire cache store.
+func CheckInboxCache(dir string) error {
+	_, err := readInboxCacheFile(dir)
+	return err
+}
+
+// CheckSnapshotStore reports read and parse errors for the entire snapshot store.
+func CheckSnapshotStore(dir string) error {
+	_, err := readSnapshotStore(dir)
+	return err
+}
+
 func normalizeAndValidateConfig(cfg Config) (Config, error) {
 	if cfg.MaxDiffLines != nil && *cfg.MaxDiffLines < 0 {
 		return Config{}, errors.New("config maxDiffLines must be >= 0")

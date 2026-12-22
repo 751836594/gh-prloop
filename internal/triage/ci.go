@@ -4,6 +4,8 @@ import (
 	"path"
 	"regexp"
 	"strings"
+
+	"github.com/751836594/gh-prloop/internal/review"
 )
 
 const (
@@ -35,6 +37,15 @@ var (
 	ansiRe         = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 	timestampRe    = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+`)
 	goTestSourceRe = regexp.MustCompile(`_test\.go:\d+:`)
+)
+
+var (
+	gitLabCSIRe        = regexp.MustCompile(`\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]`)
+	gitLabFooterRe     = regexp.MustCompile(`(?i)^error:[ \t]*job failed(?:: (?:command terminated with )?exit (?:code|status) [0-9]+)?\.?$`)
+	gitLabCredentialRe = regexp.MustCompile(
+		`(?i)\b(?:authorization|[a-z0-9_-]+[_-]token|(?:[a-z0-9_-]+[_-])?(?:password|passwd|pwd))["']?[ \t]*[:=]|` +
+			`(?:^|["'])token["']?[ \t]*:|\b(?:token["']?[ \t]*=|bearer[ \t]+)|--(?:password|token)[ \t]+|\bglpat-[\w-]+`,
+	)
 )
 
 var nonErrorLinePrefixes = []string{
@@ -286,6 +297,56 @@ func DiagnoseJob(checkName string, jobID int64, detailsURL, rawLog string, chang
 	diag.Classification, diag.Reason = classifyJobFailure(joined, changedFiles)
 	diag.Signature = FailureSignature(diag)
 	return diag
+}
+
+// DiagnoseGitLabJob removes runner metadata and credential lines before diagnosing a job trace.
+func DiagnoseGitLabJob(check review.Check, rawLog string, changedFiles []string) JobDiagnosis {
+	diag := DiagnoseJob(check.Name, check.JobID, check.DetailsURL, cleanGitLabLog(rawLog), changedFiles)
+	if diag.Classification == CILikelyExternalFlake {
+		return diag
+	}
+	for _, line := range diag.ErrorLines {
+		if !isErrorSignal(line) {
+			continue
+		}
+		// Keep structured test signatures and use the error text for untagged failures.
+		withError := diag
+		withError.Reason = line
+		diag.Signature = FailureSignature(withError)
+		break
+	}
+	return diag
+}
+
+func cleanGitLabLog(rawLog string) string {
+	var cleaned strings.Builder
+	cleaned.Grow(len(rawLog))
+	for rawLog != "" {
+		var line string
+		line, rawLog, _ = strings.Cut(rawLog, "\n")
+		if strings.Contains(line, "\x1b[") {
+			line = gitLabCSIRe.ReplaceAllString(line, "")
+		}
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "section_start:") || strings.HasPrefix(line, "section_end:") {
+			// The carriage return separates the marker from any visible text.
+			_, line, _ = strings.Cut(line, "\r")
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+		}
+		line = strings.ReplaceAll(line, "\r", " ")
+		if gitLabFooterRe.MatchString(line) {
+			continue
+		}
+		if gitLabCredentialRe.MatchString(line) {
+			line = "[redacted credential]"
+		}
+		cleaned.WriteString(line)
+		cleaned.WriteByte('\n')
+	}
+	return cleaned.String()
 }
 
 func classifyJobFailure(joined string, changedFiles []string) (class CIClassification, reason string) {

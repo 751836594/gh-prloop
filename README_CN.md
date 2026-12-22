@@ -11,7 +11,7 @@
 **在终端里跟进 GitHub 的拉取请求（PR）和 GitLab 的合并请求（MR）。**
 
 > `tuicr` 解决推送前（Pre-PR）的本地审查，`gh-dash` 帮你浏览 PR 列表。
-> **`gh-prloop`** 横跨 **GitHub 与 GitLab**（含自建实例）过滤机器人噪音、列出真正需要你处理的评审反馈，并将讨论与代码变更打包成 Markdown 喂给 Coding Agent；在 GitHub 上还能自动区分偶发 CI 波动与真实代码回归。
+> **`gh-prloop`** 过滤机器人噪音，列出需要你处理的评审反馈，并将讨论与代码变更打包成 Markdown 交给 Coding Agent。它可以诊断 **GitHub 和 GitLab** 的 CI 失败，支持自建 GitLab 实例。
 
 - **双平台统一跟进（GitHub PR + GitLab MR）**：支持作者与审稿人双视角收件箱和评审上下文打包，兼容 GitHub.com、GitLab.com 与企业自建 GitLab（`--platform github|gitlab|auto`）。
 - **核心零外部依赖**：纯 Go 标准库实现，编译极快、单二进制分发。
@@ -30,8 +30,9 @@
 | `pack` — 作者/审稿人 Markdown/JSON 打包、`--diff`、`--file`、`file:line` 与 blob 锚点、`--copy` | ✅ | ✅ |
 | `ack` — 在本地标记非阻塞反馈已读 | ✅ | ✅ |
 | `watch` — 监控队列变化，可选桌面通知 | ✅ | ✅ |
-| `ci` / `ack --ci` — CI 诊断、`--rerun-flakes` 与本地静默偶发失败 | ✅ | 在 `inbox`/`pack` 中展示流水线状态与直达链接 |
-| `stats` / `doctor` — 贡献统计、配额与环境自检 | ✅ | — |
+| `ci` / `ack --ci` — CI 诊断与本地静默偶发失败 | ✅ | ✅ |
+| `ci --rerun-flakes`（含 `--dry-run` 预览） | ✅ | — |
+| `stats` / `doctor` / `init` — 贡献统计、自检与配置向导 | ✅ | ✅ |
 
 ---
 
@@ -140,7 +141,7 @@ GitLab 收件箱需要显式传入 `--cache` 和时长才会启用缓存。`cach
 
 GitLab 的 `inbox --changes` 和 `watch` 增量 JSON 顶层包含 `"platform": "gitlab"`，每条变化的 `key` 形如 `group/subgroup/project!123`。新进入队列的 MR 仍使用 `NEW_PR`。`REMOVED` 表示 MR 离开了本次查询的开放队列，最终状态尚未确认。
 
-### 2. 诊断失败的 GitHub CI 任务（区分代码回归与外部偶发失败）
+### 2. 诊断 GitHub 和 GitLab 的 CI 失败
 ```bash
 gh prloop ci                                # 自动推断当前 Git 分支对应的 PR
 gh prloop ci owner/repo#123
@@ -152,6 +153,23 @@ gh prloop ci --failed --bucket APPROVED_CI_FAIL --json
 gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
 并发拉取失败的 GitHub Actions 日志，同时针对非 Actions 外部检查（CodeQL、Codecov、CircleCI、Vercel 等）自动提取 `CheckRun` 的 `title` / `summary` / `annotations`（含 `file:line`）及 `StatusContext.description`；去除 ANSI 转义与时间戳后结合 PR 修改文件列表自动归类为 `LIKELY_PR_REGRESSION`（疑似本次 PR 回归）或 `LIKELY_EXTERNAL_OR_FLAKE`（疑似外链 429、测试 worker 崩溃、超时或上游数据过期），并在批量或 `--failed` 模式下按失败签名做根因聚类。
+
+#### 诊断 GitLab 流水线
+
+```bash
+gh prloop ci 'group/subgroup/project!123'
+gh prloop ci 'group/subgroup/project!123' 'group/subgroup/project!456'
+gh prloop ci 'https://gitlab.com/group/subgroup/project/-/merge_requests/123' --json
+gh prloop ci --platform gitlab  # 查找当前分支对应的开放 MR
+gh prloop ci --platform gitlab --failed --summary \
+  --repo group/subgroup/project --limit 20 --bucket APPROVED_CI_FAIL --cache 60s
+```
+
+`ci` 读取失败任务的日志并按根因归类。用 `--failed` 扫描你发起的开放 MR 中的 `CI_FAILED` 和 `APPROVED_CI_FAIL`。`--repo` 按项目路径过滤，`--limit` 限制扫描数量，`--bucket` 筛选失败分组，`--cache` 允许复用近期收件箱数据。用 `--summary` 查看根因汇总，或用 `--json` 导出结构化结果。
+
+GitLab 只诊断当前提交上会阻塞流水线的失败任务，跳过已被重试取代的记录。某个任务的日志无法读取或超过 4 MiB 时，`ci` 会保留其他结果，将该任务标为 `UNKNOWN`，并以状态码 1 退出。`pack` 会附上警告，`ack --ci --all-flakes` 会跳过这个 MR。
+
+GitLab MR 引用、来自已配置主机或其别名的 HTTPS MR 链接会选用 GitLab。也可以用 `--platform github|gitlab|auto` 选择平台。重跑及 `--dry-run` 预览仅适用于 GitHub Actions。
 
 ### 3. 一键打包跟进与评审上下文喂给 Coding Agent（GitHub & GitLab）
 ```bash
@@ -186,7 +204,7 @@ gh prloop pack --platform gitlab
 
 Pack 根据 Markdown 链接的目标地址定位代码，支持相对链接和引用式链接。只有链接指向源项目的当前源分支，或指向源项目、目标项目中与 MR 最新提交完全匹配的 SHA 时，才会附上代码片段。同一条讨论中，相同位置的代码片段只展示一次。
 
-GitLab 提供流水线信息时，CI 部分会显示其状态和链接。用 `--ci=false` 跳过流水线详情。如果 GitLab 省略了部分 diff，Markdown 最多列出 5 个受影响的文件，并汇总其余数量。GitLab 的 JSON 输出保留完整的 `warnings` 列表和 `pr` 字段，并带有 `"platform": "gitlab"`。
+GitLab 的 CI 部分默认附带可用的流水线状态和链接，流水线失败时还会附带诊断。用 `--ci=false` 跳过 CI 详情。如果 GitLab 省略了部分 diff，Markdown 最多列出 5 个受影响的文件，并汇总其余数量。GitLab 的 JSON 输出保留完整的 `warnings` 列表和 `pr` 字段，并带有 `"platform": "gitlab"`。
 
 ### 4. 本地标记已读与已知 CI 波动静默
 ```bash
@@ -201,7 +219,7 @@ gh prloop ack --list                         # 查看所有本地已读 PR
 gh prloop ack --undo owner/repo#123          # 撤销一个或多个 PR 的已读状态
 gh prloop ack --platform github --clear      # 清空 GitHub 已读记录
 ```
-GitHub 的已读记录保存在本地 `~/.config/gh-prloop/state.json`。合并冲突始终会显示。普通 `ack` 保留 CI 失败提醒。仅 GitHub 支持的 `ack --ci`（含 `--all-flakes`）按当前 `headSHA` 和失败检查静默提醒，如有新提交、新失败项、新真人评论或 `--until` 到期，提醒会重新显示。
+GitHub 的已读记录保存在本地 `~/.config/gh-prloop/state.json`。合并冲突始终会显示。普通 `ack` 保留 CI 失败提醒。在 GitHub 上，`ack --ci`（含 `--all-flakes`）按当前 `headSHA` 和失败检查静默提醒，如有新提交、新失败项、新真人评论或 `--until` 到期，提醒会重新显示。
 
 #### 标记 GitLab MR 已读
 
@@ -216,9 +234,28 @@ gh prloop ack --platform gitlab --clear        # 清空当前 GitLab 主机和�
 
 `ack` 和 `pack` 使用相同的引用识别和分支查找规则，包括 `gitlabHost` 或已配置别名上的 HTTPS MR 链接。一次批量操作中的引用必须属于同一平台。
 
-有新的真人反馈或 `--until` 到期时，已读 MR 可以重新进入待处理队列。正式的修改要求、新提交后的复审提醒、CI 失败和合并冲突仍会显示。两个平台都可用 `inbox --no-acks` 或 `watch --no-acks` 临时忽略本地已读状态。
+有新的真人反馈或 `--until` 到期时，已读 MR 可以重新进入待处理队列。普通 `ack` 用于确认非阻塞反馈。正式的修改要求、新提交后的复审提醒和合并冲突仍会显示。两个平台都可用 `inbox --no-acks` 或 `watch --no-acks` 临时忽略本地确认记录。
 
 GitLab 将已读记录、收件箱缓存和快照放在配置目录下的 `gitlab/` 子目录，按 API 主机（含端口）和 GitLab 数字用户 ID 隔离。使用已读记录或缓存前，CLI 会向 GitLab 确认当前账号。GitHub 继续使用配置目录根下的 `state.json`、`inbox-cache.json` 和 `snapshot.json`。
+
+#### 静默 GitLab 已知偶发 CI 失败
+
+```bash
+gh prloop ack 'group/subgroup/project!123' --ci --until 7d --note "Runner 超时"
+gh prloop ack 'group/subgroup/project!123' 'group/subgroup/project!456' --ci
+gh prloop ack --platform gitlab --ci  # 当前分支对应的 MR
+gh prloop ack --platform gitlab --ci --all-flakes --dry-run --json \
+  --repo group/subgroup/project --limit 20
+gh prloop ack --platform gitlab --ci --list --json
+gh prloop ack 'group/subgroup/project!123' --ci --undo
+gh prloop ack --platform gitlab --ci --clear
+```
+
+指定 MR 时，先用 `ci` 确认全部失败任务都是偶发失败，再运行 `ack --ci`。`--all-flakes` 会自动选择失败任务均归类为 `LIKELY_EXTERNAL_OR_FLAKE` 的 MR。加 `--dry-run` 可预览本次批量操作。
+
+静默记录绑定当前提交的 SHA 和失败任务 ID。用 `--until` 设置恢复提醒的时间，用 `--note` 添加本地备注。
+
+GitLab 的 CI 确认记录保存在对应主机和账号目录下的 `ci/state.json`。将 `--ci` 与 `--list`、`--undo` 或 `--clear` 搭配使用时，只操作 CI 确认记录。`--no-acks` 同时忽略反馈已读和 CI 确认记录。
 
 ### 5. 只读后台监控 PR / MR 增量变化（支持桌面通知）
 ```bash
@@ -240,9 +277,14 @@ gh prloop init --lang zh                    # 交互式向导创建 ~/.config/gh
 gh prloop init --yes --force --lang zh      # 非交互模式采用默认值写入（--force 覆盖已有配置）
 gh prloop doctor --lang zh                  # 一键自检 Token 来源、GraphQL/REST 剩余配额与本地配置/缓存状态
 gh prloop doctor --json
+gh prloop stats --platform gitlab --json
+gh prloop doctor --platform gitlab --json
+gh prloop init --platform gitlab --lang zh
 ```
 
-`stats` 和 `doctor` 仅支持 GitHub。
+GitLab 的 `stats` 统计你发起的 MR。合并率为 `已合并 / (已合并 + 已关闭)`，项目排名基于最近更新的最多 100 个已合并 MR。Pull Shark 成就进度只在 GitHub 的统计中显示。
+
+GitLab 的 `doctor` 对配置的主机和当前账号执行只读检查。`init --platform` 会将所选平台写入 `defaultPlatform`。交互运行 `init --platform gitlab` 时，会询问 `gitlabHost` 和 `gitlabRemoteHosts`。
 
 ### 7. Shell 自动补全（`zsh` / `bash` / `fish`）与全子命令双语 `--help`
 零依赖生成三端自动补全脚本（一键 Tab 补全子命令、全部参数以及 `--platform` / `--bucket` / `--role` / `--lang` / `--format` 枚举值，同时兼容 `gh prloop` 与独立二进制 `gh-prloop`）：
@@ -282,7 +324,7 @@ gh prloop stats --lang auto                # 按 LC_ALL / LC_MESSAGES / LANG 自
 }
 ```
 
-- `defaultPlatform` 为 `inbox`、`watch` 及省略引用的 `pack` 和 `ack` 选择 `github`（默认）、`gitlab` 或 `auto`。用 `--platform github|gitlab|auto` 覆盖此设置。省略引用时，`auto` 根据 Git 远程仓库的拉取地址判断。没有匹配或同时匹配到两个平台时，请传入 `--platform github` 或 `--platform gitlab`。
+- `defaultPlatform` 为 `inbox`、`watch`、`stats`、`doctor` 及省略引用的 `ci`、`pack` 和 `ack` 选择 `github`（默认）、`gitlab` 或 `auto`。用 `--platform github|gitlab|auto` 覆盖此设置。省略引用时，`auto` 根据 Git 远程仓库的拉取地址判断。没有匹配或同时匹配到两个平台时，请传入 `--platform github` 或 `--platform gitlab`。
 - `gitlabHost` 设置 GitLab API 主机，格式为 `host[:port]`，不带协议，默认为 `gitlab.com`。API 请求发往此主机，认证使用该主机的凭据。
 - `gitlabRemoteHosts` 指定可选的主机别名，用于识别 Git 远程仓库的拉取地址和 HTTPS MR 链接，例如 `["gitlab-mirror.example.com"]`。HTTPS 地址的主机和端口（默认 443）必须与配置匹配。SSH 可以使用不同的端口。
 
@@ -290,7 +332,7 @@ gh prloop stats --lang auto                # 按 LC_ALL / LC_MESSAGES / LANG 自
 
 ## 配合 Coding Agent 使用（内置官方 Skill）
 
-内置 Skill 指导编程助手查看 GitHub PR 和 GitLab MR 的待办、打包评审上下文并进行本地跟进。针对 GitHub，还提供 CI 诊断及处理 `APPROVED_CI_FAIL` 的指引。
+内置 Skill 提供 GitHub PR 和 GitLab MR 的待办分诊、评审打包、CI 诊断和本地跟进指引，包括如何处理 `APPROVED_CI_FAIL`。
 
 使用 Agent Skills CLI 一键安装：
 ```bash
@@ -331,7 +373,7 @@ npx skills add 751836594/gh-prloop
 gh prloop pack | claude -p -
 gh prloop pack owner/repo#123 --diff | pbcopy
 ```
-`pack` 默认过滤 Bot 噪音，并为未处理的评审讨论附上可用的行内 diff 片段。对于 GitHub PR，还会提取 CI 的关键报错行。开启 `--diff` 时会跳过 `go.sum`、`package-lock.json`、`*.pb.go` 等锁文件和生成文件，并通过 `--max-diff-lines` 控制长度（默认 `400`，`0` 表示不截断）。可以运行 `npx skills add 751836594/gh-prloop` 安装官方 Agent Skill。
+`pack` 默认过滤 Bot 噪音，并为未处理的评审讨论附上可用的行内 diff 片段。GitHub PR 和 GitLab MR 的 CI 失败都会附带诊断。开启 `--diff` 时会跳过 `go.sum`、`package-lock.json`、`*.pb.go` 等锁文件和生成文件，并通过 `--max-diff-lines` 控制长度（默认 `400`，`0` 表示不截断）。可以运行 `npx skills add 751836594/gh-prloop` 安装官方 Agent Skill。
 
 ### `gh-prloop` 会向 GitHub 或 GitLab 写入数据吗？
 两个平台的评审数据均为只读。唯一的远程写操作是显式运行 `gh prloop ci --rerun-flakes`，重跑归类为 `LIKELY_EXTERNAL_OR_FLAKE` 的 GitHub Actions 任务。可用 `--dry-run` 预览，收到 GitHub HTTP 403 时可打开任务链接。已读记录、收件箱缓存和队列快照均保存在本地。

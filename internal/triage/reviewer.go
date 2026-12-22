@@ -110,7 +110,7 @@ func (tl prTimeline) classifyReviewer(pr review.Change, reviewerLogin string, ac
 	authorUpdated := hasAuthorCommitAfter(pr, reviewerLogin, commitCutoff)
 	failing := FailingCheckNames(pr.Checks)
 	ciFailed := isCIFailed(pr, failing)
-	ciAcked := ciFailed && matchesCIAck(pr, failing, ack)
+	ciAcked := ciFailed && ack.MatchesCI(pr.HeadSHA, failing)
 
 	res := TriagedPR{
 		PR:                  pr,

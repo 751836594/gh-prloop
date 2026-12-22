@@ -299,6 +299,9 @@ func (a *app) readInbox(ctx context.Context, q inboxQuery, tr i18n.Bundle) (resu
 			a.pruneStaleAcks(q, fetched)
 		}
 		acks = activeAckInfoMap(fetched.ackState, a.now().UTC())
+		if q.gitlab != nil {
+			acks = a.applyGitLabCIAcks(ctx, q, prs, acks)
+		}
 	}
 	fetched.triaged = triage.TriageAllForRoleWithAckInfo(q.role, prs, fetched.viewer, q.filter, acks)
 	if q.changes {
