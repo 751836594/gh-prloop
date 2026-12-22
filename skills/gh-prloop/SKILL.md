@@ -9,7 +9,7 @@ Use `gh prloop` (or standalone `gh-prloop`) to triage open GitHub PRs or GitLab 
 
 ## 1. Check Installation
 
-Verify the CLI is installed (prefer `v0.9.0+`):
+Verify the CLI is installed (prefer `v0.10.0+`):
 
 ```bash
 gh prloop version
