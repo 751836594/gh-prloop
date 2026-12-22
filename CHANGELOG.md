@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-22
+
 ### Added
 
 - Acknowledge GitLab MR feedback locally with `ack` and monitor changes to the author or reviewer queue with `watch`. Select the platform with `--platform` or `defaultPlatform`.
@@ -194,7 +196,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/751836594/gh-prloop/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/751836594/gh-prloop/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/751836594/gh-prloop/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/751836594/gh-prloop/compare/v0.7.0...v0.7.1
