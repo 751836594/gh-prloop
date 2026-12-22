@@ -85,7 +85,7 @@ _gh_prloop() {
         (( i++ ))
         continue
         ;;
-      inbox|pack)
+      inbox|pack|ack|watch)
         subcmd="${words[i]}"
         # _arguments expects words[1] to be the command it is completing.
         shift $((i - 1)) words
@@ -326,12 +326,13 @@ _gh_prloop_complete() {
   done
 
   # Bash splits --platform=value at '=' with the default COMP_WORDBREAKS.
-  if [[ "$subcmd" == "inbox" || "$subcmd" == "pack" ]]; then
-    if [[ "$cur" == "=" && "$prev" == "--platform" ]]; then
-      cur=""
-    elif [[ "$prev" == "=" && "${COMP_WORDS[COMP_CWORD-2]:-}" == "--platform" ]]; then
-      prev="--platform"
-    fi
+  if [[ "$cur" == "=" && "$prev" == "--platform" ]] &&
+     _gh_prloop_complete_flag_value "$subcmd" "--platform" "" ""; then
+    return 0
+  fi
+  if [[ "$prev" == "=" && "${COMP_WORDS[COMP_CWORD-2]:-}" == "--platform" ]] &&
+     _gh_prloop_complete_flag_value "$subcmd" "--platform" "$cur" ""; then
+    return 0
   fi
 
   if [[ "$cur" == --*=* ]]; then

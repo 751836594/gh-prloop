@@ -190,6 +190,28 @@ func (c *Client) appendChanges(
 	return changes, nil
 }
 
+// MergeRequestState retrieves only the state of a GitLab merge request, in uppercase.
+func (c *Client) MergeRequestState(ctx context.Context, ref MRRef) (string, error) {
+	if !validProject(ref.Project) || ref.IID <= 0 {
+		return "", errors.New("invalid GitLab merge request reference")
+	}
+	const query = `query MergeRequestState($project: ID!, $iid: String!) {
+  project(fullPath: $project) { mergeRequest(iid: $iid) { state } }
+}`
+	var data struct {
+		Project struct{ MergeRequest struct{ State string } }
+	}
+	vars := map[string]any{"project": ref.Project, "iid": strconv.Itoa(ref.IID)}
+	if err := c.query(ctx, query, vars, &data); err != nil {
+		return "", err
+	}
+	state := strings.ToUpper(strings.TrimSpace(data.Project.MergeRequest.State))
+	if state == "" {
+		return "", fmt.Errorf("cannot read GitLab merge request state for %s", ref)
+	}
+	return state, nil
+}
+
 // GetMergeRequest loads a single MR including the description and file statistics.
 func (c *Client) GetMergeRequest(ctx context.Context, ref MRRef) (string, review.Change, error) {
 	var data struct {

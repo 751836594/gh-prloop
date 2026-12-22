@@ -50,24 +50,15 @@ func (a *app) runPack(ctx context.Context, args []string) int {
 	if handled {
 		return code
 	}
-	var remotes fetchRemotes
+	var projects map[string]string
 	if len(flags.args) == 0 && flags.platform != platformGitHub {
-		var err error
-		remotes, err = readFetchRemotes(ctx, flags.cfg)
-		if err != nil {
-			a.errf("error: %v\n", err)
-			return 1
-		}
-		if flags.platform == platformAuto {
-			flags.platform, err = remotes.platform()
-			if err != nil {
-				a.errf("error: %v\n", err)
-				return 2
-			}
+		flags.platform, projects, code = a.branchPlatform(ctx, flags.platform, flags.cfg)
+		if code != 0 {
+			return code
 		}
 	}
 	if flags.platform == review.GitLab {
-		return a.packGitLab(ctx, flags, remotes.gitlab)
+		return a.packGitLab(ctx, flags, projects)
 	}
 	return a.packGitHub(ctx, flags)
 }

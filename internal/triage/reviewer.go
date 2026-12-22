@@ -69,14 +69,14 @@ func ClassifyReviewerWithAck(pr review.Change, reviewerLogin string, filter *Bot
 
 // ClassifyReviewerWithAckInfo classifies a review-requested PR while honoring timestamp and CI flake acks.
 func ClassifyReviewerWithAckInfo(pr review.Change, reviewerLogin string, filter *BotFilter, ack AckInfo) TriagedPR {
-	tl := collectTimeline(pr, reviewerLogin, filter, RoleReviewer)
+	tl := collectTimeline(pr, reviewerLogin, filter, RoleReviewer, ack.At)
 	return tl.classifyReviewer(pr, reviewerLogin, ack)
 }
 
 // ClassifyReviewerWithDiscussion keeps existing comments and open threads separate
 // from the author's replies that require the reviewer's attention.
 func ClassifyReviewerWithDiscussion(pr review.Change, reviewerLogin string, filter *BotFilter) (TriagedPR, []HumanEvent) {
-	tl := collectTimeline(pr, reviewerLogin, filter, RoleReviewer)
+	tl := collectTimeline(pr, reviewerLogin, filter, RoleReviewer, time.Time{})
 	item := tl.classifyReviewer(pr, reviewerLogin, AckInfo{})
 	comments := slices.DeleteFunc(tl.allHumans, func(ev HumanEvent) bool {
 		return ev.Kind != "comment" && ev.Kind != "thread"
@@ -102,11 +102,11 @@ func (tl prTimeline) classifyReviewer(pr review.Change, reviewerLogin string, ac
 		// An inline review can start an exchange on the MR, but cannot clear it.
 		feedbackCutoff = cmp.Or(tl.lastSelfOverview, tl.firstSelf)
 		if selfReview.state != "" {
-			// A comment cannot date or renew a formal review.
+			// Comments and local acks cannot date or renew a formal review.
 			commitCutoff = selfReview.at
 		}
 	}
-	unaddressed := tl.unaddressed(&pr, RoleReviewer, feedbackCutoff)
+	unaddressed := tl.unaddressed(&pr, RoleReviewer, feedbackCutoff, ack.At)
 	authorUpdated := hasAuthorCommitAfter(pr, reviewerLogin, commitCutoff)
 	failing := FailingCheckNames(pr.Checks)
 	ciFailed := isCIFailed(pr, failing)
@@ -160,10 +160,7 @@ func decideReviewerBucket(
 	failing []string,
 ) (bucket Bucket, reason string) {
 	effectiveCIFailed := ciFailed && !ciAcked
-	author := pr.Author
-	if author == "" {
-		author = "author"
-	}
+	author := cmp.Or(pr.Author, "author")
 
 	switch {
 	case pr.IsDraft:
@@ -171,6 +168,8 @@ func decideReviewerBucket(
 			return BucketWaitingReview, fmt.Sprintf("draft MR by @%s", author)
 		}
 		return BucketWaitingReview, fmt.Sprintf("draft PR by @%s", author)
+	case pr.Platform == review.GitLab && pr.Mergeable == "CONFLICTING":
+		return BucketConflicting, fmt.Sprintf("merge conflicts against %s (author needs to resolve)", pr.BaseRef)
 	case selfApproved:
 		if effectiveCIFailed {
 			return failedCIBucket(pr.Platform, true, RoleReviewer, failing)
@@ -180,9 +179,6 @@ func decideReviewerBucket(
 		}
 		return BucketApproved, approvalReason(&pr, RoleReviewer)
 	case pr.Mergeable == "CONFLICTING":
-		if pr.Platform == review.GitLab {
-			return BucketConflicting, fmt.Sprintf("merge conflicts against %s (author needs to resolve)", pr.BaseRef)
-		}
 		return BucketConflicting, fmt.Sprintf("merge conflicts against %s (author needs to rebase)", pr.BaseRef)
 	case effectiveCIFailed:
 		return failedCIBucket(pr.Platform, false, RoleReviewer, failing)

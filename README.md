@@ -26,10 +26,12 @@
 
 | Capability | GitHub PRs | GitLab MRs (`gitlab.com` & self-managed) |
 |---|:---:|:---:|
-| `inbox` — Author & reviewer triage, bot filtering, `--format md`, `--json`, `--group-by repo`, `--sort`, `--stale` | ✅ | ✅ |
+| `inbox` — Author & reviewer triage, bot filtering, `--format md`, `--json`, `--group-by repo`, `--sort`, `--stale`, `--cache`, `--changes` | ✅ | ✅ |
 | `pack` — Author & reviewer Markdown/JSON bundles, `--diff`, `--file`, `file:line` & blob anchors, `--copy` | ✅ | ✅ |
-| `ci` — Actions & external check root-cause clustering, `--rerun-flakes` | ✅ | Pipeline status & link in `inbox`/`pack` |
-| `ack` / `watch` / `stats` / `doctor` — Local SHA-bound snoozing, desktop alerts, quotas & health check | ✅ | GitHub-only |
+| `ack` — Acknowledge non-blocking feedback locally | ✅ | ✅ |
+| `watch` — Monitor queue changes with optional desktop alerts | ✅ | ✅ |
+| `ci` / `ack --ci` — CI diagnosis, `--rerun-flakes` & local flake snoozing | ✅ | Pipeline status & link in `inbox`/`pack` |
+| `stats` / `doctor` — Contributor stats, quotas & health check | ✅ | — |
 
 ---
 
@@ -120,6 +122,8 @@ Buckets:
 gh prloop inbox --platform gitlab                   # Your merge requests
 gh prloop inbox --platform gitlab --role reviewer   # Requests for your review
 gh prloop inbox --platform gitlab --repo group/subgroup/project --all
+gh prloop inbox --platform gitlab --cache 60s       # Reuse a recent inbox fetch
+gh prloop inbox --platform gitlab --changes --json  # Compare with the previous snapshot
 ```
 
 GitHub remains the default. GitLab commands use GitLab.com unless you set `gitlabHost` in `~/.config/gh-prloop/config.json`, for example `{"gitlabHost":"gitlab.example.com"}`. Authentication uses `GITLAB_TOKEN` first, then `glab` login credentials for that host. Keep tokens out of the file. Set `defaultPlatform` to `gitlab` to open this inbox with just `gh prloop`.
@@ -132,9 +136,11 @@ As an author, replying in a discussion leaves feedback on the MR overview pendin
 
 For GitLab, `gh-prloop` filters bots by account type, bot suffixes (`[bot]`, `-bot`, `_bot`), and your `--ignore-bots` or `ignoreBots` list. Use `--include-bots` to include their comments and approvals. GitLab's review requirements still apply.
 
-The GitLab inbox bypasses GitHub's local state files and runs with implicit `--no-acks`. It ignores `cacheTTL` and returns an error if you pass `--cache` or `--changes`. The `ack`, `watch`, `ci`, `stats`, and `doctor` commands are GitHub-only.
+GitLab inbox caching requires an explicit `--cache` duration. The `cacheTTL` setting applies to GitHub. The first `--changes` run establishes a baseline. Later runs fetch live data by default. With `--cache`, a comparison can reuse data within the requested age and at least as recent as the previous snapshot. The comparison window uses the time the data was fetched.
 
-### 2. Diagnose failing CI jobs (flake vs. PR regression)
+GitLab change JSON from `inbox --changes` or `watch` has a top-level `"platform": "gitlab"` and a `key` like `group/subgroup/project!123` for each change. The `NEW_PR` event also labels new MRs. `REMOVED` means the MR left the queried open queue with its final state unconfirmed.
+
+### 2. Diagnose failing GitHub CI jobs (flake vs. PR regression)
 ```bash
 gh prloop ci                                # Auto-detect current git branch's PR
 gh prloop ci owner/repo#123
@@ -193,17 +199,38 @@ gh prloop ack owner/repo#123 owner/repo#456  # Acknowledge multiple PRs in one c
 gh prloop ack                                # Acknowledge current git branch's PR
 gh prloop ack --list                         # List locally acknowledged PRs
 gh prloop ack --undo owner/repo#123          # Restore one or more PRs to normal triage
-gh prloop ack --clear                        # Clear all local acknowledgments
+gh prloop ack --platform github --clear      # Clear GitHub acknowledgments
 ```
-Acknowledgments are stored locally in `~/.config/gh-prloop/state.json` (zero GitHub write side-effects) and never suppress merge conflicts. Plain `ack` leaves failing CI checks visible; opt-in `ack --ci` binds to the current `headSHA` + failing check set and automatically wakes back up on any new commit, new failing check, new human comment, or `--until` expiry. Pass `gh prloop inbox --no-acks` to ignore them temporarily.
+GitHub acknowledgments are stored locally in `~/.config/gh-prloop/state.json`. Merge conflicts stay visible. Plain `ack` leaves failing CI checks visible. GitHub-only `ack --ci` (including `--all-flakes`) binds to the current `headSHA` and failing check set and resurfaces on any new commit, new failing check, new human comment, or `--until` expiry.
 
-### 5. Watch for incremental PR changes (read-only background monitor)
+#### Acknowledge GitLab MRs
+
+```bash
+gh prloop ack 'group/subgroup/project!123' --note "Waiting for merge train" --until 3d
+gh prloop ack 'group/subgroup/project!123' 'group/subgroup/project!456'
+gh prloop ack --platform gitlab                # Current branch's MR
+gh prloop ack --platform gitlab --list --json  # Omit --json for text
+gh prloop ack --undo 'group/subgroup/project!123'
+gh prloop ack --platform gitlab --clear        # Clear for the current GitLab host and account
+```
+
+`ack` uses the same reference and branch lookup rules as `pack`, including HTTPS MR URLs on `gitlabHost` or a configured alias. Each batch must use references from a single platform.
+
+New human feedback or `--until` expiry can bring an acknowledged MR back into the actionable queue. Formal change requests, re-review reminders after new commits, CI failures, and merge conflicts stay visible. On either platform, use `--no-acks` with `inbox` or `watch` to ignore local acknowledgments.
+
+GitLab acknowledgments, inbox cache, and snapshots live under `gitlab/` in the configuration directory, scoped by the API host (including its port) and numeric GitLab user ID. The CLI confirms the account with GitLab before using acknowledgments or cached data. GitHub continues to use `state.json`, `inbox-cache.json`, and `snapshot.json` in the configuration root.
+
+### 5. Watch for incremental PR or MR changes (read-only background monitor)
 ```bash
 gh prloop watch --interval 5m                 # Poll every 5m and print only new changes
 gh prloop watch --interval 2m --notify        # Send macOS/Linux desktop notifications on changes
 gh prloop watch --role reviewer --notify      # Monitor incoming review requests
 gh prloop watch --interval 5m --count 1 --json  # Emit compact NDJSON delta lines for scripting
+gh prloop watch --platform gitlab --role reviewer --notify
+gh prloop watch --platform gitlab --count 2 --json
 ```
+
+GitLab `watch` reads local acknowledgments and fetches live data on every poll. Watches with different roles, projects, or `--bucket` filters keep separate baselines, independent of manual `inbox --changes` snapshots. Use `--count` to bound the run or `--json` for newline-delimited baseline and change events.
 
 ### 6. Contributor stats, setup wizard & environment health check (`stats` / `init` / `doctor`)
 ```bash
@@ -214,6 +241,8 @@ gh prloop init --yes --force --lang en      # Non-interactive defaults (overwrit
 gh prloop doctor                            # Check token source, GraphQL/REST quotas, config.json & state.json
 gh prloop doctor --json
 ```
+
+`stats` and `doctor` are GitHub-only.
 
 ### 7. Shell completions (`zsh` / `bash` / `fish`) & bilingual `--help`
 Generate zero-dependency tab completion scripts (supporting subcommands, flags, enum values like `--platform` / `--bucket` / `--role` / `--lang` / `--format`, and both `gh prloop` and standalone `gh-prloop`):
@@ -253,7 +282,7 @@ Set persistent defaults (overridden by CLI flags and configurable via `GH_PRLOOP
 }
 ```
 
-- `defaultPlatform` selects `github` (default), `gitlab`, or `auto` for `inbox` and for `pack` without a PR or MR reference. `--platform` overrides this setting. `auto` uses Git fetch remotes. If no remote matches or both platforms match, pass `--platform github` or `--platform gitlab`.
+- Set `defaultPlatform` to `github` (default), `gitlab`, or `auto` for `inbox`, `watch`, and reference-free `pack` and `ack`. Use `--platform github|gitlab|auto` to override it. Without a reference, `auto` uses Git fetch remotes. If no remote matches or both platforms match, pass `--platform github` or `--platform gitlab`.
 - `gitlabHost` sets the GitLab API host as `host[:port]` without a scheme. It defaults to `gitlab.com`. GitLab API requests use this host and its credentials.
 - `gitlabRemoteHosts` lists optional aliases for Git fetch remotes and HTTPS MR URLs, for example `["gitlab-mirror.example.com"]`. HTTPS must match the configured host and port (default 443). SSH can use a different port.
 
@@ -261,7 +290,7 @@ Set persistent defaults (overridden by CLI flags and configurable via `GH_PRLOOP
 
 ## Use with Coding Agents (Official Skill)
 
-The [official Skill](skills/gh-prloop/SKILL.md) teaches coding agents to triage and pack GitHub PRs and GitLab MRs. For GitHub, it also covers CI diagnosis, safe handling of `APPROVED_CI_FAIL`, and local `ack` for non-blocking comments.
+The bundled Skill teaches coding agents to triage, pack, and follow up on GitHub PRs and GitLab MRs. For GitHub, it also covers CI diagnosis and safe handling of `APPROVED_CI_FAIL`.
 
 Install with the Agent Skills CLI:
 ```bash
@@ -304,8 +333,8 @@ gh prloop pack owner/repo#123 --diff | pbcopy
 ```
 By default, `pack` excludes bot chatter and includes available inline diff snippets for unaddressed review threads. For GitHub PRs, it also extracts key CI error lines. Passing `--diff` skips noisy lockfiles and generated files (`go.sum`, `package-lock.json`, `*.pb.go`, etc.) and caps output to `--max-diff-lines` (default `400`, `0` for unlimited). You can also install the official Agent Skill with `npx skills add 751836594/gh-prloop`.
 
-### Does `gh-prloop` make any write changes to GitHub?
-Read-only by default. `gh-prloop` never pushes branches, merges or closes PRs, or posts comments/reviews. The only GitHub write action is opting in explicitly to `gh prloop ci --rerun-flakes`, which re-runs GitHub Actions jobs classified as `LIKELY_EXTERNAL_OR_FLAKE` (and supports `--dry-run` preview plus clear HTTP 403 hints with direct links on external repositories). Local files are written under `~/.config/gh-prloop/` only when you opt in (`state.json` via `ack`, `inbox-cache.json` via `--cache` / `cacheTTL`, or `snapshot.json` via `--changes`).
+### Does `gh-prloop` write to GitHub or GitLab?
+Review data is read-only on both platforms. The only remote write is an explicit `gh prloop ci --rerun-flakes` to rerun GitHub Actions jobs classified as `LIKELY_EXTERNAL_OR_FLAKE`. Use `--dry-run` to preview, and follow the job link if GitHub returns HTTP 403. Acknowledgments, inbox cache, and queue snapshots are saved locally.
 
 ### How do I silence non-blocking maintainer comments or known CI flakes without replying on GitHub?
 Run `gh prloop ack owner/repo#123` (or batch multiple PRs: `gh prloop ack owner/repo#123 owner/repo#456`) for non-blocking comments, or `gh prloop ack owner/repo#123 --ci --note "upstream flake" --until 7d` for confirmed external CI flakes. Comment acks resurface as soon as newer human activity arrives; `--ci` acks bind to the current `headSHA` and failing check names, waking up automatically on any new commit, new failing check, new comment, or expiry. Local acknowledgments never suppress `CONFLICTING`, and can be reversed with `gh prloop ack --undo` or bypassed with `gh prloop inbox --no-acks`.

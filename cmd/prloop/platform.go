@@ -3,10 +3,14 @@ package prloop
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/751836594/gh-prloop/internal/config"
@@ -19,6 +23,28 @@ const (
 	platformGitHub = "github"
 	platformAuto   = "auto"
 )
+
+// Scope state to the API instance, never a remote alias. Hashing the authority
+// also keeps non-default ports and IPv6 addresses safe on all filesystems.
+func gitlabInstanceDir(root, host string) (string, error) {
+	if root == "" {
+		return "", errors.New("config directory unavailable")
+	}
+	u, err := url.Parse("https://" + cmp.Or(host, gitlab.DefaultHost))
+	if err != nil || u.Hostname() == "" {
+		return "", errors.New("invalid GitLab host")
+	}
+	authority := net.JoinHostPort(strings.ToLower(u.Hostname()), review.HTTPSPort(u))
+	return filepath.Join(root, "gitlab", fmt.Sprintf("%x", sha256.Sum256([]byte(authority)))), nil
+}
+
+func gitlabAccountDir(ctx context.Context, svc gitlabInboxReader, instance string) (dir, login string, err error) {
+	id, login, err := svc.CurrentUser(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	return filepath.Join(instance, strconv.FormatInt(id, 10)), login, nil
+}
 
 // Leave ambiguous input to the selected platform's parser.
 func referencePlatform(ref string) string {
@@ -67,6 +93,23 @@ func resolvePlatform(ctx context.Context, explicit string, cfg config.Config) (s
 		return "", err
 	}
 	return remotes.platform()
+}
+
+// Resolve a reference-free command once, retaining the projects for branch lookup.
+func (a *app) branchPlatform(ctx context.Context, platform string, cfg config.Config) (selected string, projects map[string]string, code int) {
+	remotes, err := readFetchRemotes(ctx, cfg)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return "", nil, 1
+	}
+	if platform == platformAuto {
+		platform, err = remotes.platform()
+		if err != nil {
+			a.errf("error: %v\n", err)
+			return "", nil, 2
+		}
+	}
+	return platform, remotes.gitlab, 0
 }
 
 type fetchRemotes struct {

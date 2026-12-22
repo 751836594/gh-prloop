@@ -2,15 +2,18 @@ package prloop
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"maps"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/751836594/gh-prloop/internal/config"
 	"github.com/751836594/gh-prloop/internal/i18n"
 	"github.com/751836594/gh-prloop/internal/render"
 	"github.com/751836594/gh-prloop/internal/triage"
@@ -22,36 +25,27 @@ const (
 )
 
 type watchOptions struct {
-	interval     time.Duration
-	count        int
-	notify       bool
-	role         triage.Role
-	repoFilter   string
-	limit        int
-	bucketFilter map[triage.Bucket]struct{}
-	noDrafts     bool
-	noAcks       bool
-	includeBots  bool
-	extraBots    []string
-	langFlag     string
-	jsonOut      bool
-	noColor      bool
+	interval time.Duration
+	count    int
+	notify   bool
+	inboxOptions
+	jsonOut bool
 }
 
 func (a *app) runWatch(ctx context.Context, args []string) int {
-	opts, cfg, handled, code := a.parseWatchOptions(args)
+	opts, handled, code := a.parseWatchOptions(args)
 	if handled {
 		return code
 	}
 
-	tr, langCode := a.resolveLang(opts.langFlag, cfg)
-	if langCode != 0 {
-		return langCode
+	q, tr, code := a.prepareInbox(ctx, opts.inboxOptions)
+	if code != 0 {
+		return code
 	}
-	dir, err := a.resolveConfigDir()
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return 1
+	if q.gitlab != nil {
+		// The snapshot store is rewritten as a whole, so give each watch scope its own file.
+		key := fmt.Sprintf("%s|buckets=%q", q.scopeKey, slices.Sorted(maps.Keys(q.bucketFilter)))
+		q.snapshotDir = filepath.Join(q.dir, "watch", fmt.Sprintf("%x", sha256.Sum256([]byte(key))))
 	}
 
 	st := render.NewStyleFor(a.stdout, opts.noColor)
@@ -70,11 +64,11 @@ func (a *app) runWatch(ctx context.Context, args []string) int {
 				return 0
 			}
 		}
-		if code := a.runWatchTick(ctx, dir, tick, opts, cfg, st, tr); code != 0 {
+		if code := a.runWatchTick(ctx, q, tick, opts, st, tr); code != 0 {
 			if ctx.Err() != nil {
 				return 0
 			}
-			if opts.count == 1 {
+			if opts.count == 1 || (q.gitlab != nil && tick == opts.count) {
 				return code
 			}
 			a.errf("[%s] warning: poll failed; will retry next interval\n", a.now().Local().Format("15:04:05"))
@@ -83,9 +77,10 @@ func (a *app) runWatch(ctx context.Context, args []string) int {
 	return 0
 }
 
-func (a *app) parseWatchOptions(args []string) (opts watchOptions, cfg config.Config, handled bool, exitCode int) {
+func (a *app) parseWatchOptions(args []string) (opts watchOptions, handled bool, exitCode int) {
 	fs := flag.NewFlagSet("watch", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
+	platform := fs.String("platform", "", "Platform: github, gitlab, or auto")
 	interval := fs.Duration("interval", defaultWatchInterval, "Polling interval (minimum 30s, default 5m)")
 	count := fs.Int("count", 0, "Number of polling cycles before exiting (0 = run until Ctrl+C)")
 	notify := fs.Bool("notify", false, "Send a desktop notification when new PR changes are detected")
@@ -101,84 +96,53 @@ func (a *app) parseWatchOptions(args []string) (opts watchOptions, cfg config.Co
 	jsonOut := fs.Bool("json", false, "Emit one compact JSON delta object per baseline/change event (NDJSON)")
 	noColor := fs.Bool("no-color", false, "Disable ANSI color output")
 	if h, code := a.parseSubcommandFlags(fs, "watch", args, false); h {
-		return watchOptions{}, config.Config{}, true, code
+		return watchOptions{}, true, code
 	}
 	if fs.NArg() > 0 {
 		a.errf("unexpected argument %q (use --repo owner/repo to filter)\n", fs.Arg(0))
-		return watchOptions{}, config.Config{}, true, 2
+		return watchOptions{}, true, 2
 	}
 	if *interval < minWatchInterval {
 		a.errf("error: --interval must be >= %s (got %s)\n", minWatchInterval, *interval)
-		return watchOptions{}, config.Config{}, true, 2
+		return watchOptions{}, true, 2
 	}
 	if *count < 0 {
 		a.errln("error: --count must be >= 0")
-		return watchOptions{}, config.Config{}, true, 2
+		return watchOptions{}, true, 2
 	}
 	role, err := triage.ParseRole(*roleArg)
 	if err != nil {
 		a.errf("error: %v\n", err)
-		return watchOptions{}, config.Config{}, true, 2
+		return watchOptions{}, true, 2
 	}
 	bucketFilter, err := parseBucketFilter(*bucketArg)
 	if err != nil {
 		a.errf("error: %v\n", err)
-		return watchOptions{}, config.Config{}, true, 2
+		return watchOptions{}, true, 2
 	}
 
-	cfg = a.loadConfig()
-	excludeDrafts := cfg.ExcludeDrafts
-	if flagProvided(fs, "no-drafts") {
-		excludeDrafts = *noDrafts
+	if flagProvided(fs, "platform") && strings.TrimSpace(*platform) == "" {
+		a.errln("error: invalid --platform (expected github, gitlab, or auto)")
+		return watchOptions{}, true, 2
 	}
 	opts = watchOptions{
-		interval:     *interval,
-		count:        *count,
-		notify:       *notify,
-		role:         role,
-		repoFilter:   *repoFilter,
-		limit:        *limit,
-		bucketFilter: bucketFilter,
-		noDrafts:     excludeDrafts,
-		noAcks:       *noAcks,
-		includeBots:  *includeBots,
-		extraBots:    splitCSV(*extraBots),
-		langFlag:     *langFlag,
-		jsonOut:      *jsonOut,
-		noColor:      *noColor,
+		interval: *interval, count: *count, notify: *notify, jsonOut: *jsonOut,
+		inboxOptions: inboxOptions{
+			platform: strings.TrimSpace(*platform), role: role, repoFilter: *repoFilter, limit: *limit,
+			bucketFilter: bucketFilter, noDrafts: *noDrafts, noDraftsSet: flagProvided(fs, "no-drafts"),
+			noAcks: *noAcks, includeBots: *includeBots, extraBots: *extraBots,
+			langFlag: *langFlag, noColor: *noColor, changes: true,
+		},
 	}
-	return opts, cfg, false, 0
+	return opts, false, 0
 }
 
-func (a *app) runWatchTick(
-	ctx context.Context,
-	dir string,
-	tick int,
-	opts watchOptions,
-	cfg config.Config,
-	st render.Style,
-	tr i18n.Bundle,
-) int {
-	fetched, code := a.fetchInboxPRs(ctx, opts.role, opts.repoFilter, opts.limit, 0, tr)
+func (a *app) runWatchTick(ctx context.Context, q inboxQuery, tick int, opts watchOptions, st render.Style, tr i18n.Bundle) int {
+	fetched, code := a.readInbox(ctx, q, tr)
 	if code != 0 {
 		return code
 	}
-
-	prs := fetched.prs
-	if opts.noDrafts {
-		prs = filterNonDrafts(prs)
-	}
-	prs = filterExcludedRepos(prs, cfg.IgnoreRepos)
-	var acks map[string]triage.AckInfo
-	if !opts.noAcks {
-		ackState := a.loadAckState()
-		a.pruneStaleAcks(ackState.Acks, opts.role, opts.repoFilter, opts.limit, false, fetched.prs)
-		acks = activeAckInfoMap(ackState, a.now().UTC())
-	}
-
-	filter := triage.NewBotFilter(opts.includeBots, mergeBotLists(cfg.IgnoreBots, opts.extraBots))
-	triaged := triage.TriageAllForRoleWithAckInfo(opts.role, prs, fetched.viewer, filter, acks)
-	delta := a.computeAndSaveDelta(ctx, dir, opts.role, opts.repoFilter, opts.limit, fetched.viewer, triaged, opts.bucketFilter)
+	delta := fetched.delta
 
 	if opts.jsonOut {
 		if delta.Baseline || len(delta.Changes) > 0 {
@@ -231,7 +195,7 @@ func (a *app) sendWatchNotification(ctx context.Context, delta triage.InboxDelta
 func formatWatchNotifyBody(delta triage.InboxDelta, tr i18n.Bundle) string {
 	counts := map[triage.DeltaKind]int{}
 	for _, ch := range delta.Changes {
-		if ch.Kind == triage.DeltaRemoved {
+		if !tr.GitLab && ch.Kind == triage.DeltaRemoved {
 			counts[triage.DeltaClosed]++
 		} else {
 			counts[ch.Kind]++
@@ -244,6 +208,7 @@ func formatWatchNotifyBody(delta triage.InboxDelta, tr i18n.Bundle) string {
 		triage.DeltaCIChanged,
 		triage.DeltaNewPR,
 		triage.DeltaClosed,
+		triage.DeltaRemoved,
 	}
 	var parts []string
 	for _, k := range order {

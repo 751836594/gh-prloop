@@ -123,17 +123,23 @@ func (c *Change) Ref() string {
 	return c.Repo + c.NumberRef()
 }
 
+// Key is the canonical reference used in local acknowledgments and snapshots.
+func (c *Change) Key() string {
+	return strings.ToLower(strings.TrimSpace(c.Repo)) + c.NumberRef()
+}
+
 // SameWebOrigin matches review and blob URLs, including an explicit HTTPS port 443.
 func SameWebOrigin(a, b *url.URL) bool {
 	if a.Scheme != b.Scheme || a.Host == "" {
 		return false
 	}
 	if a.Scheme == "https" {
-		return strings.EqualFold(a.Hostname(), b.Hostname()) && httpsPort(a) == httpsPort(b)
+		return strings.EqualFold(a.Hostname(), b.Hostname()) && HTTPSPort(a) == HTTPSPort(b)
 	}
 	return a.Scheme == "http" && strings.EqualFold(a.Host, b.Host)
 }
 
-func httpsPort(u *url.URL) string {
+// HTTPSPort returns the canonical port, including the implicit HTTPS default.
+func HTTPSPort(u *url.URL) string {
 	return strings.TrimLeft(cmp.Or(u.Port(), "443"), "0")
 }

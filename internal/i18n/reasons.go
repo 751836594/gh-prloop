@@ -72,7 +72,7 @@ func (b Bundle) formatZHAuthorReason(item triage.TriagedPR) string {
 		}
 		return "已获审批，随时可合并"
 	case triage.BucketAwaitingReReview:
-		if b.GitLab {
+		if b.GitLab && !item.AckedLocally {
 			return "等待进一步评审"
 		}
 		return formatZHAwaitingReason(item)
@@ -243,25 +243,38 @@ func (b Bundle) FormatDeltaHeadline(ch triage.PRDelta) string {
 		return fmt.Sprintf("removed from open queue (was %s)", ch.PrevBucket)
 	case triage.DeltaNewPR:
 		if b.IsZH() {
+			if b.GitLab {
+				return fmt.Sprintf("新增 MR（%s）", b.BucketShortLabel(ch.CurrBucket))
+			}
 			return fmt.Sprintf("新建 PR（%s）", b.BucketShortLabel(ch.CurrBucket))
 		}
-		return fmt.Sprintf("new open PR (%s)", ch.CurrBucket)
+		return fmt.Sprintf("new open %s (%s)", b.inboxChangeAbbr(), ch.CurrBucket)
 	case triage.DeltaBucketChanged, triage.DeltaNewFeedback:
-		if ch.PrevBucket != "" && ch.CurrBucket != "" && ch.PrevBucket != ch.CurrBucket {
-			if b.IsZH() {
-				return fmt.Sprintf("%s → %s", b.BucketShortLabel(ch.PrevBucket), b.BucketShortLabel(ch.CurrBucket))
-			}
-			return fmt.Sprintf("%s -> %s", ch.PrevBucket, ch.CurrBucket)
-		}
-		if b.IsZH() && ch.Kind == triage.DeltaNewFeedback {
-			return "收到新的真人评审反馈"
-		}
-		return ch.Summary
+		return b.formatDeltaUpdate(ch)
 	case triage.DeltaCIChanged:
 		return strings.ReplaceAll(ch.Summary, " -> ", " → ")
 	default:
 		return ch.Summary
 	}
+}
+
+func (b Bundle) formatDeltaUpdate(ch triage.PRDelta) string {
+	if b.GitLab && ch.Kind == triage.DeltaNewFeedback && ch.CurrBucket != triage.BucketActionRequired {
+		if b.IsZH() {
+			return fmt.Sprintf("作者有新回复（%s）", b.BucketShortLabel(ch.CurrBucket))
+		}
+		return fmt.Sprintf("%s (%s)", ch.Summary, ch.CurrBucket)
+	}
+	if ch.PrevBucket != "" && ch.CurrBucket != "" && ch.PrevBucket != ch.CurrBucket {
+		if b.IsZH() {
+			return fmt.Sprintf("%s → %s", b.BucketShortLabel(ch.PrevBucket), b.BucketShortLabel(ch.CurrBucket))
+		}
+		return fmt.Sprintf("%s -> %s", ch.PrevBucket, ch.CurrBucket)
+	}
+	if b.IsZH() && ch.Kind == triage.DeltaNewFeedback {
+		return "收到新的真人评审反馈"
+	}
+	return ch.Summary
 }
 
 // FormatCompactCIReason turns a verbose triage CI reason into a crisp inline tag.

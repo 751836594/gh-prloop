@@ -2,8 +2,12 @@ package prloop
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"maps"
+	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,7 +50,6 @@ type inboxOptions struct {
 	noDraftsSet  bool
 	verbose      bool
 	changes      bool
-	changesSet   bool
 	noAcks       bool
 	cacheTTL     time.Duration
 	cacheSet     bool
@@ -151,7 +154,6 @@ func (opts *inboxOptions) parseInboxFlags(fs *flag.FlagSet, raw inboxRawFlags) e
 	opts.sortSet = flagProvided(fs, "sort")
 	opts.showAllSet = flagProvided(fs, "all")
 	opts.noDraftsSet = flagProvided(fs, "no-drafts")
-	opts.changesSet = flagProvided(fs, "changes")
 	opts.cacheSet = flagProvided(fs, "cache")
 	return nil
 }
@@ -162,53 +164,156 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		return code
 	}
 
+	q, tr, code := a.prepareInbox(ctx, opts)
+	if code != 0 {
+		return code
+	}
+	fetched, code := a.readInbox(ctx, q, tr)
+	if code != 0 {
+		return code
+	}
+	return a.outputInbox(q.inboxOptions, fetched, tr)
+}
+
+// inboxQuery keeps a watch bound to the same credentials and state as its first poll.
+type inboxQuery struct {
+	inboxOptions
+	filter             *triage.BotFilter
+	gitlab             gitlabInboxReader
+	login              string
+	dir, snapshotDir   string
+	cacheKey, scopeKey string
+}
+
+func (a *app) prepareInbox(ctx context.Context, opts inboxOptions) (q inboxQuery, tr i18n.Bundle, code int) {
 	cfg, err := a.readConfig()
-	// A broken self-managed host configuration must not send a token to gitlab.com.
-	if err != nil && opts.platform != "" && !strings.EqualFold(opts.platform, platformGitHub) {
+	// Falling back to GitHub on a broken config could prune unrelated ACKs.
+	if err != nil && !strings.EqualFold(opts.platform, platformGitHub) {
 		a.errln("error: cannot select a platform without a readable config")
-		return 1
+		return q, tr, 1
 	}
 	opts.platform, err = resolvePlatform(ctx, opts.platform, cfg)
 	if err != nil {
 		a.errf("error: %v\n", err)
-		return 2
+		return q, tr, 2
 	}
-	tr, langCode := a.resolveLang(opts.langFlag, cfg)
-	if langCode != 0 {
-		return langCode
+	tr, code = a.resolveLang(opts.langFlag, cfg)
+	if code != 0 {
+		return q, tr, code
 	}
 	tr.GitLab = opts.platform == review.GitLab
-
-	filter := triage.NewBotFilter(opts.includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(opts.extraBots)))
-	fetched, code := a.fetchInbox(ctx, opts, cfg, tr, filter)
-	if code != 0 {
-		return code
+	if !opts.noDraftsSet {
+		opts.noDrafts = cfg.ExcludeDrafts
 	}
-	prs := a.applyInboxPRFilters(fetched.prs, cfg, opts)
-
-	var (
-		ackState config.State
-		acks     map[string]triage.AckInfo
-	)
-	if opts.platform == platformGitHub && !opts.noAcks {
-		ackState = a.loadAckState()
-		a.pruneStaleAcks(ackState.Acks, opts.role, opts.repoFilter, opts.limit, fetched.fromCache, fetched.prs)
-		acks = activeAckInfoMap(ackState, a.now().UTC())
+	opts.excludeRepos = mergeBotLists(cfg.IgnoreRepos, opts.excludeRepos)
+	if !tr.GitLab && !opts.changes && !opts.cacheSet {
+		opts.cacheTTL = cfg.CacheTTLDuration
 	}
-
-	triaged := triage.TriageAllForRoleWithAckInfo(opts.role, prs, fetched.viewer, filter, acks)
-
-	return a.outputInbox(ctx, opts, fetched, triaged, ackState, tr)
+	q.inboxOptions = opts
+	q.filter = triage.NewBotFilter(opts.includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(opts.extraBots)))
+	q.dir, err = a.resolveConfigDir()
+	if err != nil && (opts.changes || (tr.GitLab && opts.cacheTTL > 0)) {
+		a.errf("error: %v\n", err)
+		return q, tr, 1
+	}
+	q.cacheKey = config.InboxCacheKeyForRole(string(opts.role), opts.repoFilter, opts.limit)
+	q.scopeKey = q.cacheKey
+	if tr.GitLab {
+		if err := a.prepareGitLabInbox(ctx, &q, cfg.GitLabHost); err != nil {
+			a.errf("error: %v\n", err)
+			return q, tr, 1
+		}
+	}
+	q.snapshotDir = q.dir
+	return q, tr, 0
 }
 
-func (a *app) outputInbox(
-	ctx context.Context, opts inboxOptions, fetched inboxFetchResult, triaged []triage.TriagedPR, ackState config.State, tr i18n.Bundle,
-) int {
+func (a *app) prepareGitLabInbox(ctx context.Context, q *inboxQuery, host string) error {
+	stars := q.sortBy == inboxSortStars
+	svc, err := a.gitlabInbox(ctx, host, stars, q.filter)
+	if err != nil {
+		return err
+	}
+	q.gitlab = svc
+	root := q.dir
+	q.dir = ""
+	needsState := q.cacheTTL > 0 || q.changes
+	if !needsState && (q.noAcks || root == "") {
+		return nil
+	}
+	instance, err := gitlabInstanceDir(root, host)
+	if err != nil {
+		return err
+	}
+	if !needsState {
+		// The first ordinary inbox needs no extra request until there is local state.
+		if _, err := os.Stat(instance); errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+	}
+	q.dir, q.login, err = gitlabAccountDir(ctx, svc, instance)
+	if err != nil {
+		if needsState {
+			return err
+		}
+		a.errf("warning: ignoring GitLab acknowledgments: %v\n", err)
+		return nil
+	}
+
+	if needsState {
+		q.setGitLabKeys()
+	}
+	return nil
+}
+
+func (q *inboxQuery) setGitLabKeys() {
+	// GitLab skips activity pages for filtered bots and only requests stars on demand.
+	bots := "all"
+	if !q.includeBots {
+		bots = fmt.Sprintf("%q", slices.Sorted(maps.Keys(q.filter.ExtraBots)))
+	}
+	base := q.cacheKey + "|bots=" + bots
+	q.cacheKey = fmt.Sprintf("%s|stars=%t", base, q.sortBy == inboxSortStars)
+	excluded := make([]string, len(q.excludeRepos))
+	for i, repo := range q.excludeRepos {
+		excluded[i] = strings.ToLower(strings.TrimSpace(repo))
+	}
+	slices.Sort(excluded)
+	q.scopeKey = fmt.Sprintf("%s|noDrafts=%t|noAcks=%t|exclude=%q", base, q.noDrafts, q.noAcks, slices.Compact(excluded))
+}
+
+func (a *app) readInbox(ctx context.Context, q inboxQuery, tr i18n.Bundle) (result inboxFetchResult, exitCode int) {
+	var prev config.InboxSnapshot
+	if q.changes {
+		prev = a.loadSnapshot(q)
+	}
+	fetched, code := a.fetchInbox(ctx, q, prev.SavedAt, tr)
+	if code != 0 {
+		return fetched, code
+	}
+	prs := a.applyInboxPRFilters(fetched.prs, q.inboxOptions)
+	var acks map[string]triage.AckInfo
+	if !q.noAcks && q.dir != "" {
+		fetched.ackState = a.loadAckState(q.dir)
+		if q.gitlab == nil {
+			a.pruneStaleAcks(q, fetched)
+		}
+		acks = activeAckInfoMap(fetched.ackState, a.now().UTC())
+	}
+	fetched.triaged = triage.TriageAllForRoleWithAckInfo(q.role, prs, fetched.viewer, q.filter, acks)
+	if q.changes {
+		fetched.delta, code = a.computeAndSaveDelta(ctx, q, prev, fetched)
+	}
+	return fetched, code
+}
+
+func (a *app) outputInbox(opts inboxOptions, fetched inboxFetchResult, tr i18n.Bundle) int {
+	triaged, ackState := fetched.triaged, fetched.ackState
 	effectiveSort, effectiveShowAll := resolveInboxDisplayModes(opts)
 	sortTriagedPRs(triaged, effectiveSort)
 
 	if opts.changes {
-		return a.runInboxChanges(ctx, opts.role, opts.repoFilter, opts.limit, fetched, triaged, opts.bucketFilter, opts.format, opts.noColor, tr)
+		return a.outputInboxChanges(opts, fetched, tr)
 	}
 	filteredOut := len(triaged) == 0 && len(fetched.prs) > 0
 	switch opts.format {
@@ -226,15 +331,11 @@ func (a *app) outputInbox(
 	}
 }
 
-func (a *app) applyInboxPRFilters(prs []review.Change, cfg config.Config, opts inboxOptions) []review.Change {
-	excludeDrafts := cfg.ExcludeDrafts
-	if opts.noDraftsSet {
-		excludeDrafts = opts.noDrafts
-	}
-	if excludeDrafts {
+func (a *app) applyInboxPRFilters(prs []review.Change, opts inboxOptions) []review.Change {
+	if opts.noDrafts {
 		prs = filterNonDrafts(prs)
 	}
-	prs = filterExcludedRepos(prs, mergeBotLists(cfg.IgnoreRepos, opts.excludeRepos))
+	prs = filterExcludedRepos(prs, opts.excludeRepos)
 	if opts.staleAfter > 0 {
 		prs = filterStalePRs(prs, a.now().UTC(), opts.staleAfter)
 	}
@@ -246,55 +347,60 @@ type inboxFetchResult struct {
 	prs       []review.Change
 	fromCache bool
 	cacheAge  time.Duration
+	fetchedAt time.Time
+	triaged   []triage.TriagedPR
+	ackState  config.State
+	delta     triage.InboxDelta
 }
 
-func (a *app) fetchInbox(ctx context.Context, opts inboxOptions, cfg config.Config, tr i18n.Bundle, filter *triage.BotFilter) (res inboxFetchResult, exitCode int) {
-	if opts.platform == review.GitLab {
-		if opts.changesSet || opts.cacheSet {
-			a.errln("error: GitLab inbox does not support --cache or --changes")
-			return inboxFetchResult{}, 2
+// GitHub CI and batch flake acknowledgments also read the raw author inbox.
+func (a *app) fetchInboxPRs(ctx context.Context, role triage.Role, repoFilter string, limit int, cacheTTL time.Duration, tr i18n.Bundle) (result inboxFetchResult, exitCode int) {
+	q := inboxQuery{inboxOptions: inboxOptions{role: role, repoFilter: repoFilter, limit: limit, cacheTTL: cacheTTL}}
+	if cacheTTL > 0 {
+		q.dir, _ = a.resolveConfigDir()
+		q.cacheKey = config.InboxCacheKeyForRole(string(role), repoFilter, limit)
+	}
+	return a.fetchInbox(ctx, q, time.Time{}, tr)
+}
+
+func (q inboxQuery) cachedInbox(now, previous time.Time) (result inboxFetchResult, hit bool) {
+	entry, ok := config.LoadInboxCache(q.dir, q.cacheKey, q.cacheTTL, now)
+	if !ok {
+		return inboxFetchResult{}, false
+	}
+	if q.gitlab != nil {
+		// A renamed user keeps their ACKs but must fetch a timeline with the new login.
+		if entry.Viewer != q.login || entry.FetchedAt.Before(previous) {
+			return inboxFetchResult{}, false
 		}
-		svc, err := a.gitlabInbox(ctx, cfg.GitLabHost, opts.sortBy == inboxSortStars, filter)
+		// Platform is deliberately absent from the serialized review.Change.
+		for i := range entry.PRs {
+			entry.PRs[i].Platform = review.GitLab
+		}
+	}
+	return inboxFetchResult{viewer: entry.Viewer, prs: entry.PRs, fromCache: true, cacheAge: now.Sub(entry.FetchedAt), fetchedAt: entry.FetchedAt}, true
+}
+
+func (a *app) fetchInbox(ctx context.Context, q inboxQuery, previous time.Time, tr i18n.Bundle) (result inboxFetchResult, exitCode int) {
+	if cached, ok := q.cachedInbox(a.now().UTC(), previous); ok {
+		return cached, 0
+	}
+	var svc inboxReader = q.gitlab
+	if svc == nil {
+		gh, err := a.service(ctx)
 		if err != nil {
 			a.errf("error: %v\n", err)
 			return inboxFetchResult{}, 1
 		}
-		return a.listInbox(ctx, svc, opts.role, opts.repoFilter, opts.limit, tr)
+		svc = gh
 	}
-
-	ttl := cfg.CacheTTLDuration
-	if opts.changes {
-		ttl = 0
-	}
-	if opts.cacheSet {
-		ttl = opts.cacheTTL
-	}
-	return a.fetchInboxPRs(ctx, opts.role, opts.repoFilter, opts.limit, ttl, tr)
-}
-
-// fetchInboxPRs retains GitHub cache semantics for inbox, watch, ci and ack.
-func (a *app) fetchInboxPRs(ctx context.Context, role triage.Role, repoFilter string, limit int, cacheTTL time.Duration, tr i18n.Bundle) (res inboxFetchResult, exitCode int) {
-	cacheKey := config.InboxCacheKeyForRole(string(role), repoFilter, limit)
-	if cacheTTL > 0 {
-		if entry, ok := a.loadInboxCache(cacheKey, cacheTTL); ok {
-			return inboxFetchResult{
-				viewer:    entry.Viewer,
-				prs:       entry.PRs,
-				fromCache: true,
-				cacheAge:  a.now().UTC().Sub(entry.FetchedAt.UTC()),
-			}, 0
+	fetched, code := a.listInbox(ctx, svc, q.role, q.repoFilter, q.limit, tr)
+	if code == 0 && q.cacheTTL > 0 && q.dir != "" {
+		fetched.fetchedAt = a.now().UTC()
+		entry := config.InboxCacheEntry{Viewer: fetched.viewer, PRs: fetched.prs, FetchedAt: fetched.fetchedAt}
+		if err := config.SaveInboxCache(q.dir, q.cacheKey, entry); err != nil {
+			a.errf("warning: could not save inbox cache: %v\n", err)
 		}
-	}
-
-	svc, err := a.service(ctx)
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return inboxFetchResult{}, 1
-	}
-
-	fetched, code := a.listInbox(ctx, svc, role, repoFilter, limit, tr)
-	if code == 0 && cacheTTL > 0 {
-		a.saveInboxCache(cacheKey, fetched.viewer, fetched.prs)
 	}
 	return fetched, code
 }
@@ -323,43 +429,7 @@ func (a *app) listInbox(
 	return inboxFetchResult{viewer: viewer, prs: prs}, 0
 }
 
-func (a *app) loadInboxCache(key string, ttl time.Duration) (config.InboxCacheEntry, bool) {
-	if a.configDir == nil {
-		return config.InboxCacheEntry{}, false
-	}
-	dir, err := a.configDir()
-	if err != nil || dir == "" {
-		return config.InboxCacheEntry{}, false
-	}
-	return config.LoadInboxCache(dir, key, ttl, a.now().UTC())
-}
-
-func (a *app) saveInboxCache(key, viewer string, prs []review.Change) {
-	if a.configDir == nil {
-		return
-	}
-	dir, err := a.configDir()
-	if err != nil || dir == "" {
-		return
-	}
-	entry := config.InboxCacheEntry{
-		Viewer:    viewer,
-		PRs:       prs,
-		FetchedAt: a.now().UTC(),
-	}
-	if err := config.SaveInboxCache(dir, key, entry); err != nil {
-		a.errf("warning: could not save inbox cache: %v\n", err)
-	}
-}
-
-func (a *app) loadAckState() config.State {
-	if a.configDir == nil {
-		return config.State{}
-	}
-	dir, err := a.configDir()
-	if err != nil || dir == "" {
-		return config.State{}
-	}
+func (a *app) loadAckState(dir string) config.State {
 	st, err := config.LoadState(dir)
 	if err != nil {
 		a.errf("warning: could not load local ack state: %v\n", err)
@@ -368,20 +438,14 @@ func (a *app) loadAckState() config.State {
 	return st
 }
 
-func (a *app) pruneStaleAcks(
-	acks map[string]time.Time,
-	role triage.Role,
-	repoFilter string,
-	limit int,
-	fromCache bool,
-	openPRs []review.Change,
-) {
-	if len(acks) == 0 || role != triage.RoleAuthor || strings.TrimSpace(repoFilter) != "" || limit != 0 || fromCache || a.configDir == nil {
+func (a *app) pruneStaleAcks(q inboxQuery, fetched inboxFetchResult) {
+	acks := fetched.ackState.Acks
+	if len(acks) == 0 || q.role != triage.RoleAuthor || strings.TrimSpace(q.repoFilter) != "" || q.limit != 0 || fetched.fromCache {
 		return
 	}
-	openKeys := make(map[string]struct{}, len(openPRs))
-	for _, pr := range openPRs {
-		openKeys[config.AckKey(pr.Repo, pr.Number)] = struct{}{}
+	openKeys := make(map[string]struct{}, len(fetched.prs))
+	for _, pr := range fetched.prs {
+		openKeys[pr.Key()] = struct{}{}
 	}
 	hasStale := false
 	for k := range acks {
@@ -393,10 +457,7 @@ func (a *app) pruneStaleAcks(
 	if !hasStale {
 		return
 	}
-	dir, err := a.configDir()
-	if err != nil || dir == "" {
-		return
-	}
+	dir := q.dir
 	st, err := config.LoadState(dir)
 	if err != nil || st.PruneAcks(openKeys) == 0 {
 		return
@@ -536,7 +597,7 @@ func (a *app) renderInboxDetails(
 
 	reason := tr.FormatTriageReasonForRole(role, *item)
 	if item.AckedLocally {
-		if note := ackState.AckNote(config.AckKey(pr.Repo, pr.Number)); note != "" {
+		if note := ackState.AckNote(pr.Key()); note != "" {
 			reason += " · \"" + render.TruncateWidth(note, 48) + "\""
 		}
 	}

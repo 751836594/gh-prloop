@@ -160,7 +160,7 @@ func writeInboxMarkdownItem(
 
 	reason := tr.FormatTriageReasonForRole(role, item)
 	if item.AckedLocally {
-		if note := ackState.AckNote(config.AckKey(pr.Repo, pr.Number)); note != "" {
+		if note := ackState.AckNote(pr.Key()); note != "" {
 			reason += " · \"" + cleanMarkdownInline(note) + "\""
 		}
 	}
@@ -234,12 +234,9 @@ func (a *app) renderInboxDeltaMarkdown(
 		return
 	}
 
-	grouped := map[triage.DeltaKind][]triage.PRDelta{}
-	for _, ch := range delta.Changes {
-		grouped[ch.Kind] = append(grouped[ch.Kind], ch)
-	}
+	grouped, closedTotal := groupDeltas(delta.Changes, tr)
 	fmt.Fprintf(&sb, "> %s\n", formatDeltaMarkdownWindow(lbl.Window, delta, cacheNote, tr))
-	fmt.Fprintf(&sb, "> %s: %s\n", lbl.Changes, formatDeltaMarkdownSummary(grouped, tr))
+	fmt.Fprintf(&sb, "> %s: %s\n", lbl.Changes, formatDeltaMarkdownSummary(grouped, closedTotal, tr))
 	fmt.Fprintf(&sb, "> %s: %s\n\n", lbl.Queue, formatMarkdownQueueSummary(counts, tr))
 
 	if len(delta.Changes) == 0 {
@@ -276,37 +273,31 @@ func (a *app) renderInboxDeltaMarkdown(
 
 func formatDeltaMarkdownWindow(label string, delta triage.InboxDelta, cacheNote string, tr i18n.Bundle) string {
 	since := tr.FormatDuration(delta.CurrentAt.Sub(delta.PreviousAt))
-	openUnit := "open PRs"
-	if tr.IsZH() {
-		openUnit = "Open PR"
-	}
-	line := fmt.Sprintf("%s: %s · %d→%d %s",
-		label,
-		tr.ChangesMarkdownWindow(delta.PreviousAt, delta.CurrentAt, since),
-		delta.PreviousOpen,
-		delta.CurrentOpen,
-		openUnit,
-	)
+	line := fmt.Sprintf("%s: %s · %s", label, tr.ChangesMarkdownWindow(delta.PreviousAt, delta.CurrentAt, since),
+		tr.OpenPRsRange(delta.PreviousOpen, delta.CurrentOpen))
 	if cacheNote != "" {
 		line += " · " + cacheNote
 	}
 	return line
 }
 
-func formatDeltaMarkdownSummary(grouped map[triage.DeltaKind][]triage.PRDelta, tr i18n.Bundle) string {
-	closedTotal := len(grouped[triage.DeltaClosed]) + len(grouped[triage.DeltaRemoved])
-	return strings.Join([]string{
+func formatDeltaMarkdownSummary(grouped map[triage.DeltaKind][]triage.PRDelta, closedTotal int, tr i18n.Bundle) string {
+	parts := []string{
 		fmt.Sprintf("%s %d", tr.DeltaShortLabel(triage.DeltaMerged), len(grouped[triage.DeltaMerged])),
 		fmt.Sprintf("%s %d", tr.DeltaShortLabel(triage.DeltaNewFeedback), len(grouped[triage.DeltaNewFeedback])),
 		fmt.Sprintf("%s %d", tr.DeltaShortLabel(triage.DeltaBucketChanged), len(grouped[triage.DeltaBucketChanged])),
 		fmt.Sprintf("%s %d", tr.DeltaShortLabel(triage.DeltaCIChanged), len(grouped[triage.DeltaCIChanged])),
 		fmt.Sprintf("%s %d", tr.DeltaShortLabel(triage.DeltaNewPR), len(grouped[triage.DeltaNewPR])),
 		fmt.Sprintf("%s %d", tr.DeltaShortLabel(triage.DeltaClosed), closedTotal),
-	}, " · ")
+	}
+	if n := len(grouped[triage.DeltaRemoved]); tr.GitLab && n > 0 {
+		parts = append(parts, fmt.Sprintf("%s %d", tr.DeltaShortLabel(triage.DeltaRemoved), n))
+	}
+	return strings.Join(parts, " · ")
 }
 
 func formatDeltaMarkdownItem(ch triage.PRDelta, tr i18n.Bundle) string {
-	line := "- **" + formatMarkdownLink(fmt.Sprintf("%s#%d", ch.Repo, ch.Number), ch.URL) + "**"
+	line := "- **" + formatMarkdownLink(deltaRef(ch, tr), ch.URL) + "**"
 	if title := cleanMarkdownInline(ch.Title); title != "" {
 		line += " — " + title
 	}

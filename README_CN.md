@@ -26,10 +26,12 @@
 
 | 能力 | GitHub PR | GitLab MR（`gitlab.com` 及自建实例） |
 |---|:---:|:---:|
-| `inbox` — 作者/审稿人分诊、Bot 过滤、`--format md`、`--json`、`--group-by repo`、`--sort`、`--stale` | ✅ | ✅ |
+| `inbox` — 作者/审稿人分诊、Bot 过滤、`--format md`、`--json`、`--group-by repo`、`--sort`、`--stale`、`--cache`、`--changes` | ✅ | ✅ |
 | `pack` — 作者/审稿人 Markdown/JSON 打包、`--diff`、`--file`、`file:line` 与 blob 锚点、`--copy` | ✅ | ✅ |
-| `ci` — Actions 与外部检查根因聚类、`--rerun-flakes` | ✅ | 在 `inbox`/`pack` 中展示流水线状态与直达链接 |
-| `ack` / `watch` / `stats` / `doctor` — 本地 SHA 绑定静默、桌面通知、配额与环境自检 | ✅ | 仅支持 GitHub |
+| `ack` — 在本地标记非阻塞反馈已读 | ✅ | ✅ |
+| `watch` — 监控队列变化，可选桌面通知 | ✅ | ✅ |
+| `ci` / `ack --ci` — CI 诊断、`--rerun-flakes` 与本地静默偶发失败 | ✅ | 在 `inbox`/`pack` 中展示流水线状态与直达链接 |
+| `stats` / `doctor` — 贡献统计、配额与环境自检 | ✅ | — |
 
 ---
 
@@ -120,6 +122,8 @@ gh prloop inbox --ignore-bots custom-ci-bot --json
 gh prloop inbox --platform gitlab                   # 你发起的合并请求
 gh prloop inbox --platform gitlab --role reviewer   # 等待你评审的合并请求
 gh prloop inbox --platform gitlab --repo group/subgroup/project --all
+gh prloop inbox --platform gitlab --cache 60s       # 复用近期拉取的收件箱数据
+gh prloop inbox --platform gitlab --changes --json  # 与上次快照对比
 ```
 
 默认平台仍为 GitHub。GitLab 命令默认连接 GitLab.com。使用自建实例时，在 `~/.config/gh-prloop/config.json` 中设置 `gitlabHost`，例如 `{"gitlabHost":"gitlab.example.com"}`。认证优先使用 `GITLAB_TOKEN`，其次复用 `glab` 在对应主机上的登录凭据。请勿将令牌写入配置文件。将 `defaultPlatform` 设为 `gitlab` 后，直接运行 `gh prloop` 即可打开 GitLab 收件箱。
@@ -132,9 +136,11 @@ gh prloop inbox --platform gitlab --repo group/subgroup/project --all
 
 工具根据 GitLab 账户类型、机器人后缀（`[bot]`、`-bot`、`_bot`）以及 `--ignore-bots` 或 `ignoreBots` 指定的名单过滤机器人，审批记录也适用。用 `--include-bots` 可以包含这些账号。GitLab 的审批要求仍然有效。
 
-GitLab 收件箱跳过 GitHub 的本地状态文件，默认按 `--no-acks` 运行。它会忽略 `cacheTTL`，显式传入 `--cache` 或 `--changes` 会报错。`ack`、`watch`、`ci`、`stats` 和 `doctor` 仅支持 GitHub。
+GitLab 收件箱需要显式传入 `--cache` 和时长才会启用缓存。`cacheTTL` 设置适用于 GitHub。第一次运行 `--changes` 会建立基线，后续默认实时拉取数据。传入 `--cache` 时，可以复用仍在有效期内且不早于上次快照的数据。增量对比的时间以实际拉取数据的时间为准。
 
-### 2. 诊断失败的 CI 任务（区分代码回归 vs 外部 Flake）
+GitLab 的 `inbox --changes` 和 `watch` 增量 JSON 顶层包含 `"platform": "gitlab"`，每条变化的 `key` 形如 `group/subgroup/project!123`。新进入队列的 MR 仍使用 `NEW_PR`。`REMOVED` 表示 MR 离开了本次查询的开放队列，最终状态尚未确认。
+
+### 2. 诊断失败的 GitHub CI 任务（区分代码回归与外部偶发失败）
 ```bash
 gh prloop ci                                # 自动推断当前 Git 分支对应的 PR
 gh prloop ci owner/repo#123
@@ -193,17 +199,38 @@ gh prloop ack owner/repo#123 owner/repo#456  # 一次批量标记多个 PR
 gh prloop ack                                # 标记当前 Git 分支对应的 PR
 gh prloop ack --list                         # 查看所有本地已读 PR
 gh prloop ack --undo owner/repo#123          # 撤销一个或多个 PR 的已读状态
-gh prloop ack --clear                        # 清空全部本地已读记录
+gh prloop ack --platform github --clear      # 清空 GitHub 已读记录
 ```
-已读记录仅保存在本地 `~/.config/gh-prloop/state.json`（不对 GitHub 执行任何写操作），且永远不会压制合并冲突；普通 `ack` 保留 CI 失败提醒，显式加 `--ci` 后按当前 `headSHA` 与失败检查名精准静默，一旦有新提交、新失败项、新真人评论或 `--until` 到期即自动重新唤醒。运行 `gh prloop inbox --no-acks` 可临时忽略本地已读状态。
+GitHub 的已读记录保存在本地 `~/.config/gh-prloop/state.json`。合并冲突始终会显示。普通 `ack` 保留 CI 失败提醒。仅 GitHub 支持的 `ack --ci`（含 `--all-flakes`）按当前 `headSHA` 和失败检查静默提醒，如有新提交、新失败项、新真人评论或 `--until` 到期，提醒会重新显示。
 
-### 5. 只读后台守望 PR 增量变更（支持桌面通知）
+#### 标记 GitLab MR 已读
+
+```bash
+gh prloop ack 'group/subgroup/project!123' --note "等待合并队列" --until 3d
+gh prloop ack 'group/subgroup/project!123' 'group/subgroup/project!456'
+gh prloop ack --platform gitlab                # 当前分支对应的 MR
+gh prloop ack --platform gitlab --list --json  # 省略 --json 查看文本列表
+gh prloop ack --undo 'group/subgroup/project!123'
+gh prloop ack --platform gitlab --clear        # 清空当前 GitLab 主机和账号的已读记录
+```
+
+`ack` 和 `pack` 使用相同的引用识别和分支查找规则，包括 `gitlabHost` 或已配置别名上的 HTTPS MR 链接。一次批量操作中的引用必须属于同一平台。
+
+有新的真人反馈或 `--until` 到期时，已读 MR 可以重新进入待处理队列。正式的修改要求、新提交后的复审提醒、CI 失败和合并冲突仍会显示。两个平台都可用 `inbox --no-acks` 或 `watch --no-acks` 临时忽略本地已读状态。
+
+GitLab 将已读记录、收件箱缓存和快照放在配置目录下的 `gitlab/` 子目录，按 API 主机（含端口）和 GitLab 数字用户 ID 隔离。使用已读记录或缓存前，CLI 会向 GitLab 确认当前账号。GitHub 继续使用配置目录根下的 `state.json`、`inbox-cache.json` 和 `snapshot.json`。
+
+### 5. 只读后台监控 PR / MR 增量变化（支持桌面通知）
 ```bash
 gh prloop watch --interval 5m                 # 每 5 分钟静默轮询，仅在有新动态时输出增量卡片
 gh prloop watch --interval 2m --notify        # 检测到合并/新反馈/冲突/CI 变更时推送 macOS/Linux 桌面通知
 gh prloop watch --role reviewer --notify      # 持续守望请求你评审的新 PR 动态
 gh prloop watch --interval 5m --count 1 --json  # 以单行 NDJSON 输出增量事件，便于脚本集成
+gh prloop watch --platform gitlab --role reviewer --notify
+gh prloop watch --platform gitlab --count 2 --json
 ```
+
+GitLab `watch` 读取本地已读记录，每轮都实时拉取数据。不同角色、项目和 `--bucket` 筛选组合各自保存基线，互不覆盖，也不影响手动运行 `inbox --changes` 生成的快照。用 `--count` 限定轮询次数，用 `--json` 逐行输出基线和变化事件。
 
 ### 6. 贡献统计、配置向导与环境一键自检（`stats` / `init` / `doctor`）
 ```bash
@@ -214,6 +241,8 @@ gh prloop init --yes --force --lang zh      # 非交互模式采用默认值写�
 gh prloop doctor --lang zh                  # 一键自检 Token 来源、GraphQL/REST 剩余配额与本地配置/缓存状态
 gh prloop doctor --json
 ```
+
+`stats` 和 `doctor` 仅支持 GitHub。
 
 ### 7. Shell 自动补全（`zsh` / `bash` / `fish`）与全子命令双语 `--help`
 零依赖生成三端自动补全脚本（一键 Tab 补全子命令、全部参数以及 `--platform` / `--bucket` / `--role` / `--lang` / `--format` 枚举值，同时兼容 `gh prloop` 与独立二进制 `gh-prloop`）：
@@ -253,7 +282,7 @@ gh prloop stats --lang auto                # 按 LC_ALL / LC_MESSAGES / LANG 自
 }
 ```
 
-- `defaultPlatform` 为 `inbox` 及省略引用的 `pack` 选择 `github`（默认）、`gitlab` 或 `auto`。`--platform` 优先于此设置。`auto` 根据 Git 远程仓库的拉取地址判断。没有匹配或同时匹配到两个平台时，请传入 `--platform github` 或 `--platform gitlab`。
+- `defaultPlatform` 为 `inbox`、`watch` 及省略引用的 `pack` 和 `ack` 选择 `github`（默认）、`gitlab` 或 `auto`。用 `--platform github|gitlab|auto` 覆盖此设置。省略引用时，`auto` 根据 Git 远程仓库的拉取地址判断。没有匹配或同时匹配到两个平台时，请传入 `--platform github` 或 `--platform gitlab`。
 - `gitlabHost` 设置 GitLab API 主机，格式为 `host[:port]`，不带协议，默认为 `gitlab.com`。API 请求发往此主机，认证使用该主机的凭据。
 - `gitlabRemoteHosts` 指定可选的主机别名，用于识别 Git 远程仓库的拉取地址和 HTTPS MR 链接，例如 `["gitlab-mirror.example.com"]`。HTTPS 地址的主机和端口（默认 443）必须与配置匹配。SSH 可以使用不同的端口。
 
@@ -261,7 +290,7 @@ gh prloop stats --lang auto                # 按 LC_ALL / LC_MESSAGES / LANG 自
 
 ## 配合 Coding Agent 使用（内置官方 Skill）
 
-[官方 Skill](skills/gh-prloop/SKILL.md) 指导编程助手查看 GitHub PR 和 GitLab MR 的待办并打包评审上下文。针对 GitHub，还提供 CI 诊断、避免误强推 `APPROVED_CI_FAIL` PR 以及用本地 `ack` 标记非阻塞留言的操作指引。
+内置 Skill 指导编程助手查看 GitHub PR 和 GitLab MR 的待办、打包评审上下文并进行本地跟进。针对 GitHub，还提供 CI 诊断及处理 `APPROVED_CI_FAIL` 的指引。
 
 使用 Agent Skills CLI 一键安装：
 ```bash
@@ -304,8 +333,8 @@ gh prloop pack owner/repo#123 --diff | pbcopy
 ```
 `pack` 默认过滤 Bot 噪音，并为未处理的评审讨论附上可用的行内 diff 片段。对于 GitHub PR，还会提取 CI 的关键报错行。开启 `--diff` 时会跳过 `go.sum`、`package-lock.json`、`*.pb.go` 等锁文件和生成文件，并通过 `--max-diff-lines` 控制长度（默认 `400`，`0` 表示不截断）。可以运行 `npx skills add 751836594/gh-prloop` 安装官方 Agent Skill。
 
-### `gh-prloop` 会对 GitHub 执行任何写操作吗？
-默认严格只读。`gh-prloop` 绝不会推送分支、合并或关闭 PR，也不会代发评论或 Review。唯一的 GitHub 写能力需要显式传入 `gh prloop ci --rerun-flakes` 授权，且仅重跑被分类为 `LIKELY_EXTERNAL_OR_FLAKE` 的 GitHub Actions Job（支持 `--dry-run` 预览；外部仓库无写权限返回 403 时会给出清晰提示与直达链接）。本地状态文件仅在显式使用时写入 `~/.config/gh-prloop/`（`ack` 写 `state.json`、`--cache`/`cacheTTL` 写 `inbox-cache.json`、`--changes` 写 `snapshot.json`）。
+### `gh-prloop` 会向 GitHub 或 GitLab 写入数据吗？
+两个平台的评审数据均为只读。唯一的远程写操作是显式运行 `gh prloop ci --rerun-flakes`，重跑归类为 `LIKELY_EXTERNAL_OR_FLAKE` 的 GitHub Actions 任务。可用 `--dry-run` 预览，收到 GitHub HTTP 403 时可打开任务链接。已读记录、收件箱缓存和队列快照均保存在本地。
 
 ### 维护者发了无需修改的进度说明，或确认了外部偶发 CI 波动，怎样在不回复 GitHub 的情况下清出待办？
 运行 `gh prloop ack owner/repo#123`（或批量 `gh prloop ack owner/repo#123 owner/repo#456`）可静默非阻塞评论；若已用 `gh prloop ci` 确诊为外部偶发波动，可加 `--ci`（如 `gh prloop ack owner/repo#123 --ci --note "Windows 偶发超时" --until 7d`）按当前 `headSHA` 与失败检查集合精准静默，一旦有新提交、新失败检查、新真人评论或到期会自动重新浮出。本地已读永远不会压制 `CONFLICTING`，随时可用 `gh prloop ack --undo` 撤销或通过 `gh prloop inbox --no-acks` 临时忽略。

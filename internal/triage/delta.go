@@ -3,9 +3,10 @@ package triage
 import (
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/751836594/gh-prloop/internal/review"
 )
 
 // DeltaKind categorizes a single PR change detected between two inbox snapshots.
@@ -52,6 +53,7 @@ type PRDelta struct {
 
 // InboxDelta summarizes all changes detected between a previous snapshot and current inbox state.
 type InboxDelta struct {
+	Platform     string    `json:"platform,omitempty"`
 	Baseline     bool      `json:"baseline,omitempty"`
 	PreviousAt   time.Time `json:"previousAt,omitempty"`
 	CurrentAt    time.Time `json:"currentAt"`
@@ -60,17 +62,12 @@ type InboxDelta struct {
 	Changes      []PRDelta `json:"changes"`
 }
 
-// SnapshotKey returns the canonical lowercase map key for a PR ("owner/repo#number").
-func SnapshotKey(repo string, number int) string {
-	return strings.ToLower(strings.TrimSpace(repo)) + "#" + strconv.Itoa(number)
-}
-
 // BuildSnapshotMap builds a snapshot fingerprint map from triaged open PRs.
 func BuildSnapshotMap(triaged []TriagedPR) map[string]PRSnapshot {
 	out := make(map[string]PRSnapshot, len(triaged))
 	for _, item := range triaged {
 		pr := item.PR
-		key := SnapshotKey(pr.Repo, pr.Number)
+		key := pr.Key()
 		var lastHuman *time.Time
 		if item.LastHumanAt != nil {
 			t := item.LastHumanAt.UTC()
@@ -96,25 +93,16 @@ func BuildSnapshotMap(triaged []TriagedPR) map[string]PRSnapshot {
 	return out
 }
 
-// DisappearedSnapshots returns PRs present in prev that are no longer in curr,
-// sorted deterministically by canonical key.
-func DisappearedSnapshots(prev map[string]PRSnapshot, curr []TriagedPR) []PRSnapshot {
-	present := make(map[string]struct{}, len(curr))
-	for _, item := range curr {
-		present[SnapshotKey(item.PR.Repo, item.PR.Number)] = struct{}{}
-	}
+// DisappearedKeys lists missing items in stable order for bounded state lookups.
+func DisappearedKeys(prev, curr map[string]PRSnapshot) []string {
 	var keys []string
 	for k := range prev {
-		if _, ok := present[k]; !ok {
+		if _, ok := curr[k]; !ok {
 			keys = append(keys, k)
 		}
 	}
 	sort.Strings(keys)
-	out := make([]PRSnapshot, 0, len(keys))
-	for _, k := range keys {
-		out = append(out, prev[k])
-	}
-	return out
+	return keys
 }
 
 // ComputeDelta compares a previous open-PR snapshot against current triaged open PRs
@@ -134,10 +122,14 @@ func ComputeDelta(
 
 	present := make(map[string]struct{}, len(curr))
 	for _, item := range curr {
-		key := SnapshotKey(item.PR.Repo, item.PR.Number)
+		key := item.PR.Key()
 		present[key] = struct{}{}
 		old, existed := prev[key]
 		if !existed {
+			label := "PR"
+			if item.PR.Platform == review.GitLab {
+				label = "MR"
+			}
 			delta.Changes = append(delta.Changes, PRDelta{
 				Key:        key,
 				Repo:       item.PR.Repo,
@@ -146,7 +138,7 @@ func ComputeDelta(
 				URL:        item.PR.URL,
 				Kind:       DeltaNewPR,
 				CurrBucket: item.Bucket,
-				Summary:    fmt.Sprintf("new open PR (%s)", item.Bucket),
+				Summary:    fmt.Sprintf("new open %s (%s)", label, item.Bucket),
 			})
 			continue
 		}
@@ -185,9 +177,13 @@ func diffExistingPR(key string, prev PRSnapshot, item TriagedPR) (PRDelta, bool)
 
 	if hasNewerFeedback(prev, item) {
 		base.Kind = DeltaNewFeedback
-		if prev.Bucket != item.Bucket {
+		switch {
+		case item.Bucket != BucketActionRequired:
+			events := item.UnaddressedFeedback
+			base.Summary = feedbackReason(item.PR.Platform, events[len(events)-1])
+		case prev.Bucket != item.Bucket:
 			base.Summary = fmt.Sprintf("%s -> %s (%s)", prev.Bucket, item.Bucket, item.Reason)
-		} else {
+		default:
 			base.Summary = item.Reason
 		}
 		return base, true
@@ -213,6 +209,12 @@ func diffExistingPR(key string, prev PRSnapshot, item TriagedPR) (PRDelta, bool)
 }
 
 func hasNewerFeedback(prev PRSnapshot, item TriagedPR) bool {
+	if item.PR.Platform == review.GitLab {
+		// Undoing or expiring an ACK can expose old feedback again.
+		events := item.UnaddressedFeedback
+		return item.IsActionable() && len(events) > 0 &&
+			(prev.LastHumanAt == nil || events[len(events)-1].Time.After(*prev.LastHumanAt))
+	}
 	if item.Bucket != BucketActionRequired {
 		return false
 	}

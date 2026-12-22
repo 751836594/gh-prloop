@@ -42,6 +42,13 @@ type inboxReader interface {
 	ListReviewRequestedPRs(ctx context.Context, repoFilter string, limit int, onProgress func(loaded int)) (string, []review.Change, error)
 }
 
+type gitlabInboxReader interface {
+	inboxReader
+	gitlabBranchFinder
+	CurrentUser(context.Context) (int64, string, error)
+	MergeRequestState(context.Context, gitlab.MRRef) (string, error)
+}
+
 // githubService is the consumer-side interface required by GitHub commands.
 type githubService interface {
 	inboxReader
@@ -60,7 +67,7 @@ type app struct {
 	stdout        io.Writer
 	stderr        io.Writer
 	service       func(context.Context) (githubService, error)
-	gitlabInbox   func(context.Context, string, bool, *triage.BotFilter) (inboxReader, error)
+	gitlabInbox   func(context.Context, string, bool, *triage.BotFilter) (gitlabInboxReader, error)
 	gitlabPack    func(context.Context, string, *triage.BotFilter) (gitlabPackReader, error)
 	tokenSource   func(context.Context) (string, error)
 	currentPR     func(context.Context, githubService) (github.PRRef, error)
@@ -104,7 +111,7 @@ func defaultApp() *app {
 			github.UserAgent = "gh-prloop/" + buildVersion()
 			return github.NewClient(tok), nil
 		},
-		gitlabInbox: func(ctx context.Context, host string, stars bool, filter *triage.BotFilter) (inboxReader, error) {
+		gitlabInbox: func(ctx context.Context, host string, stars bool, filter *triage.BotFilter) (gitlabInboxReader, error) {
 			return gitlabClient(ctx, host, stars, filter)
 		},
 		gitlabPack: func(ctx context.Context, host string, filter *triage.BotFilter) (gitlabPackReader, error) {

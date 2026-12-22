@@ -553,6 +553,43 @@ func TestAppBatchAck(t *testing.T) {
 	}
 }
 
+func TestAppBatchAckRejectsMixedPlatforms(t *testing.T) {
+	const (
+		mrURL      = "https://lab.test/team/api/pull/123/-/merge_requests/4"
+		existingPR = "team/api#123" // The GitHub parser can mistake the MR URL for this PR.
+	)
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"ack", []string{"ack", "owner/repo#1", mrURL}},
+		{"undo", []string{"ack", "--undo", "owner/repo#1", mrURL}},
+		{"explicit GitHub", []string{"ack", "--platform", "github", "owner/repo#1", mrURL}},
+		{"auto", []string{"ack", "--platform", "auto", "owner/repo#1", mrURL}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			h, _ := gitLabFollowUp(t, dir)
+			ackedAt := h.app.now().Add(-time.Hour)
+			before := config.State{Acks: map[string]time.Time{existingPR: ackedAt}}
+			if err := config.SaveState(dir, before); err != nil {
+				t.Fatal(err)
+			}
+
+			if code := h.app.run(context.Background(), tc.args); code != 2 || !strings.Contains(h.stderr.String(), "cannot mix GitHub and GitLab references") {
+				t.Errorf("mixed batch: exit=%d stderr=%q, want exit 2 and a mixed-platform error", code, h.stderr.String())
+			}
+			after, err := config.LoadState(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(after.Acks) != 1 || !after.Acks[existingPR].Equal(ackedAt) {
+				t.Errorf("mixed batch changed acknowledgments: got %v, want %v", after.Acks, before.Acks)
+			}
+		})
+	}
+}
+
 func TestAppConfigAndInboxFilters(t *testing.T) {
 	dir := t.TempDir()
 	cfgJSON := `{"ignoreBots":["custom-review-bot"],"excludeDrafts":true,"maxDiffLines":2}`

@@ -54,6 +54,53 @@ func TestNewClientHost(t *testing.T) {
 	}
 }
 
+func TestCurrentUser(t *testing.T) {
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.RequestURI() != "/api/v4/user" {
+			t.Errorf("unexpected current user request: %s %s", r.Method, r.URL.RequestURI())
+		}
+		if r.Header.Get("Authorization") != "Bearer dummy" {
+			t.Error("missing authorization for current user request")
+		}
+		fmt.Fprint(w, `{"id":9007199254740993,"username":"viewer","name":"Test Viewer"}`)
+	})
+	id, username, err := client.CurrentUser(context.Background())
+	if err != nil || id != 9007199254740993 || username != "viewer" {
+		t.Fatalf("CurrentUser = (%d, %q, %v), want (9007199254740993, viewer, nil)", id, username, err)
+	}
+}
+
+func TestCurrentUserRejectsInvalidIdentity(t *testing.T) {
+	for _, tt := range []struct {
+		name, body string
+		status     int
+	}{
+		{name: "absent ID", body: `{"username":"viewer"}`},
+		{name: "negative ID", body: `{"id":-1,"username":"viewer"}`},
+		{name: "quoted ID", body: `{"id":"1","username":"synthetic-secret"}`},
+		{name: "absent username", body: `{"id":1}`},
+		{name: "blank username", body: `{"id":1,"username":" \t"}`},
+		{name: "username with whitespace", body: `{"id":1,"username":"two words"}`},
+		{name: "unauthorized", status: http.StatusUnauthorized, body: `{"id":1,"username":"synthetic-secret"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				if tt.status != 0 {
+					w.WriteHeader(tt.status)
+				}
+				fmt.Fprint(w, tt.body)
+			})
+			id, username, err := client.CurrentUser(context.Background())
+			if err == nil || id != 0 || username != "" {
+				t.Fatalf("CurrentUser = (%d, %q, %v), want an error without identity", id, username, err)
+			}
+			if strings.Contains(err.Error(), "synthetic-secret") {
+				t.Errorf("CurrentUser error includes response details: %v", err)
+			}
+		})
+	}
+}
+
 func TestGitLabQuery(t *testing.T) {
 	const query = `query Project($path: ID!) { project(fullPath: $path) { name } }`
 	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {

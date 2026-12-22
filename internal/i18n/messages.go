@@ -21,8 +21,8 @@ func (b Bundle) Usage() string {
   inbox       按优先级分拣 GitHub PR 或 GitLab MR，并过滤机器人评论（默认）
   ci          诊断失败的 CI 检查（提取报错日志、聚类根因、可选重跑偶发波动）
   pack        导出面向 Coding Agent（Claude/Codex 等）的高信噪比 Markdown 上下文
-  ack         本地确认非阻塞维护者留言，直到有新动态或到期时自动恢复提醒
-  watch       持续只读轮询 PR 增量变更，仅在出现新动态时输出（支持桌面通知）
+  ack         本地确认 PR 或 MR 的非阻塞留言，有新动态或到期时恢复提醒
+  watch       只读轮询 PR 或 MR，仅在出现新动态时输出（支持桌面通知）
   stats       查看个人 PR 合并统计、高频仓库与 Pull Shark 成就进度
   doctor      一键自检 Token 认证、GitHub API 配额与本地配置/缓存健康状态
   init        交互式创建或更新 ~/.config/gh-prloop/config.json 配置文件
@@ -57,8 +57,8 @@ Commands:
   inbox       Triage GitHub PRs or GitLab MRs with bot noise filtered (default)
   ci          Diagnose failing CI checks (extract errors, cluster root causes, optional flake re-run)
   pack        Export a token-efficient Markdown prompt bundle for coding agents (Claude/Codex/etc.)
-  ack         Acknowledge a PR locally until new human activity or --until expiry
-  watch       Poll open PRs read-only and print only incremental changes (optional desktop notifications)
+  ack         Acknowledge a PR or MR locally until new human activity or --until expiry
+  watch       Poll open PRs or MRs read-only and print only incremental changes (optional desktop notifications)
   stats       Show PR merge statistics and Pull Shark achievement progress
   doctor      Check GitHub auth, API rate limits, and local config/state health
   init        Interactively create or update ~/.config/gh-prloop/config.json
@@ -115,7 +115,16 @@ func (b Bundle) FetchingStatusForRole(role triage.Role, loaded int) string {
 
 // InboxTitle returns the header card title for the inbox dashboard.
 func (b Bundle) InboxTitle(role triage.Role) string {
-	title := "gh-prloop inbox"
+	return b.inboxTitle("inbox", role)
+}
+
+// ChangesTitle returns the header card title for `inbox --changes`.
+func (b Bundle) ChangesTitle(role triage.Role) string {
+	return b.inboxTitle("changes", role)
+}
+
+func (b Bundle) inboxTitle(mode string, role triage.Role) string {
+	title := "gh-prloop " + mode
 	if b.GitLab {
 		title += " · GitLab"
 	}
@@ -126,17 +135,6 @@ func (b Bundle) InboxTitle(role triage.Role) string {
 		return title + " (reviewer)"
 	}
 	return title
-}
-
-// ChangesTitle returns the header card title for `inbox --changes`.
-func (b Bundle) ChangesTitle(role triage.Role) string {
-	if role == triage.RoleReviewer {
-		if b.IsZH() {
-			return "gh-prloop changes · 审稿视图"
-		}
-		return "gh-prloop changes (reviewer)"
-	}
-	return "gh-prloop changes"
 }
 
 func (b Bundle) inboxChangeAbbr() string {
@@ -156,6 +154,15 @@ func (b Bundle) OpenPRsCount(n int) string {
 		item += "s"
 	}
 	return fmt.Sprintf("%d open %s", n, item)
+}
+
+// OpenPRsRange formats the change in open PR or MR counts between snapshots.
+func (b Bundle) OpenPRsRange(previous, current int) string {
+	item := b.inboxChangeAbbr()
+	if b.IsZH() {
+		return fmt.Sprintf("%d→%d Open %s", previous, current, item)
+	}
+	return fmt.Sprintf("%d→%d open %ss", previous, current, item)
 }
 
 // BucketShortLabel returns the compact metric-strip label for a triage bucket.
@@ -334,14 +341,23 @@ func (b Bundle) gitLabApprovalStatus(role triage.Role) string {
 	return "approval requirements met"
 }
 
-const gitLabShowAllFlags = "`--platform gitlab --all`"
+const (
+	gitLabShowAllFlags = "`--platform gitlab --all`"
+	gitLabNoAcksFlags  = "`--platform gitlab --no-acks`"
+)
 
 // InboxHiddenFooter formats the footer shown when non-actionable PRs or MRs are hidden.
 func (b Bundle) InboxHiddenFooter(hidden, acked int) string {
 	if b.GitLab {
 		count := b.OpenPRsCount(hidden)
 		if b.IsZH() {
+			if acked > 0 {
+				return fmt.Sprintf("已隐藏 %s（含 %d 个本地已确认）· 重新运行时使用 %s 或 %s", count, acked, gitLabShowAllFlags, gitLabNoAcksFlags)
+			}
 			return "已隐藏 " + count + " · 重新运行时使用 " + gitLabShowAllFlags + " 查看全部"
+		}
+		if acked > 0 {
+			return fmt.Sprintf("%s hidden (including %d locally acknowledged) · rerun with %s or %s", count, acked, gitLabShowAllFlags, gitLabNoAcksFlags)
 		}
 		return count + " hidden · rerun with " + gitLabShowAllFlags + " to view all"
 	}
@@ -357,12 +373,17 @@ func (b Bundle) InboxHiddenFooter(hidden, acked int) string {
 	return fmt.Sprintf("%d approved / awaiting-review PRs hidden · pass --all to view", hidden)
 }
 
-// InboxAckedFooter formats the footer noting locally acknowledged PRs under --all/--bucket.
+// InboxAckedFooter notes locally acknowledged PRs or MRs under --all/--bucket.
 func (b Bundle) InboxAckedFooter(acked int) string {
-	if b.IsZH() {
-		return fmt.Sprintf("%d 个 PR 已在本地确认静默 · 加 --no-acks 查看原始状态", acked)
+	item := b.inboxChangeAbbr()
+	flags := "--no-acks"
+	if b.GitLab {
+		flags = gitLabNoAcksFlags
 	}
-	return fmt.Sprintf("%d PR(s) locally acknowledged · pass --no-acks to view unacked state", acked)
+	if b.IsZH() {
+		return fmt.Sprintf("%d 个 %s 已在本地确认静默 · 加 %s 查看原始状态", acked, item, flags)
+	}
+	return fmt.Sprintf("%d %s(s) locally acknowledged · pass %s to view unacked state", acked, item, flags)
 }
 
 // InboxEmptyMessage returns the empty-state message when no PRs are rendered.
@@ -403,7 +424,10 @@ func (b Bundle) InboxEmptyMessageForRole(role triage.Role, total int, filtered b
 
 // InboxEmptyTip returns the follow-up tip below the empty-state message.
 func (b Bundle) InboxEmptyTip(total, acked int, showAll, filtered bool) string {
-	if !b.GitLab && acked > 0 {
+	if acked > 0 {
+		if b.GitLab {
+			return b.InboxAckedFooter(acked)
+		}
 		if b.IsZH() {
 			return fmt.Sprintf("提示: 有 %d 个 PR 已在本地确认（加 --no-acks 可重新显示）。", acked)
 		}
@@ -426,6 +450,16 @@ func (b Bundle) InboxEmptyTip(total, acked int, showAll, filtered bool) string {
 
 // ChangesBaselineSaved returns the message and follow-up tip after writing the first snapshot.
 func (b Bundle) ChangesBaselineSaved(openCount int) (msg, tip string) {
+	if b.GitLab {
+		count := b.OpenPRsCount(openCount)
+		const command = "`gh prloop inbox --platform gitlab --changes`"
+		if b.IsZH() {
+			return "已保存基线快照（共 " + count + "）。",
+				"保留相同的筛选条件，再次运行 " + command + " 查看变更。"
+		}
+		return "Saved baseline snapshot (" + count + ").",
+			"Run " + command + " again with the same filters to see what changed."
+	}
 	if b.IsZH() {
 		return fmt.Sprintf("已保存基线快照（共 %d 个 Open PR）。", openCount),
 			"稍后再次运行 `gh prloop inbox --changes` 即可查看已合并 PR、新反馈、冲突和 CI 变化。"
@@ -436,11 +470,12 @@ func (b Bundle) ChangesBaselineSaved(openCount int) (msg, tip string) {
 
 // ChangesMeta formats the delta header metadata line.
 func (b Bundle) ChangesMeta(viewer string, prevOpen, currOpen int, since, cacheNote string) string {
+	count := b.OpenPRsRange(prevOpen, currOpen)
 	var base string
 	if b.IsZH() {
-		base = fmt.Sprintf("@%s · %d→%d Open PR · 对比 %s前", viewer, prevOpen, currOpen, since)
+		base = fmt.Sprintf("@%s · %s · 对比 %s前", viewer, count, since)
 	} else {
-		base = fmt.Sprintf("@%s · %d→%d open PRs · vs %s ago", viewer, prevOpen, currOpen, since)
+		base = fmt.Sprintf("@%s · %s · vs %s ago", viewer, count, since)
 	}
 	if cacheNote != "" {
 		return base + " · " + cacheNote
@@ -458,6 +493,12 @@ func (b Bundle) ChangesNone() string {
 
 // DeltaShortLabel returns the compact metric-strip label for a delta category.
 func (b Bundle) DeltaShortLabel(kind triage.DeltaKind) string {
+	if b.GitLab && kind == triage.DeltaRemoved {
+		if b.IsZH() {
+			return "移出队列"
+		}
+		return "REMOVED"
+	}
 	if b.IsZH() {
 		switch kind {
 		case triage.DeltaNewFeedback:
@@ -469,7 +510,7 @@ func (b Bundle) DeltaShortLabel(kind triage.DeltaKind) string {
 		case triage.DeltaCIChanged:
 			return "CI 变更"
 		case triage.DeltaNewPR:
-			return "新增 PR"
+			return "新增 " + b.inboxChangeAbbr()
 		default:
 			return "已关闭"
 		}
@@ -484,6 +525,9 @@ func (b Bundle) DeltaShortLabel(kind triage.DeltaKind) string {
 	case triage.DeltaCIChanged:
 		return "CI"
 	case triage.DeltaNewPR:
+		if b.GitLab {
+			return "NEW MR"
+		}
 		return "NEW"
 	default:
 		return "CLOSED"
@@ -503,7 +547,7 @@ func (b Bundle) DeltaHeading(kind triage.DeltaKind) (title, subtitle string) {
 		case triage.DeltaCIChanged:
 			return "CI 变更", ""
 		case triage.DeltaNewPR:
-			return "新增 PR", ""
+			return "新增 " + b.inboxChangeAbbr(), ""
 		case triage.DeltaClosed:
 			return "已关闭", ""
 		default:
@@ -520,7 +564,7 @@ func (b Bundle) DeltaHeading(kind triage.DeltaKind) (title, subtitle string) {
 	case triage.DeltaCIChanged:
 		return "CI CHANGES", ""
 	case triage.DeltaNewPR:
-		return "NEW PRs", ""
+		return "NEW " + b.inboxChangeAbbr() + "s", ""
 	case triage.DeltaClosed:
 		return "CLOSED", ""
 	default:
@@ -808,12 +852,13 @@ func (b Bundle) Stats() StatsLabels {
 	}
 }
 
-// AckEmpty returns the message when no PRs are locally acknowledged.
+// AckEmpty returns the message when no PRs or MRs are locally acknowledged.
 func (b Bundle) AckEmpty() string {
+	item := b.inboxChangeAbbr()
 	if b.IsZH() {
-		return "当前没有本地已确认静默的 PR。"
+		return "当前没有本地已确认静默的 " + item + "。"
 	}
-	return "No locally acknowledged PRs."
+	return "No locally acknowledged " + item + "s."
 }
 
 // AckCleared returns the confirmation message for `ack --clear`.
@@ -893,14 +938,21 @@ func (b Bundle) AckUntilStatus(remaining time.Duration, expired bool) string {
 
 // AckListHeader returns the header metadata for `ack --list`.
 func (b Bundle) AckListHeader(count int) string {
+	item := b.inboxChangeAbbr()
 	if b.IsZH() {
-		return fmt.Sprintf("%d 个本地已确认 PR", count)
+		return fmt.Sprintf("%d 个本地已确认 %s", count, item)
 	}
-	return fmt.Sprintf("%d locally acknowledged PR(s)", count)
+	return fmt.Sprintf("%d locally acknowledged %s(s)", count, item)
 }
 
 // AckListSubtitle returns the concise description line inside the `ack --list` header card.
 func (b Bundle) AckListSubtitle() string {
+	if b.GitLab {
+		if b.IsZH() {
+			return "本地静默记录 · 有新动态或到期时恢复提醒"
+		}
+		return "Locally silenced MRs · resurface on new activity or expiry"
+	}
 	if b.IsZH() {
 		return "本地静默记录 · 有新动态或 CI 变更时自动恢复提醒"
 	}
@@ -979,13 +1031,7 @@ func (b Bundle) AckListTimestampLabel() string {
 
 // WatchTitle returns the header card title for `gh prloop watch`.
 func (b Bundle) WatchTitle(role triage.Role) string {
-	if role == triage.RoleReviewer {
-		if b.IsZH() {
-			return "gh-prloop watch · 审稿视图"
-		}
-		return "gh-prloop watch (reviewer)"
-	}
-	return "gh-prloop watch"
+	return b.inboxTitle("watch", role)
 }
 
 // WatchMeta formats the header metadata strip for `gh prloop watch`.
@@ -1012,6 +1058,13 @@ func (b Bundle) WatchMeta(interval time.Duration, repoFilter string, notify bool
 
 // WatchBaselineWaiting returns the startup baseline confirmation line in watch mode.
 func (b Bundle) WatchBaselineWaiting(openCount int) string {
+	if b.GitLab {
+		count := b.OpenPRsCount(openCount)
+		if b.IsZH() {
+			return "已保存基线快照（" + count + "），正在静默守望后续变更..."
+		}
+		return "Saved baseline snapshot (" + count + "). Watching for changes..."
+	}
 	if b.IsZH() {
 		return fmt.Sprintf("已保存基线快照（%d 个 Open PR），正在静默守望后续变更...", openCount)
 	}
@@ -1020,6 +1073,13 @@ func (b Bundle) WatchBaselineWaiting(openCount int) string {
 
 // WatchQuietStart returns the first-tick no-changes status line in watch mode.
 func (b Bundle) WatchQuietStart(openCount int) string {
+	if b.GitLab {
+		count := b.OpenPRsCount(openCount)
+		if b.IsZH() {
+			return "暂无变化（" + count + "），开始静默守望..."
+		}
+		return "No changes yet (" + count + "). Watching for changes..."
+	}
 	if b.IsZH() {
 		return fmt.Sprintf("暂无变化（%d 个 Open PR），开始静默守望...", openCount)
 	}
@@ -1028,10 +1088,11 @@ func (b Bundle) WatchQuietStart(openCount int) string {
 
 // WatchNotifyTitle returns the desktop notification title for `watch --notify`.
 func (b Bundle) WatchNotifyTitle() string {
+	item := b.inboxChangeAbbr()
 	if b.IsZH() {
-		return "gh-prloop PR 动态提醒"
+		return "gh-prloop " + item + " 动态提醒"
 	}
-	return "gh-prloop PR update"
+	return "gh-prloop " + item + " update"
 }
 
 // MarkdownLabels holds localized labels for `inbox --format md` reports.
@@ -1068,10 +1129,7 @@ func (b Bundle) Markdown() MarkdownLabels {
 
 // InboxMarkdownTitle returns the top-level heading for `inbox --format md`.
 func (b Bundle) InboxMarkdownTitle(role triage.Role, viewer string) string {
-	item := b.inboxChangeAbbr()
-	if b.GitLab {
-		item = "GitLab " + item
-	}
+	item := b.markdownChangeName()
 	if role == triage.RoleReviewer {
 		if b.IsZH() {
 			return fmt.Sprintf("待评审 %s 摘要（@%s）", item, viewer)
@@ -1086,16 +1144,24 @@ func (b Bundle) InboxMarkdownTitle(role triage.Role, viewer string) string {
 
 // ChangesMarkdownTitle returns the top-level heading for `inbox --changes --format md`.
 func (b Bundle) ChangesMarkdownTitle(role triage.Role, viewer string) string {
+	item := b.markdownChangeName()
 	if role == triage.RoleReviewer {
 		if b.IsZH() {
-			return fmt.Sprintf("待评审 PR 增量摘要（@%s）", viewer)
+			return fmt.Sprintf("待评审 %s 增量摘要（@%s）", item, viewer)
 		}
-		return fmt.Sprintf("PR Review Changes Summary (@%s)", viewer)
+		return fmt.Sprintf("%s Review Changes Summary (@%s)", item, viewer)
 	}
 	if b.IsZH() {
-		return fmt.Sprintf("PR 增量进展摘要（@%s）", viewer)
+		return fmt.Sprintf("%s 增量进展摘要（@%s）", item, viewer)
 	}
-	return fmt.Sprintf("PR Changes Summary (@%s)", viewer)
+	return fmt.Sprintf("%s Changes Summary (@%s)", item, viewer)
+}
+
+func (b Bundle) markdownChangeName() string {
+	if b.GitLab {
+		return "GitLab MR"
+	}
+	return "PR"
 }
 
 // ChangesMarkdownWindow formats the comparison time range for `inbox --changes --format md`.
