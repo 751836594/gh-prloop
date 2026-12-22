@@ -137,7 +137,7 @@ func referencePlatform(ref string) string {
 	if strings.Contains(path, "/-/merge_requests/") || (!strings.Contains(ref, "://") && strings.Contains(path, "!")) {
 		return review.GitLab
 	}
-	if _, err := github.ParsePRRef(ref); err == nil {
+	if _, err := github.ParsePRRef(ref); err == nil || errors.Is(err, github.ErrUnsupportedPRHost) {
 		return platformGitHub
 	}
 	return ""

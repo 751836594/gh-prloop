@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,8 +21,8 @@ import (
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
-func (f *fakeService) GetPullRequestStatus(ctx context.Context, ref github.PRRef) (string, review.Change, error) {
-	f.statusCalls++
+func (f *fakeService) GetPullRequestStatus(ctx context.Context, ref github.PRRef, timeline bool) (string, review.Change, error) {
+	f.statusCalls = append(f.statusCalls, timeline)
 	return f.GetPullRequest(ctx, ref)
 }
 
@@ -58,12 +60,8 @@ func TestStatusMergedJSON(t *testing.T) {
 		}
 		checkMergedStatus(t, res, pr)
 		row := res.Items[0]
-		wantCalls := 1
-		if timeline {
-			wantCalls = 0
-		}
-		if svc.statusCalls != wantCalls || (len(row.FeedbackTimeline) == 1) != timeline {
-			t.Fatalf("timeline=%v, status calls=%d, events=%v", timeline, svc.statusCalls, row.FeedbackTimeline)
+		if !slices.Equal(svc.statusCalls, []bool{timeline}) || (len(row.FeedbackTimeline) == 1) != timeline {
+			t.Fatalf("timeline=%v, status calls=%v, events=%v", timeline, svc.statusCalls, row.FeedbackTimeline)
 		}
 		if !timeline && h.stdout.Len() > 600 || strings.Contains(h.stdout.String(), pr.Body) {
 			t.Fatalf("unexpected payload (%d bytes): %s", h.stdout.Len(), h.stdout)
@@ -172,6 +170,83 @@ func TestStatusErrors(t *testing.T) {
 			t.Errorf("%q: exit %d, out=%s err=%s", tc.args, code, h.stdout, h.stderr)
 		}
 	}
+}
+
+func TestStatusRejectsForeignPRBeforeAuthentication(t *testing.T) {
+	h := newTestHarness(nil, nil)
+	h.app.service = func(context.Context) (githubService, error) {
+		t.Fatal("looked up credentials for an unsupported host")
+		return nil, nil
+	}
+	for _, host := range []string{"enterprise.example.org", "github.com:8443"} {
+		args := []string{"status", "https://" + host + "/org/project/pull/42", "--platform=auto", "--json"}
+		if code := h.app.run(context.Background(), args); code != 2 || h.stdout.Len() != 0 {
+			t.Errorf("%s: exit %d, output %q", host, code, h.stdout)
+		}
+	}
+}
+
+func TestStatusIndividualRequestWithFailingCI(t *testing.T) {
+	at := time.Unix(60, 0).UTC()
+	pr := review.Change{State: "OPEN", Author: "alice", CIState: "FAILURE", Reviews: []review.Review{
+		{Author: &review.Author{Login: "dev"}, State: "CHANGES_REQUESTED", SubmittedAt: at},
+	}}
+	h := newTestHarness(&fakeService{viewer: "dev", pr: pr}, nil)
+	var res statusResult
+	out := h.followUp(t, "status", "org/project#42", "--json")
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatal(err)
+	}
+	row := res.Items[0]
+	if row.ChangesRequestedAt == nil || !row.ChangesRequestedAt.Equal(at) || row.NextAction != "inspect_ci" ||
+		row.EffectiveReview != "NONE" || row.ReviewDecision != "" || row.Bucket != "" {
+		t.Fatalf("lost personal request or conflated it with the overall decision: %s", out)
+	}
+	assertContainsAll(t, h.followUp(t, "status", "org/project#42", "--lang=zh"), "有评审人要求修改", "排查失败的检查")
+}
+
+func TestStatusGitHubAttribution(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"dev"},"repository":{"pullRequest":{
+			"number":42,"state":"OPEN","author":null,"repository":{"nameWithOwner":"org/project"},
+			"recentCommits":{"nodes":[{"commit":{"oid":"abc12345","committedDate":"2026-01-01T01:00:00Z",
+				"author":{"user":{"login":"contrib"}},"committer":{"user":{"login":"maintainer"}}}}]},
+			"comments":{"nodes":[{"author":{"login":"dev"},"body":"Please check.","createdAt":"2026-01-01T02:00:00Z"}]}
+		}}}}`)
+	}))
+	defer srv.Close()
+	client := github.NewClientWithEndpoints("test", srv.URL, srv.URL, srv.Client())
+	h := newTestHarness(client, nil)
+	var result statusResult
+	out := h.followUp(t, "status", "org/project#42", "--timeline", "--json")
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		t.Fatal(err)
+	}
+	events := result.Items[0].FeedbackTimeline
+	if len(events) != 2 || events[0].Author != "contrib" || events[1].Kind != "comment" || events[1].Author != "dev" {
+		t.Fatalf("misattributed events: %+v", events)
+	}
+	viewer, pr, err := client.GetPullRequest(context.Background(), github.PRRef{Owner: "org", Repo: "project", Number: 42})
+	if err != nil || pr.Author != viewer || pr.RecentCommits[0].AuthorLogin != "maintainer" {
+		t.Fatalf("legacy PR attribution changed: %v %+v", err, pr)
+	}
+}
+
+func TestStatusThreadEvidence(t *testing.T) {
+	line := 42
+	at := time.Unix(60, 0)
+	dev := &review.Author{Login: "dev"}
+	pr := review.Change{State: "OPEN", Author: "alice", ReviewThreads: []review.Thread{
+		{Path: "a.go", Line: &line, IsResolved: true, IsOutdated: true, Comments: []review.Comment{
+			{Author: dev, Body: "Old feedback", CreatedAt: at},
+			{Author: &review.Author{Login: "alice"}, Body: "Done", CreatedAt: at.Add(time.Minute)},
+		}},
+		{Path: "a.go", Comments: []review.Comment{{Author: dev, Body: "Still open", CreatedAt: at.Add(2 * time.Minute)}}},
+	}}
+	h := newTestHarness(&fakeService{pr: pr}, nil)
+	out := h.followUp(t, "status", "org/project#42", "--timeline", "--json")
+	assertContainsAll(t, out, `"line":42`, `"resolved":true`, `"outdated":true`, `"resolved":false`, `"outdated":false`)
+	assertContainsAll(t, h.followUp(t, "status", "org/project#42", "--timeline", "--lang=zh"), "已解决", "已过时", "a.go:42", "作者留言")
 }
 
 func BenchmarkStatusJSON(b *testing.B) {

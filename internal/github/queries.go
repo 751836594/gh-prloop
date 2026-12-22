@@ -480,6 +480,7 @@ func convertPRNode(n gqlPRNode, defaultAuthor string) PullRequest {
 	for _, rc := range n.RecentCommits.Nodes {
 		pr.RecentCommits = append(pr.RecentCommits, CommitInfo{
 			SHA: rc.Commit.OID, URL: rc.Commit.URL,
+			GitAuthor:     extractCommitLogin(rc.Commit.Author, nil),
 			CommittedDate: rc.Commit.CommittedDate,
 			AuthorLogin:   extractCommitLogin(rc.Commit.Author, rc.Commit.Committer),
 		})
@@ -764,12 +765,20 @@ func notifyProgress(fn func(loaded int), loaded int) {
 
 // GetPullRequest fetches rich details for a single PR including changed files and threads.
 func (c *Client) GetPullRequest(ctx context.Context, ref PRRef) (string, review.Change, error) {
-	return c.getPullRequest(ctx, ref, singlePRQuery)
+	viewer, pr, err := c.getPullRequest(ctx, ref, singlePRQuery)
+	if err == nil && pr.Author == "" {
+		pr.Author = viewer
+	}
+	return viewer, pr, err
 }
 
-// GetPullRequestStatus fetches lifecycle, review decisions and check names in one request.
-func (c *Client) GetPullRequestStatus(ctx context.Context, ref PRRef) (string, review.Change, error) {
-	return c.getPullRequest(ctx, ref, statusQuery)
+// GetPullRequestStatus leaves unknown authors unattributed, even when the viewer commented.
+func (c *Client) GetPullRequestStatus(ctx context.Context, ref PRRef, timeline bool) (string, review.Change, error) {
+	query := statusQuery
+	if timeline {
+		query = singlePRQuery
+	}
+	return c.getPullRequest(ctx, ref, query)
 }
 
 func (c *Client) getPullRequest(ctx context.Context, ref PRRef, query string) (string, review.Change, error) {
@@ -792,7 +801,7 @@ func (c *Client) getPullRequest(ctx context.Context, ref PRRef, query string) (s
 	if resp.Repository == nil || resp.Repository.PullRequest == nil {
 		return "", PullRequest{}, fmt.Errorf("pull request %s not found", ref)
 	}
-	return resp.Viewer.Login, convertPRNode(*resp.Repository.PullRequest, resp.Viewer.Login), nil
+	return resp.Viewer.Login, convertPRNode(*resp.Repository.PullRequest, ""), nil
 }
 
 // FindOpenPRByBranch looks up an open pull request for the given repository and head branch.

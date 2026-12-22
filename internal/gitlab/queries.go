@@ -26,9 +26,9 @@ const (
   }
   ` + pageFields + `
 }`
-	// Recent activity dates current reviews on GitLab versions without approvedAt.
+	// Recent activity dates current reviews and supplies decisions for the status timeline.
 	activityFields = `{
-  nodes { createdAt author { username } systemNoteMetadata { action } }
+  nodes { createdAt author { username bot } systemNoteMetadata { action } }
   pageInfo { hasPreviousPage startCursor }
 }`
 	mrStatusFields = `
@@ -212,7 +212,7 @@ func (c *Client) appendChanges(
 		if len(projects) > 0 && !projects[strings.ToLower(mr.TargetProject.FullPath)] {
 			continue
 		}
-		change, err := c.change(ctx, mr)
+		change, err := c.change(ctx, mr, false)
 		if err != nil {
 			return nil, err
 		}
@@ -252,7 +252,7 @@ func (c *Client) GetMergeRequest(ctx context.Context, ref MRRef) (string, review
 	if err != nil {
 		return "", review.Change{}, err
 	}
-	change, err := c.change(ctx, mr)
+	change, err := c.change(ctx, mr, false)
 	if p := mr.HeadPipeline; p != nil && p.SHA != "" && p.SHA == change.HeadSHA && validPipelinePath(p.Path) {
 		change.PipelineURL = c.baseURL + p.Path
 	}
@@ -281,14 +281,15 @@ func (c *Client) GetMergeRequestStatus(ctx context.Context, ref MRRef, timeline 
 		pr.HistoryTruncated = mr.ApprovedBy.PageInfo.HasNextPage || mr.Reviewers.PageInfo.HasNextPage
 		return viewer, pr, err
 	}
-	pr, err := c.change(ctx, mr)
+	pr, err := c.change(ctx, mr, true)
 	if err != nil {
 		return "", review.Change{}, err
 	}
-	pr.HistoryTruncated = mr.Commits.PageInfo.HasNextPage || mr.Activity.PageInfo.HasPreviousPage
+	pr.HistoryTruncated = pr.HistoryTruncated || mr.Commits.PageInfo.HasNextPage
 	for _, commit := range mr.Commits.Nodes {
 		pr.RecentCommits = append(pr.RecentCommits, review.Commit{
-			SHA: commit.SHA, URL: commit.WebURL, CommittedDate: commit.CommittedDate, AuthorLogin: commit.Author.Username,
+			SHA: commit.SHA, URL: commit.WebURL, CommittedDate: commit.CommittedDate,
+			GitAuthor: commit.Author.Username, AuthorLogin: commit.Author.Username,
 		})
 	}
 	return viewer, pr, nil
@@ -341,7 +342,7 @@ func validPipelinePath(path string) bool {
 	return strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && !strings.ContainsAny(path, " \t\r\n")
 }
 
-func (c *Client) change(ctx context.Context, mr *mergeRequest) (review.Change, error) {
+func (c *Client) change(ctx context.Context, mr *mergeRequest, keepReviewHistory bool) (review.Change, error) {
 	if mr.TargetProject.FullPath == "" || mr.IID == 0 {
 		return review.Change{}, errors.New("missing GitLab merge request identity")
 	}
@@ -358,27 +359,27 @@ func (c *Client) change(ctx context.Context, mr *mergeRequest) (review.Change, e
 	if err != nil {
 		return review.Change{}, err
 	}
-	if err := c.dateReviews(ctx, mr, pr.Reviews); err != nil {
+	if err := c.loadReviewActivity(ctx, mr, &pr, keepReviewHistory); err != nil {
 		return review.Change{}, err
 	}
 	return pr, nil
 }
 
 // Walk backwards only while a current review still needs its timestamp.
-func (c *Client) dateReviews(ctx context.Context, mr *mergeRequest, reviews []review.Review) error {
+func (c *Client) loadReviewActivity(ctx context.Context, mr *mergeRequest, pr *review.Change, keepHistory bool) error {
 	const query = `query EarlierActivity($id: MergeRequestID!, $before: String!) {
   mergeRequest(id: $id) { activity: notes(filter: ONLY_ACTIVITY, last: 100, before: $before) ` + activityFields + ` }
 }`
-	pending := make(map[string]*review.Review, len(reviews))
-	for i := range reviews {
-		if author := reviews[i].Author; author != nil {
-			pending[strings.ToLower(author.Login)] = &reviews[i]
+	pending := make(map[string]*review.Review, len(pr.Reviews))
+	for i := range pr.Reviews {
+		if author := pr.Reviews[i].Author; author != nil {
+			pending[strings.ToLower(author.Login)] = &pr.Reviews[i]
 		}
 	}
 	page := &mr.Activity
 	var before string
-	for len(pending) > 0 {
-		page.setReviewTimes(pending)
+	for keepHistory || len(pending) > 0 {
+		page.applyReviewActivity(pending, pr, keepHistory)
 		// Keep every date we already have. Only visible reviews need older pages.
 		for login, r := range pending {
 			if !r.SubmittedAt.IsZero() || (c.SkipReviewTime != nil && c.SkipReviewTime(r.Author)) {
@@ -386,7 +387,7 @@ func (c *Client) dateReviews(ctx context.Context, mr *mergeRequest, reviews []re
 			}
 		}
 		if len(pending) == 0 || !page.PageInfo.HasPreviousPage {
-			return nil
+			break
 		}
 		cursor := page.PageInfo.StartCursor
 		if cursor == "" || cursor == before {
@@ -403,6 +404,10 @@ func (c *Client) dateReviews(ctx context.Context, mr *mergeRequest, reviews []re
 		if page == nil {
 			return errors.New("incomplete GitLab activity page")
 		}
+	}
+	if keepHistory {
+		pr.HistoryTruncated = page.PageInfo.HasPreviousPage
+		pr.ReviewHistory = deduplicateReviewHistory(pr.ReviewHistory, pr.Reviews)
 	}
 	return nil
 }

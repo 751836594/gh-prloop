@@ -17,7 +17,7 @@ func (t *TriagedPR) NextAction(timeline bool) string {
 		return "resolve_conflicts"
 	case isCIFailed(t.PR, t.FailingChecks):
 		return "inspect_ci"
-	case timeline && t.Bucket == BucketAwaitingReReview:
+	case timeline && t.Bucket == BucketAwaitingReReview && t.followedUpOnRequest():
 		return "wait_for_review"
 	case t.HasChangeRequest() || (timeline && t.Bucket == BucketActionRequired):
 		return "inspect_feedback"
@@ -30,6 +30,23 @@ func (t *TriagedPR) NextAction(timeline bool) string {
 	}
 }
 
+// Commands and unrelated activity can advance the inbox cutoff. Wait for a
+// re-review only when a dated request has a subsequent author reply or push.
+func (t *TriagedPR) followedUpOnRequest() bool {
+	if t.ChangesRequestedAt.IsZero() || t.PR.Author == "" {
+		return false
+	}
+	if !t.AuthorCommentAt.IsZero() {
+		return true
+	}
+	for _, c := range t.PR.RecentCommits {
+		if strings.EqualFold(c.AuthorLogin, t.PR.Author) && c.CommittedDate.After(t.ChangesRequestedAt) {
+			return true
+		}
+	}
+	return strings.EqualFold(t.PR.HeadCommitAuthor, t.PR.Author) && t.PR.HeadCommitDate.After(t.ChangesRequestedAt)
+}
+
 // ProgressEvent is a dated observation, never an inference that feedback was resolved.
 type ProgressEvent struct {
 	Kind      string    `json:"kind"`
@@ -39,8 +56,13 @@ type ProgressEvent struct {
 	SHA       string    `json:"sha,omitempty"`
 	URL       string    `json:"url,omitempty"`
 	Path      string    `json:"path,omitempty"`
+	Line      *int      `json:"line,omitempty"`
+	Resolved  *bool     `json:"resolved,omitempty"`
+	Outdated  *bool     `json:"outdated,omitempty"`
 	Excerpt   string    `json:"excerpt,omitempty"`
 	Truncated bool      `json:"truncated,omitempty"`
+
+	slot progressSlot
 }
 
 const (
@@ -48,12 +70,23 @@ const (
 	maxExcerptRunes   = 240
 )
 
+type progressSlot int
+
+const (
+	progressOther progressSlot = iota
+	progressDecision
+	progressFeedback
+	progressCommit
+	progressAuthorComment
+	progressSlotCount
+)
+
 // FeedbackTimeline includes the author's own comments and resolved conversations,
-// which are intentionally absent from the actionable feedback list.
-func FeedbackTimeline(pr *review.Change, filter *BotFilter) ([]ProgressEvent, bool) {
+// using the author-side classification to keep current evidence when space is limited.
+func FeedbackTimeline(t *TriagedPR, filter *BotFilter) ([]ProgressEvent, bool) {
 	events := make([]ProgressEvent, 0, maxProgressEvents+1)
-	incomplete := pr.HistoryTruncated
-	add := func(e ProgressEvent) {
+	incomplete := t.PR.HistoryTruncated
+	collectProgressEvents(t, filter, func(e ProgressEvent) {
 		if e.At.IsZero() {
 			incomplete = true
 			return
@@ -63,46 +96,93 @@ func FeedbackTimeline(pr *review.Change, filter *BotFilter) ([]ProgressEvent, bo
 			events = trimEvents(events)
 			incomplete = true
 		}
-	}
-	feedback := func(by *review.Author, e ProgressEvent) {
-		if filter.isBot(by, pr.Platform != review.GitLab) {
-			return
-		}
-		e.Author = by.Login
-		if e.Kind != "review" {
-			e.Excerpt = strings.TrimSpace(e.Excerpt)
-			if e.Excerpt == "" || isBotCommandComment(e.Excerpt) {
-				return
-			}
-			if isSameUser(by, pr.Author) {
-				e.Kind = "author_comment"
-			}
-		}
-		add(e)
-	}
-	for _, r := range pr.Reviews {
-		e := ProgressEvent{Kind: "review", At: r.SubmittedAt, State: r.State, URL: r.URL, Excerpt: r.Body}
-		if r.State == "COMMENTED" {
-			e.Kind, e.State = "comment", ""
-		}
-		feedback(r.Author, e)
-	}
-	for _, c := range pr.Comments {
-		feedback(c.Author, ProgressEvent{Kind: "comment", At: c.CreatedAt, URL: c.URL, Excerpt: c.Body})
-	}
-	for _, th := range pr.ReviewThreads {
-		for _, c := range th.Comments {
-			feedback(c.Author, ProgressEvent{Kind: "thread", At: c.CreatedAt, URL: c.URL, Path: th.Path, Excerpt: c.Body})
-		}
-	}
-	for _, c := range pr.RecentCommits {
-		add(ProgressEvent{Kind: "commit", At: c.CommittedDate, Author: c.AuthorLogin,
-			SHA: c.SHA[:min(8, len(c.SHA))], URL: c.URL})
-	}
+	})
 	for i := range events {
 		events[i].trimExcerpt()
 	}
 	return events, incomplete
+}
+
+func collectProgressEvents(t *TriagedPR, filter *BotFilter, add func(ProgressEvent)) {
+	pr := &t.PR
+	latest := latestTimelineComment(t.UnaddressedFeedback)
+	feedback := func(by *review.Author, id int64, e ProgressEvent) {
+		if filter.isBot(by, pr.Platform != review.GitLab) {
+			return
+		}
+		e.Author = by.Login
+		if e.Kind == "review" {
+			add(e)
+			return
+		}
+		e.Excerpt = strings.TrimSpace(e.Excerpt)
+		if e.Excerpt == "" || isBotCommandComment(e.Excerpt) {
+			return
+		}
+		if isSameUser(by, pr.Author) {
+			e.Kind, e.slot = "author_comment", progressAuthorComment
+		} else if latest.ID == id && latest.Time.Equal(e.At) && latest.Author == e.Author && latest.Path == e.Path {
+			e.slot = progressFeedback
+		}
+		add(e)
+	}
+	for _, r := range pr.Reviews {
+		e := reviewEvent(r)
+		if t.isCurrentDecision(r) {
+			e.slot = progressDecision
+		}
+		feedback(r.Author, r.DatabaseID, e)
+	}
+	for _, r := range pr.ReviewHistory {
+		feedback(r.Author, r.DatabaseID, reviewEvent(r))
+	}
+	for _, c := range pr.Comments {
+		feedback(c.Author, c.DatabaseID, ProgressEvent{Kind: "comment", At: c.CreatedAt, URL: c.URL, Excerpt: c.Body})
+	}
+	for i := range pr.ReviewThreads {
+		th := &pr.ReviewThreads[i]
+		for _, c := range th.Comments {
+			feedback(c.Author, c.DatabaseID, ProgressEvent{Kind: "thread", At: c.CreatedAt, URL: c.URL,
+				Path: th.Path, Line: th.Line, Resolved: &th.IsResolved, Outdated: &th.IsOutdated, Excerpt: c.Body})
+		}
+	}
+	for _, c := range pr.RecentCommits {
+		add(ProgressEvent{Kind: "commit", At: c.CommittedDate, Author: c.GitAuthor,
+			SHA: c.SHA[:min(8, len(c.SHA))], URL: c.URL, slot: progressCommit})
+	}
+}
+
+func reviewEvent(r review.Review) ProgressEvent {
+	e := ProgressEvent{Kind: "review", At: r.SubmittedAt, State: r.State, URL: r.URL, Excerpt: r.Body}
+	if r.State == "COMMENTED" {
+		e.Kind, e.State = "comment", ""
+	}
+	return e
+}
+
+func (t *TriagedPR) isCurrentDecision(r review.Review) bool {
+	switch r.State {
+	case "CHANGES_REQUESTED":
+		return r.SubmittedAt.Equal(t.ChangesRequestedAt)
+	case "APPROVED":
+		return t.EffectiveReview == r.State && r.SubmittedAt.Equal(t.lastApprovalAt)
+	default:
+		return false
+	}
+}
+
+// Formal reviews have their own slot. Pick the latest actionable comment we can render.
+func latestTimelineComment(feedback []HumanEvent) HumanEvent {
+	for i := len(feedback) - 1; i >= 0; i-- {
+		e := feedback[i]
+		switch e.Kind {
+		case "comment", "thread", "review:COMMENTED":
+			if !e.Time.IsZero() && e.Body != "" && !isBotCommandComment(e.Body) {
+				return e
+			}
+		}
+	}
+	return HumanEvent{}
 }
 
 // Keep the working set bounded even on MRs with many pages of notes.
@@ -115,13 +195,18 @@ func insertEvent(events []ProgressEvent, e ProgressEvent) []ProgressEvent {
 }
 
 func trimEvents(events []ProgressEvent) []ProgressEvent {
-	// Always keep the newest event. Prefer decisions and author comments to older activity.
-	for i, e := range events[:maxProgressEvents] {
-		if e.Kind != "review" && e.Kind != "author_comment" {
-			return slices.Delete(events, i, i+1)
+	// Keep the newest entry for each slot. Fill the remaining slots by recency.
+	var kept [progressSlotCount]bool
+	oldest := 0
+	for i := len(events) - 1; i >= 0; i-- {
+		slot := events[i].slot
+		if slot != progressOther && !kept[slot] {
+			kept[slot] = true
+			continue
 		}
+		oldest = i
 	}
-	return slices.Delete(events, 0, 1)
+	return slices.Delete(events, oldest, oldest+1)
 }
 
 func (e *ProgressEvent) trimExcerpt() {

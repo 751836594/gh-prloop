@@ -18,7 +18,7 @@ import (
 )
 
 type fakeService struct {
-	statusCalls   int
+	statusCalls   []bool
 	viewer        string
 	openPRs       []github.PullRequest
 	reviewPRs     []github.PullRequest

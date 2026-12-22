@@ -69,6 +69,7 @@ type Check struct {
 type Commit struct {
 	SHA           string    `json:"-"`
 	URL           string    `json:"-"`
+	GitAuthor     string    `json:"-"` // The recorded author, independent of the committer used for triage.
 	CommittedDate time.Time `json:"committedDate"`
 	AuthorLogin   string    `json:"authorLogin,omitempty"`
 }
@@ -126,6 +127,7 @@ type Change struct {
 	MergedAt         *time.Time `json:"-"`
 	ClosedAt         *time.Time `json:"-"`
 	MergedBy         string     `json:"-"`
+	ReviewHistory    []Review   `json:"-"`
 	HistoryTruncated bool       `json:"-"`
 	ChecksTruncated  bool       `json:"-"`
 

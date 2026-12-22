@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"flag"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,24 +30,25 @@ type statusResult struct {
 }
 
 type statusItem struct {
-	Ref              string                 `json:"ref"`
-	Title            string                 `json:"title"`
-	URL              string                 `json:"url"`
-	State            string                 `json:"state"`
-	IsDraft          bool                   `json:"isDraft"`
-	UpdatedAt        *time.Time             `json:"updatedAt,omitempty"`
-	MergedAt         *time.Time             `json:"mergedAt,omitempty"`
-	ClosedAt         *time.Time             `json:"closedAt,omitempty"`
-	MergedBy         string                 `json:"mergedBy,omitempty"`
-	HeadSHA          string                 `json:"headSha"`
-	ReviewDecision   string                 `json:"reviewDecision"`
-	EffectiveReview  string                 `json:"effectiveReview"`
-	CIState          string                 `json:"ciState"`
-	FailingChecks    []string               `json:"failingChecks,omitempty"`
-	Mergeable        string                 `json:"mergeable"`
-	Bucket           triage.Bucket          `json:"bucket,omitempty"`
-	NextAction       string                 `json:"nextAction,omitempty"`
-	FeedbackTimeline []triage.ProgressEvent `json:"feedbackTimeline,omitempty"`
+	Ref                string                 `json:"ref"`
+	Title              string                 `json:"title"`
+	URL                string                 `json:"url"`
+	State              string                 `json:"state"`
+	IsDraft            bool                   `json:"isDraft"`
+	UpdatedAt          *time.Time             `json:"updatedAt,omitempty"`
+	MergedAt           *time.Time             `json:"mergedAt,omitempty"`
+	ClosedAt           *time.Time             `json:"closedAt,omitempty"`
+	MergedBy           string                 `json:"mergedBy,omitempty"`
+	HeadSHA            string                 `json:"headSha"`
+	ReviewDecision     string                 `json:"reviewDecision"`
+	EffectiveReview    string                 `json:"effectiveReview"`
+	ChangesRequestedAt *time.Time             `json:"changesRequestedAt,omitempty"`
+	CIState            string                 `json:"ciState"`
+	FailingChecks      []string               `json:"failingChecks,omitempty"`
+	Mergeable          string                 `json:"mergeable"`
+	Bucket             triage.Bucket          `json:"bucket,omitempty"`
+	NextAction         string                 `json:"nextAction,omitempty"`
+	FeedbackTimeline   []triage.ProgressEvent `json:"feedbackTimeline,omitempty"`
 }
 
 func (a *app) runStatus(ctx context.Context, args []string) int {
@@ -118,11 +120,7 @@ func (a *app) fetchStatus(ctx context.Context, args []string, platform string, c
 		if exit != 0 {
 			return "", pr, exit
 		}
-		get := svc.GetPullRequestStatus
-		if timeline {
-			get = svc.GetPullRequest
-		}
-		viewer, pr, err = get(ctx, ref)
+		viewer, pr, err = svc.GetPullRequestStatus(ctx, ref, timeline)
 	}
 	if err != nil {
 		a.errf("error fetching status: %v\n", err)
@@ -161,6 +159,9 @@ func changeStatus(pr review.Change, viewer, gitlabHost string, filter *triage.Bo
 			res.Warnings = append(res.Warnings, "close_time_unavailable")
 		}
 	case "":
+		if at := t.ChangesRequestedAt; !at.IsZero() {
+			item.ChangesRequestedAt = &at
+		}
 		if timeline {
 			item.Bucket = t.Bucket
 		}
@@ -168,7 +169,7 @@ func changeStatus(pr review.Change, viewer, gitlabHost string, filter *triage.Bo
 	incomplete := pr.HistoryTruncated
 	if timeline {
 		res.CheckedScope["role"] = "author"
-		item.FeedbackTimeline, incomplete = triage.FeedbackTimeline(&pr, filter)
+		item.FeedbackTimeline, incomplete = triage.FeedbackTimeline(&t, filter)
 	}
 	if incomplete {
 		res.Warnings = append(res.Warnings, "history_incomplete")
@@ -190,7 +191,11 @@ func (a *app) renderStatus(res statusResult, tr i18n.Bundle, st render.Style) {
 	if at := cmp.Or(item.MergedAt, item.ClosedAt); at != nil {
 		a.outln(strings.TrimSpace(at.UTC().Format(time.RFC3339) + " " + item.MergedBy))
 	}
-	a.outf("%s %s · CI %s", tr.StatusLabel("review"), tr.ReviewLabel(item.EffectiveReview), item.CIState)
+	reviewLabel := tr.ReviewLabel(item.EffectiveReview)
+	if item.ReviewDecision == "" && item.ChangesRequestedAt != nil {
+		reviewLabel = tr.StatusLabel("individual_request") + " " + item.ChangesRequestedAt.UTC().Format(time.RFC3339)
+	}
+	a.outf("%s %s · CI %s", tr.StatusLabel("review"), reviewLabel, item.CIState)
 	if item.State == "OPEN" {
 		a.outf(" · %s", item.Mergeable)
 	}
@@ -202,18 +207,28 @@ func (a *app) renderStatus(res statusResult, tr i18n.Bundle, st render.Style) {
 		a.outln(tr.StatusLabel(item.NextAction))
 	}
 	for _, e := range item.FeedbackTimeline {
-		label := tr.StatusLabel(e.Kind)
-		if e.State != "" {
-			label = e.State
-		}
-		body := render.StripANSI(e.Excerpt)
-		if e.Truncated {
-			body += "…"
-		}
-		a.outf("%s  %s  %s\n", st.Dim(e.At.UTC().Format(time.RFC3339)), label,
-			strings.Join(strings.Fields(e.Author+" "+e.SHA+" "+e.Path+" "+body), " "))
+		a.renderProgressEvent(e, tr, st)
 	}
 	for _, code := range res.Warnings {
 		a.outln(st.Yellow(tr.StatusLabel(code)))
 	}
+}
+
+func (a *app) renderProgressEvent(e triage.ProgressEvent, tr i18n.Bundle, st render.Style) {
+	label := cmp.Or(e.State, tr.StatusLabel(e.Kind))
+	if e.Resolved != nil && *e.Resolved {
+		label += " · " + tr.StatusLabel("resolved")
+	}
+	if e.Outdated != nil && *e.Outdated {
+		label += " · " + tr.StatusLabel("outdated")
+	}
+	path := e.Path
+	if path != "" && e.Line != nil {
+		path += ":" + strconv.Itoa(*e.Line)
+	}
+	text := render.StripANSI(e.Author + " " + e.SHA + " " + path + " " + e.Excerpt)
+	if e.Truncated {
+		text += "…"
+	}
+	a.outf("%s  %s  %s\n", st.Dim(e.At.UTC().Format(time.RFC3339)), label, strings.Join(strings.Fields(text), " "))
 }

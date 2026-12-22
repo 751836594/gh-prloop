@@ -71,7 +71,7 @@ type gitlabInboxReader interface {
 // githubService is the consumer-side interface required by GitHub commands.
 type githubService interface {
 	inboxReader
-	GetPullRequestStatus(context.Context, github.PRRef) (string, github.PullRequest, error)
+	GetPullRequestStatus(context.Context, github.PRRef, bool) (string, github.PullRequest, error)
 	GetPullRequest(ctx context.Context, ref github.PRRef) (string, github.PullRequest, error)
 	FindOpenPRByBranch(ctx context.Context, owner, repo, branch, headRepo string) (github.PRRef, error)
 	FetchJobLog(ctx context.Context, owner, repo string, jobID int64) (string, error)

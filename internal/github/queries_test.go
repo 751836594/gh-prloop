@@ -577,7 +577,7 @@ func TestGetPullRequestStatus(t *testing.T) {
 			}))
 			defer srv.Close()
 			c := NewClientWithEndpoints("test", srv.URL, srv.URL, srv.Client())
-			viewer, pr, err := c.GetPullRequestStatus(context.Background(), PRRef{Owner: "org", Repo: "repo", Number: 7})
+			viewer, pr, err := c.GetPullRequestStatus(context.Background(), PRRef{Owner: "org", Repo: "repo", Number: 7}, false)
 			if (err != nil) != tc.fail || calls.Load() != 1 {
 				t.Fatalf("calls=%d, error=%v", calls.Load(), err)
 			}

@@ -83,6 +83,7 @@ type TriagedPR struct {
 	// These timestamps describe remote activity only. A local ACK can advance LastSelfActionAt.
 	ChangesRequestedAt time.Time `json:"-"`
 	AuthorCommentAt    time.Time `json:"-"`
+	lastApprovalAt     time.Time
 }
 
 // IsActionable reports whether the user likely needs to act on this PR right now.
@@ -276,6 +277,7 @@ func ClassifyWithAckInfo(pr review.Change, selfLogin string, filter *BotFilter, 
 		PR:                  pr,
 		Platform:            pr.Platform,
 		EffectiveReview:     reviewStatus,
+		lastApprovalAt:      lastApproval,
 		UnaddressedFeedback: unaddressed,
 		FailingChecks:       failing,
 		LastSelfActionAt:    lastSelf,
@@ -308,19 +310,21 @@ func collectTimeline(pr review.Change, selfLogin string, filter *BotFilter, role
 }
 
 func lastSelfCommitDate(pr review.Change, selfLogin string) time.Time {
+	// GitLab inbox and pack only use the verified head. Older commits in
+	// status are for display and must not change the discussion cutoff.
+	if pr.Platform == review.GitLab || len(pr.RecentCommits) == 0 {
+		if isSelfCommit(pr.HeadCommitAuthor, selfLogin, pr.Platform) {
+			return pr.HeadCommitDate
+		}
+		return time.Time{}
+	}
 	var latest time.Time
 	for _, c := range pr.RecentCommits {
 		if isSelfCommit(c.AuthorLogin, selfLogin, pr.Platform) && c.CommittedDate.After(latest) {
 			latest = c.CommittedDate
 		}
 	}
-	if !latest.IsZero() {
-		return latest
-	}
-	if len(pr.RecentCommits) == 0 && isSelfCommit(pr.HeadCommitAuthor, selfLogin, pr.Platform) {
-		return pr.HeadCommitDate
-	}
-	return time.Time{}
+	return latest
 }
 
 func isSelfCommit(commitAuthor, selfLogin, platform string) bool {
@@ -491,6 +495,9 @@ func makeThreadEvent(th review.Thread, c review.Comment) HumanEvent {
 func (tl *prTimeline) unaddressed(pr *review.Change, role Role, cutoff, ackAt time.Time) []HumanEvent {
 	var out []HumanEvent
 	for _, ev := range tl.actionable {
+		if ev.Kind == "review:CHANGES_REQUESTED" && tl.decisionFor(ev.Author).state == "DISMISSED" {
+			continue
+		}
 		if pr.Platform == review.GitLab {
 			if role == RoleReviewer && !strings.EqualFold(ev.Author, pr.Author) {
 				continue

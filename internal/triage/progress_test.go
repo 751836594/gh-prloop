@@ -51,9 +51,10 @@ func TestFeedbackTimeline(t *testing.T) {
 		ReviewThreads: []review.Thread{{Path: "x.go", IsResolved: true, Comments: []review.Comment{
 			{Author: dev, CreatedAt: at.Add(2 * time.Minute), Body: body},
 		}}},
-		RecentCommits: []review.Commit{{SHA: "1234567890", AuthorLogin: "alice", CommittedDate: at.Add(3 * time.Minute)}},
+		RecentCommits: []review.Commit{{SHA: "1234567890", GitAuthor: "alice", AuthorLogin: "alice", CommittedDate: at.Add(3 * time.Minute)}},
 	}
-	events, partial := FeedbackTimeline(&pr, nil)
+	classified := Classify(pr, pr.Author, nil)
+	events, partial := FeedbackTimeline(&classified, nil)
 	if !partial || len(events) != 5 {
 		t.Fatalf("missing undated warning or unexpected events: %t %+v", partial, events)
 	}
@@ -78,7 +79,8 @@ func TestTimelineBudget(t *testing.T) {
 		pr.Comments = append(pr.Comments, review.Comment{Author: dev, CreatedAt: at.Add(time.Duration(i) * time.Minute), Body: strings.Repeat("文", 300)})
 	}
 	pr.RecentCommits = []review.Commit{{SHA: "abcdef12", CommittedDate: at.Add(13 * time.Minute)}}
-	events, partial := FeedbackTimeline(&pr, nil)
+	classified := Classify(pr, pr.Author, nil)
+	events, partial := FeedbackTimeline(&classified, nil)
 	if len(events) != 8 || !partial || events[0].State != "CHANGES_REQUESTED" || events[7].Kind != "commit" {
 		t.Fatalf("bad timeline selection: %+v", events)
 	}
@@ -87,6 +89,110 @@ func TestTimelineBudget(t *testing.T) {
 			t.Fatalf("oversize or invalid Unicode: %q", e.Excerpt)
 		}
 	}
+
+	pr.Comments = pr.Comments[:6]
+	classified = Classify(pr, pr.Author, nil)
+	events, partial = FeedbackTimeline(&classified, nil)
+	if len(events) != 8 || partial {
+		t.Fatalf("exactly eight events: partial=%t, events=%+v", partial, events)
+	}
+}
+
+func TestTimelineBudgetKeepsNewFeedbackAndCommit(t *testing.T) {
+	at := time.Unix(60, 0)
+	author, dev := &review.Author{Login: "alice"}, &review.Author{Login: "dev"}
+	pr := review.Change{
+		Author:   author.Login,
+		Comments: timelineCommentHistory(author, at),
+		ReviewThreads: []review.Thread{{Path: "retry.go", Comments: []review.Comment{
+			{Author: dev, CreatedAt: at.Add(9 * time.Minute), Body: "Handle this error."},
+		}}},
+		RecentCommits: []review.Commit{{GitAuthor: "bob", AuthorLogin: "bob", SHA: "abcdef12", CommittedDate: at.Add(10 * time.Minute)}},
+	}
+	classified := Classify(pr, pr.Author, nil)
+	events, partial := FeedbackTimeline(&classified, nil)
+	if !partial || len(events) != 8 {
+		t.Fatalf("partial=%t, events=%+v", partial, events)
+	}
+	if events[6].Kind != "thread" || events[6].Path != "retry.go" || events[7].Kind != "commit" || events[7].Author != "bob" {
+		t.Fatalf("want feedback followed by Bob's commit, got %+v", events[6:])
+	}
+}
+
+func TestTimelineBudgetKeepsCurrentDecision(t *testing.T) {
+	at := time.Unix(60, 0)
+	author, dev, other := &review.Author{Login: "alice"}, &review.Author{Login: "dev"}, &review.Author{Login: "other"}
+	for _, state := range []string{"CHANGES_REQUESTED", "APPROVED"} {
+		t.Run(state, func(t *testing.T) {
+			pr := review.Change{
+				Author: author.Login,
+				Reviews: []review.Review{
+					{Author: dev, State: state, SubmittedAt: at},
+					{Author: other, State: state, SubmittedAt: at.Add(time.Second)},
+					{Author: other, State: "DISMISSED", SubmittedAt: at.Add(2 * time.Second)},
+				},
+				Comments: timelineCommentHistory(author, at),
+			}
+			classified := Classify(pr, pr.Author, nil)
+			events, partial := FeedbackTimeline(&classified, nil)
+			if !partial || len(events) != 8 {
+				t.Fatalf("partial=%t, events=%+v", partial, events)
+			}
+			if events[0].State != state || events[0].Author != dev.Login {
+				t.Fatalf("missing current decision: %+v", events)
+			}
+			for _, e := range events[1:] {
+				if e.Kind != "author_comment" {
+					t.Fatalf("superseded review displaced an author comment: %+v", events)
+				}
+			}
+		})
+	}
+}
+
+func TestTimelineBudgetKeepsUnansweredDiscussion(t *testing.T) {
+	at := time.Unix(60, 0)
+	author, dev := &review.Author{Login: "alice"}, &review.Author{Login: "dev"}
+	commitAt := at.Add(3 * time.Minute)
+	pr := review.Change{
+		Platform: review.GitLab,
+		Author:   author.Login,
+		ReviewThreads: []review.Thread{
+			{Path: "pending.go", Comments: []review.Comment{
+				{Author: dev, CreatedAt: at, Body: "Check the result."},
+			}},
+			{Path: "answered.go", Comments: []review.Comment{
+				{Author: dev, CreatedAt: at.Add(time.Minute), Body: "Rename this."},
+				{Author: author, CreatedAt: at.Add(2 * time.Minute), Body: "Renamed."},
+			}},
+			{Path: "resolved.go", IsResolved: true, Comments: timelineCommentHistory(dev, commitAt)},
+		},
+		RecentCommits: []review.Commit{
+			{GitAuthor: "bob", AuthorLogin: "bob", SHA: "abcdef12", CommittedDate: commitAt},
+			{GitAuthor: "alice", AuthorLogin: "alice", SHA: "abcdef00", CommittedDate: at.Add(30 * time.Second)},
+		},
+	}
+	classified := Classify(pr, pr.Author, nil)
+	events, partial := FeedbackTimeline(&classified, nil)
+	if !partial || len(events) != 8 {
+		t.Fatalf("partial=%t, events=%+v", partial, events)
+	}
+	if events[0].Path != "pending.go" || events[1].Kind != "author_comment" || events[2].SHA != "abcdef12" {
+		t.Fatalf("want unanswered feedback, author reply and commit before newer history, got %+v", events)
+	}
+	for i := 1; i < len(events); i++ {
+		if events[i].At.Before(events[i-1].At) {
+			t.Fatalf("events out of chronological order: %+v", events)
+		}
+	}
+}
+
+func timelineCommentHistory(author *review.Author, after time.Time) []review.Comment {
+	comments := make([]review.Comment, 8)
+	for i := range comments {
+		comments[i] = review.Comment{Author: author, CreatedAt: after.Add(time.Duration(i+1) * time.Minute), Body: "Discussed."}
+	}
+	return comments
 }
 
 func TestStatusInferredApproval(t *testing.T) {
@@ -104,14 +210,62 @@ func TestStatusInferredApproval(t *testing.T) {
 	}
 }
 
-func TestLightStatusDoesNotResurfaceDismissedFeedback(t *testing.T) {
+func TestStatusDoesNotResurfaceDismissedFeedback(t *testing.T) {
 	dev := &review.Author{Login: "dev"}
 	pr := review.Change{State: "OPEN", Author: "alice", Reviews: []review.Review{
 		{Author: dev, State: "CHANGES_REQUESTED", SubmittedAt: time.Unix(10, 0)},
 		{Author: dev, State: "DISMISSED", SubmittedAt: time.Unix(20, 0)},
 	}}
 	got := Classify(pr, pr.Author, nil)
-	if got.HasChangeRequest() || got.NextAction(false) != "" {
-		t.Fatalf("inferred a current request from an incomplete discussion: %q", got.NextAction(false))
+	if got.HasChangeRequest() || got.NextAction(false) != "" || got.NextAction(true) != "wait_for_review" || got.Bucket == BucketActionRequired {
+		t.Fatalf("resurfaced dismissed review: %s, %q, %q", got.Bucket, got.NextAction(false), got.NextAction(true))
+	}
+	pr.Comments = []review.Comment{{Author: dev, CreatedAt: time.Unix(30, 0), Body: "One more point."}}
+	if got := Classify(pr, pr.Author, nil); got.NextAction(true) != "inspect_feedback" || len(got.UnaddressedFeedback) != 1 {
+		t.Fatalf("dismissal hid independent feedback: %+v", got.UnaddressedFeedback)
+	}
+}
+
+func TestStatusWaitsOnlyAfterAuthorFollowUp(t *testing.T) {
+	author, dev := &review.Author{Login: "alice"}, &review.Author{Login: "dev"}
+	at := time.Unix(60, 0)
+	request := review.Review{Author: dev, State: "CHANGES_REQUESTED", SubmittedAt: at}
+	for _, tc := range []struct {
+		name, body, committer string
+		newRequest            bool
+		want                  string
+	}{
+		{"command", "/retest", "", false, "inspect_feedback"},
+		{"commands", "/retest\n/hold", "", false, "inspect_feedback"},
+		{"command with text", "/retest\nAdded tests", "", false, "wait_for_review"},
+		{"author commit", "", "alice", false, "wait_for_review"},
+		{"other commit", "", "bob", false, "inspect_feedback"},
+		{"new request", "Fixed", "alice", true, "inspect_feedback"},
+	} {
+		pr := review.Change{State: "OPEN", Author: author.Login, ReviewDecision: request.State, Reviews: []review.Review{request}}
+		if tc.body != "" {
+			pr.Comments = []review.Comment{{Author: author, Body: tc.body, CreatedAt: at.Add(time.Minute)}}
+		}
+		if tc.committer != "" {
+			pr.RecentCommits = []review.Commit{{AuthorLogin: tc.committer, CommittedDate: at.Add(time.Minute)}}
+		}
+		if tc.newRequest {
+			pr.Reviews = append(pr.Reviews, review.Review{Author: dev, State: request.State, SubmittedAt: at.Add(2 * time.Minute)})
+		}
+		got := Classify(pr, pr.Author, nil)
+		if got.NextAction(true) != tc.want || got.NextAction(false) != "inspect_feedback" {
+			t.Errorf("%s: got %q/%q, want inspect_feedback/%s", tc.name, got.NextAction(false), got.NextAction(true), tc.want)
+		}
+	}
+}
+
+func TestStatusUndatedRequestWithHumanHistory(t *testing.T) {
+	pr := review.Change{Author: "alice", State: "OPEN", ReviewDecision: "CHANGES_REQUESTED", Reviews: []review.Review{
+		{Author: &review.Author{Login: "dev"}, State: "APPROVED", SubmittedAt: time.Unix(10, 0)},
+		{Author: &review.Author{Login: "review[bot]"}, State: "CHANGES_REQUESTED", SubmittedAt: time.Unix(20, 0)},
+	}}
+	got := Classify(pr, pr.Author, nil)
+	if got.NextAction(true) != "inspect_feedback" || !got.ChangesRequestedAt.IsZero() {
+		t.Fatalf("inferred follow-up from unrelated approval: %+v", got)
 	}
 }

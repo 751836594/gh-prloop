@@ -81,7 +81,7 @@ func TestReviewerDecisionTimeline(t *testing.T) {
 		{"REQUESTED_CHANGES", "CHANGES_REQUESTED", 9, 13, triage.BucketActionRequired},
 	} {
 		mr.Reviewers.Nodes[0].MergeRequestInteraction.ReviewState = tc.state
-		pr, err := (&Client{}).change(context.Background(), &mr)
+		pr, err := (&Client{}).change(context.Background(), &mr, false)
 		if err != nil || len(pr.Reviews) != 1 || pr.Reviews[0].State != tc.decision ||
 			pr.Reviews[0].SubmittedAt.Hour() != tc.event || len(pr.Comments) != 0 {
 			t.Fatalf("%s: unexpected review data %+v, %v", tc.state, pr, err)

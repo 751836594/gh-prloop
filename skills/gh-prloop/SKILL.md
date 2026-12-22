@@ -38,7 +38,9 @@ gh prloop status owner/repo#123 --json
 gh prloop status 'group/project!42' --timeline --json
 ```
 
-Use a reference or URL, or omit it for the current branch. Read `items[0].state` first. For a merge or closure question, report the state and available timestamp and stop. A failed branch lookup proves nothing about merging. Use `--timeline` for review history, including the author-side bucket on open changes. Check `warnings` and excerpt truncation before drawing conclusions. An author comment or commit alone cannot establish resolution or approval. Fall back to `pack` for full context or on older installations without `status`.
+Use a reference, a GitHub.com or configured GitLab URL, or omit it for the current branch. Read `items[0].state` first. For a merge or closure question, report the state and available timestamp and stop. A failed branch lookup proves nothing about merging.
+
+For review progress, check `changesRequestedAt` even when GitHub has no overall decision. Use `--timeline` for recent evidence and the author-side bucket on open changes. Check discussion flags (`resolved`, `outdated`), `warnings` and excerpt truncation. A comment or commit alone cannot establish resolution or approval. Use `pack` for full context or on older installations without `status`.
 
 ### Step A — Triage Open PRs and MRs (`inbox`)
 

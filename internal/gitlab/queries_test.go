@@ -90,6 +90,9 @@ func TestInboxOnlyPagesActivityForMissingReviewTimes(t *testing.T) {
 				if tc.decision != "" && (len(pr.Reviews) != 1 || pr.Reviews[0].SubmittedAt.IsZero()) {
 					t.Fatalf("approval time missing for %s", pr.Ref())
 				}
+				if len(pr.ReviewHistory) != 0 {
+					t.Fatalf("inbox returned review history for %s", pr.Ref())
+				}
 			}
 		})
 	}
@@ -534,5 +537,150 @@ func TestStatusPermissionErrorDoesNotRetry(t *testing.T) {
 	})
 	if _, _, err := c.GetMergeRequestStatus(context.Background(), MRRef{Project: "org/p", IID: 1}, true); err == nil {
 		t.Fatal("expected a permission error")
+	}
+}
+
+func TestMergeRequestStatusReviewHistory(t *testing.T) {
+	const activity = `"activity":{"nodes":[
+		{"author":{"username":"dev"},"createdAt":"2026-01-01T09:00:00Z","systemNoteMetadata":{"action":"requested_changes"}},
+		{"author":{"username":"dev"},"createdAt":"2026-01-01T10:00:00Z","systemNoteMetadata":{"action":"approved"}},
+		{"author":{"username":"dev"},"createdAt":"2026-01-01T11:00:00Z","systemNoteMetadata":{"action":"unapproved"}},
+		{"author":{"username":"dev"},"createdAt":"2026-01-01T12:00:00Z","systemNoteMetadata":{"action":"approved"}},
+		{"author":{"username":"DEV"},"createdAt":"2026-01-01T12:00:00Z","systemNoteMetadata":{"action":"approved"}}
+	],"pageInfo":{"hasPreviousPage":true,"startCursor":"older"}}`
+	wantHistory := []struct {
+		state string
+		hour  int
+	}{{"CHANGES_REQUESTED", 9}, {"APPROVED", 10}, {"APPROVED", 12}}
+	for _, tc := range []struct {
+		name, current, decision string
+		reviews, history        int
+	}{
+		{"active approval", `"approved":true,"approvedBy":{"nodes":[{"username":"Dev"}]},`, "APPROVED", 1, 2},
+		{"no active review", "", "REVIEW_REQUIRED", 0, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := graphClient(t, 1, func(graphQLRequest) string {
+				return `{"data":{"currentUser":{"username":"owner"},"project":{"mergeRequest":{
+					"iid":"1","targetProject":{"fullPath":"org/p"},"state":"opened","author":{"username":"owner"},
+				` + tc.current + activity + `}}}}`
+			})
+			viewer, mr, err := c.GetMergeRequestStatus(context.Background(), MRRef{Project: "org/p", IID: 1}, true)
+			if err != nil || mr.ReviewDecision != tc.decision || len(mr.Reviews) != tc.reviews {
+				t.Fatalf("current decision %q, reviews %+v, error %v", mr.ReviewDecision, mr.Reviews, err)
+			}
+			if len(mr.Reviews) > 0 && (mr.Reviews[0].State != "APPROVED" || mr.Reviews[0].SubmittedAt.Hour() != 12) {
+				t.Fatalf("unexpected current approval: %+v", mr.Reviews[0])
+			}
+			if got := triage.Classify(mr, viewer, nil).EffectiveReview; got != tc.decision {
+				t.Errorf("effective review = %q, want %q", got, tc.decision)
+			}
+			if !mr.HistoryTruncated || len(mr.ReviewHistory) != tc.history {
+				t.Fatalf("history truncated = %t, reviews %+v", mr.HistoryTruncated, mr.ReviewHistory)
+			}
+			for i, want := range wantHistory[:tc.history] {
+				r := mr.ReviewHistory[i]
+				if r.State != want.state || r.SubmittedAt.Hour() != want.hour || r.Author == nil || r.Author.Login != "dev" {
+					t.Errorf("historical review %d = %+v, want %s by dev at %02d:00", i, r, want.state, want.hour)
+				}
+			}
+		})
+	}
+}
+
+func TestMergeRequestStatusReviewHistoryIncludesLoadedPage(t *testing.T) {
+	c := graphClient(t, 2, func(req graphQLRequest) string {
+		if !strings.Contains(req.Query, "author { username bot } systemNoteMetadata") {
+			t.Error("activity should identify bot authors")
+		}
+		if req.Variables["before"] == "older" {
+			return `{"data":{"mergeRequest":{"activity":{"nodes":[
+				{"author":{"username":"build","bot":true},"createdAt":"2026-01-01T09:00:00Z","systemNoteMetadata":{"action":"approved"}},
+				{"author":{"username":"dev"},"createdAt":"2026-01-01T10:00:00Z","systemNoteMetadata":{"action":"approved"}}
+			],"pageInfo":{"hasPreviousPage":true,"startCursor":"unused"}}}}}`
+		}
+		return `{"data":{"currentUser":{"username":"owner"},"project":{"mergeRequest":{
+			"id":"gid://gitlab/MergeRequest/1","iid":"1","targetProject":{"fullPath":"org/p"},
+			"approved":true,"approvedBy":{"nodes":[{"username":"dev"}]},
+			"activity":{"nodes":[
+				{"author":{"username":"alice"},"createdAt":"2026-01-01T11:00:00Z","systemNoteMetadata":{"action":"requested_changes"}}
+			],"pageInfo":{"hasPreviousPage":true,"startCursor":"older"}}
+		}}}}`
+	})
+	_, mr, err := c.GetMergeRequestStatus(context.Background(), MRRef{Project: "org/p", IID: 1}, true)
+	if err != nil || len(mr.Reviews) != 1 || mr.Reviews[0].SubmittedAt.Hour() != 10 {
+		t.Fatalf("current reviews %+v, error %v", mr.Reviews, err)
+	}
+	if len(mr.ReviewHistory) != 2 || mr.ReviewHistory[0].State != "CHANGES_REQUESTED" || mr.ReviewHistory[1].State != "APPROVED" {
+		t.Fatalf("missing reviews from loaded activity pages: %+v", mr.ReviewHistory)
+	}
+	if author := mr.ReviewHistory[1].Author; author == nil || author.Login != "build" || author.TypeName != "Bot" {
+		t.Fatalf("incorrect bot author from activity: %+v", author)
+	}
+	got := triage.Classify(mr, mr.Author, nil)
+	events, partial := triage.FeedbackTimeline(&got, nil)
+	if !partial || len(events) != 2 || events[0].State != "APPROVED" || events[1].State != "CHANGES_REQUESTED" {
+		t.Fatalf("unexpected timeline from paginated activities: %+v", events)
+	}
+}
+
+func TestStatusReviewRoundTrip(t *testing.T) {
+	c := graphClient(t, 2, func(req graphQLRequest) string {
+		if req.Variables["before"] == "older" {
+			return `{"data":{"mergeRequest":{"activity":{"nodes":[
+				{"author":{"username":"dev"},"createdAt":"2026-01-01T01:00:00Z","systemNoteMetadata":{"action":"requested_changes"}},
+				{"author":{"username":"dev"},"createdAt":"2026-01-01T03:00:00Z","systemNoteMetadata":{"action":"approved"}}
+			]}}}}`
+		}
+		return `{"data":{"currentUser":{"username":"alice"},"project":{"mergeRequest":{
+			"id":"gid://gitlab/MergeRequest/1","iid":"1","targetProject":{"fullPath":"org/p"},"author":{"username":"alice"},
+			"approved":true,"approvedBy":{"nodes":[{"username":"dev"}]},
+			"notes":{"nodes":[{"id":"gid://gitlab/Note/1","body":"Added tests","author":{"username":"alice"},"createdAt":"2026-01-01T02:00:00Z"}]},
+			"activity":{"pageInfo":{"hasPreviousPage":true,"startCursor":"older"}}
+		}}}}`
+	})
+	viewer, mr, err := c.GetMergeRequestStatus(context.Background(), MRRef{Project: "org/p", IID: 1}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := triage.Classify(mr, viewer, nil)
+	events, partial := triage.FeedbackTimeline(&got, nil)
+	if partial || len(events) != 3 || events[0].State != "CHANGES_REQUESTED" || events[1].Kind != "author_comment" ||
+		events[2].State != "APPROVED" || got.EffectiveReview != "APPROVED" || got.HasChangeRequest() {
+		t.Fatalf("expected request, author reply and approval, got %+v (partial=%t)", events, partial)
+	}
+}
+
+func TestStatusCommitsDoNotChangePackFeedback(t *testing.T) {
+	c := graphClient(t, 2, func(req graphQLRequest) string {
+		commits := `{"sha":"bbb","committedDate":"2026-01-01T03:00:00Z","author":{"username":"maintainer"}}`
+		if strings.Contains(req.Query, "commits(first: 5)") {
+			commits += `,{"sha":"aaa","committedDate":"2026-01-01T02:00:00Z","author":{"username":"alice"}}`
+		}
+		return `{"data":{"currentUser":{"username":"alice"},"project":{"mergeRequest":{
+			"iid":"1","targetProject":{"fullPath":"org/p"},"state":"opened","author":{"username":"alice"},
+			"diffHeadSha":"bbb","commits":{"nodes":[` + commits + `]},
+			"notes":{"nodes":[{"id":"gid://gitlab/Note/1","createdAt":"2026-01-01T01:00:00Z",
+				"body":"Please add tests","author":{"username":"dev"}}]}
+		}}}}`
+	})
+	ctx, ref := context.Background(), MRRef{Project: "org/p", IID: 1}
+	viewer, mr, err := c.GetMergeRequest(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack := triage.Classify(mr, viewer, nil)
+	_, mr, err = c.GetMergeRequestStatus(ctx, ref, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := triage.Classify(mr, mr.Author, nil)
+	if pack.Bucket != triage.BucketActionRequired || status.Bucket != pack.Bucket ||
+		!reflect.DeepEqual(pack.UnaddressedFeedback, status.UnaddressedFeedback) || status.NextAction(true) != "inspect_feedback" {
+		t.Fatalf("pack %s, status %s: %+v", pack.Bucket, status.Bucket, status.UnaddressedFeedback)
+	}
+	events, partial := triage.FeedbackTimeline(&status, nil)
+	if partial || len(events) != 3 || events[1].Author != "alice" || events[2].Author != "maintainer" {
+		t.Fatalf("missing commit history: %+v", events)
 	}
 }

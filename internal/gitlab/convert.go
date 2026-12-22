@@ -2,6 +2,7 @@ package gitlab
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -206,20 +207,53 @@ func (mr *mergeRequest) applyReviews(pr *review.Change) {
 	}
 }
 
-// Use the latest matching event only to date a decision that is still active.
-func (page *activityPage) setReviewTimes(pending map[string]*review.Review) {
+func (page *activityPage) applyReviewActivity(pending map[string]*review.Review, pr *review.Change, keepHistory bool) {
 	for _, n := range page.Nodes {
-		r := pending[strings.ToLower(n.Author.Username)]
-		if r == nil {
+		var state string
+		switch n.SystemNoteMetadata.Action {
+		case "approved":
+			state = "APPROVED"
+		case "requested_changes":
+			state = "CHANGES_REQUESTED"
+		default:
 			continue
 		}
-		action := n.SystemNoteMetadata.Action
-		matches := action == "approved" && r.State == "APPROVED" ||
-			action == "requested_changes" && r.State == "CHANGES_REQUESTED"
-		if matches && n.CreatedAt.After(r.SubmittedAt) {
+		// Use the latest matching event to date a decision that is still active.
+		r := pending[strings.ToLower(n.Author.Username)]
+		if r != nil && state == r.State && n.CreatedAt.After(r.SubmittedAt) {
 			r.SubmittedAt = n.CreatedAt
 		}
+		if keepHistory && n.Author.Username != "" {
+			pr.ReviewHistory = append(pr.ReviewHistory, review.Review{
+				Author: n.Author.author(), State: state, SubmittedAt: n.CreatedAt,
+			})
+		}
 	}
+}
+
+func deduplicateReviewHistory(history, current []review.Review) []review.Review {
+	if len(history) == 0 {
+		return history
+	}
+	type decisionKey struct {
+		login, state string
+		at           time.Time
+	}
+	keyFor := func(r review.Review) decisionKey {
+		return decisionKey{strings.ToLower(r.Author.Login), r.State, r.SubmittedAt.UTC()}
+	}
+	seen := make(map[decisionKey]bool, len(current)+len(history))
+	for _, r := range current {
+		if r.Author != nil {
+			seen[keyFor(r)] = true
+		}
+	}
+	return slices.DeleteFunc(history, func(r review.Review) bool {
+		key := keyFor(r)
+		duplicate := seen[key]
+		seen[key] = true
+		return duplicate
+	})
 }
 
 func (mr *mergeRequest) applyNotes(pr *review.Change) error {

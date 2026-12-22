@@ -395,7 +395,8 @@ func TestPackPlatformSelection(t *testing.T) {
 	}{
 		{[]string{"org/repo#8"}, "PR Follow-up Context: org/repo#8", 0},
 		{[]string{"--platform=auto", "https://github.com/org/repo/pull/8"}, "PR Follow-up Context: org/repo#8", 0},
-		{[]string{"https://github.example.test/org/repo/pulls/8/files"}, "PR Follow-up Context: org/repo#8", 0},
+		{[]string{"https://github.com/org/repo/pulls/8/files"}, "PR Follow-up Context: org/repo#8", 0},
+		{[]string{"https://github.example.test/org/repo/pulls/8/files"}, "unsupported GitHub PR URL host", 2},
 		{[]string{"https://mirror.example.test/g/sub/p/-/merge_requests/8/diffs#note_3"}, "MR Follow-up Context: g/sub/p!8", 0},
 		{[]string{"--platform=gitlab", "org/repo#8"}, "--platform conflicts", 2},
 		{[]string{"--platform=gitlab", "https://github.example.test/org/repo/pulls/8/files"}, "--platform conflicts", 2},

@@ -69,11 +69,13 @@ gh prloop status owner/repo#123 --json
 gh prloop status 'group/project!42' --timeline --json
 ```
 
-Pass a reference or URL to look up an open, merged or closed change outside a checkout. Use `--platform auto` to select the platform from Git remotes when you omit the reference. A missing branch match does not establish that a change was merged.
+Pass a reference or a link to GitHub.com or your configured GitLab host to check an open, merged or closed change outside a checkout. With no reference, `--platform auto` selects the platform from Git remotes. A missing branch match does not establish that a change was merged.
 
 `--json` returns a compact, versioned response. Read `items[0].state` first. `reviewDecision` is the overall decision and `effectiveReview` accounts for the available review records and bot filter. The default query skips discussions, files, diffs, CI logs and local acknowledgments. It omits `bucket` and may omit `nextAction` when the evidence is insufficient.
 
-Add `--timeline` for up to eight recent reviews, comments and commits in chronological order. Open changes include an author-side `bucket`. An `author_comment` records activity, without implying that feedback was resolved. Look for `warnings` on partial history or missing timestamps and `truncated` on excerpts longer than 240 characters.
+On open changes, `changesRequestedAt` records the latest dated, active request for changes. An individual GitHub reviewer can request changes even when `reviewDecision` is empty.
+
+Add `--timeline` for up to eight events in chronological order, prioritizing current decisions, pending feedback and recent author activity. Open changes include an author-side `bucket`. Check a discussion’s `resolved`, `outdated` and optional `line` fields. An `author_comment` alone cannot establish resolution. See `warnings` for partial history or missing timestamps and `truncated` for excerpts longer than 240 characters.
 
 ### 1. Triage your open PR / MR inbox (GitHub & GitLab)
 ```bash

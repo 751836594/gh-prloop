@@ -795,6 +795,9 @@ func (b Bundle) CIClassBadge(c triage.CIClassification) string {
 
 var statusLabels = map[string]struct{ en, zh string }{
 	"review":                 {"Review", "评审"},
+	"individual_request":     {"Changes requested by a reviewer", "有评审人要求修改"},
+	"resolved":               {"Resolved", "已解决"},
+	"outdated":               {"Outdated", "已过时"},
 	"draft":                  {"Draft", "草稿"},
 	"inspect_feedback":       {"Check the latest feedback", "查看最新评审意见"},
 	"inspect_ci":             {"Inspect failing checks", "排查失败的检查"},

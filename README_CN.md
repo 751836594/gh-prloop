@@ -69,11 +69,13 @@ gh prloop status owner/repo#123 --json
 gh prloop status 'group/project!42' --timeline --json
 ```
 
-传入引用或链接即可查询开放、已合并或已关闭的改动，无需进入本地仓库。省略引用时，可用 `--platform auto` 根据 Git 远程仓库识别平台。找不到当前分支对应的改动时，不能据此判断它已合并。
+传入引用、GitHub.com 链接或已配置的 GitLab 主机链接，即可查询开放、已合并或已关闭的改动，无需进入本地仓库。省略引用时，可用 `--platform auto` 根据 Git 远程仓库识别平台。找不到当前分支对应的改动时，不能据此判断它已合并。
 
 `--json` 输出带版本号的精简结果。先看 `items[0].state`。`reviewDecision` 表示整体评审决定，`effectiveReview` 会结合可见评审记录和机器人过滤规则判断。默认查询跳过讨论、文件、Diff、CI 日志和本地已读记录，不返回 `bucket`。证据不足时也会省略 `nextAction`。
 
-加上 `--timeline` 可按时间顺序查看最近的评审、留言和提交，最多八条。开放的改动会附带作者视角的 `bucket`。`author_comment` 只表示作者有过留言，是否解决问题仍需查看讨论和评审结果。历史不完整或缺少时间时查看 `warnings`，原文超过 240 个字符时会标记 `truncated`。
+对于开放的改动，`changesRequestedAt` 记录最近一次仍然有效且时间已知的修改要求。在 GitHub 上，即使 `reviewDecision` 为空，单个评审人也可能要求修改。
+
+加上 `--timeline` 可按时间顺序查看最多八条事件，优先保留当前评审决定、待处理反馈和最近的作者活动。开放的改动会附带作者视角的 `bucket`。讨论是否已解决、是否已过时以及对应行号可查看 `resolved`、`outdated` 和可选的 `line`。仅凭 `author_comment` 无法判断问题已解决。历史不完整或缺少时间时查看 `warnings`，原文超过 240 个字符时会标记 `truncated`。
 
 ### 1. 智能分诊你的 Open PR / MR 收件箱（支持 GitHub 与 GitLab）
 ```bash
