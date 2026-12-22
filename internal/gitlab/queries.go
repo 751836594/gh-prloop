@@ -1,0 +1,244 @@
+package gitlab
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/751836594/gh-prloop/internal/review"
+)
+
+const (
+	mrPageSize     = 20
+	pageFields     = "pageInfo { hasNextPage endCursor }"
+	approverFields = "{ nodes { username bot } " + pageFields + " }"
+	reviewerFields = `{
+  nodes { username bot mergeRequestInteraction { reviewState approvedAt } }
+  ` + pageFields + `
+}`
+	// Fetch notes with their discussion IDs to paginate comments only once per MR.
+	noteFields = `{
+  nodes {
+    id body url createdAt system author { username bot }
+    discussion { id resolved resolvable }
+    position { newPath newLine oldPath oldLine diffRefs { headSha } }
+  }
+  ` + pageFields + `
+}`
+	mrFields = `
+  id iid title webUrl state draft updatedAt author { username }
+  targetProject { fullPath } sourceProject { fullPath } sourceBranch targetBranch
+  diffHeadSha commits(first: 1) { nodes { sha title committedDate author { username } } }
+  conflicts detailedMergeStatus headPipeline { sha status }
+  approved approvedBy(first: 20) ` + approverFields + `
+  reviewers(first: 20) ` + reviewerFields + `
+  notes(filter: ONLY_COMMENTS, first: 50) ` + noteFields
+
+	detailQuery = `query MergeRequest($project: ID!, $iid: String!) {
+  currentUser { username }
+  project(fullPath: $project) {
+    mergeRequest(iid: $iid) {
+      description diffStats { path additions deletions }
+      ` + mrFields + `
+    }
+  }
+}`
+)
+
+func inboxQuery(field string) string {
+	return `query Inbox($first: Int!, $after: String, $project: String) {
+  currentUser {
+    username
+    requests: ` + field + `(state: opened, sort: UPDATED_DESC, projectPath: $project, first: $first, after: $after) {
+      ` + pageFields + `
+      nodes { ` + mrFields + ` }
+    }
+  }
+}`
+}
+
+type connection[T any] struct {
+	Nodes    []T
+	PageInfo pageInfo
+}
+
+type pageInfo struct {
+	HasNextPage bool
+	EndCursor   string
+}
+
+func (p pageInfo) advance(vars map[string]any) error {
+	if p.EndCursor == "" || p.EndCursor == vars["after"] {
+		return errors.New("GitLab pagination did not advance")
+	}
+	vars["after"] = p.EndCursor
+	return nil
+}
+
+// ListOpenPRs lists open merge requests authored by the authenticated user.
+func (c *Client) ListOpenPRs(
+	ctx context.Context, repoFilter string, limit int, onProgress func(int),
+) (string, []review.Change, error) {
+	return c.list(ctx, "authoredMergeRequests", repoFilter, limit, onProgress)
+}
+
+// ListReviewRequestedPRs lists open merge requests assigned to the user for review.
+func (c *Client) ListReviewRequestedPRs(
+	ctx context.Context, repoFilter string, limit int, onProgress func(int),
+) (string, []review.Change, error) {
+	return c.list(ctx, "reviewRequestedMergeRequests", repoFilter, limit, onProgress)
+}
+
+func (c *Client) list(ctx context.Context, field, filter string, limit int, progress func(int)) (string, []review.Change, error) {
+	query := inboxQuery(field)
+	projects, err := projectFilter(filter)
+	if err != nil {
+		return "", nil, err
+	}
+	vars := make(map[string]any)
+	// GitLab accepts one projectPath. For several, preserve global order and limit after filtering.
+	if len(projects) == 1 {
+		for path := range projects {
+			vars["project"] = path
+		}
+	}
+	size := mrPageSize
+	var changes []review.Change
+	for {
+		if limit > 0 && len(projects) <= 1 {
+			size = min(size, limit-len(changes))
+		}
+		vars["first"] = size
+		var data struct {
+			CurrentUser struct {
+				Username string
+				Requests *connection[mergeRequest]
+			}
+		}
+		err := c.query(ctx, query, vars, &data)
+		if errors.Is(err, errQueryComplexity) && size > 1 {
+			size /= 2
+			continue
+		}
+		if err != nil {
+			return "", nil, err
+		}
+		user := data.CurrentUser
+		if user.Username == "" || user.Requests == nil {
+			return "", nil, errors.New("cannot read GitLab merge requests for the current user")
+		}
+		changes, err = c.appendChanges(ctx, changes, user.Requests.Nodes, projects, limit)
+		if err != nil {
+			return "", nil, err
+		}
+		if progress != nil {
+			progress(len(changes))
+		}
+		if !user.Requests.PageInfo.HasNextPage || (limit > 0 && len(changes) >= limit) {
+			return user.Username, changes, nil
+		}
+		if err := user.Requests.PageInfo.advance(vars); err != nil {
+			return "", nil, err
+		}
+	}
+}
+
+func projectFilter(filter string) (map[string]bool, error) {
+	projects := make(map[string]bool)
+	for _, path := range strings.Split(filter, ",") {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			continue
+		}
+		if !validProject(path) {
+			return nil, errors.New("expected a GitLab project path such as group/project")
+		}
+		projects[strings.ToLower(path)] = true
+	}
+	return projects, nil
+}
+
+func (c *Client) appendChanges(
+	ctx context.Context, changes []review.Change, nodes []mergeRequest, projects map[string]bool, limit int,
+) ([]review.Change, error) {
+	for i := range nodes {
+		mr := &nodes[i]
+		if len(projects) > 0 && !projects[strings.ToLower(mr.TargetProject.FullPath)] {
+			continue
+		}
+		change, err := c.change(ctx, mr)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, change)
+		if limit > 0 && len(changes) == limit {
+			break
+		}
+	}
+	return changes, nil
+}
+
+// GetMergeRequest loads a single MR including the description and file statistics.
+func (c *Client) GetMergeRequest(ctx context.Context, ref MRRef) (string, review.Change, error) {
+	var data struct {
+		CurrentUser user
+		Project     struct{ MergeRequest *mergeRequest }
+	}
+	vars := map[string]any{"project": ref.Project, "iid": strconv.Itoa(ref.IID)}
+	if err := c.query(ctx, detailQuery, vars, &data); err != nil {
+		return "", review.Change{}, err
+	}
+	if data.CurrentUser.Username == "" {
+		return "", review.Change{}, errors.New("cannot identify the current GitLab user")
+	}
+	if data.Project.MergeRequest == nil {
+		return "", review.Change{}, fmt.Errorf("merge request %s not found or inaccessible", ref)
+	}
+	change, err := c.change(ctx, data.Project.MergeRequest)
+	return data.CurrentUser.Username, change, err
+}
+
+func (c *Client) change(ctx context.Context, mr *mergeRequest) (review.Change, error) {
+	if mr.TargetProject.FullPath == "" || mr.IID == 0 {
+		return review.Change{}, errors.New("missing GitLab merge request identity")
+	}
+	if err := mr.ApprovedBy.loadMore(ctx, c, mr.ID, "approvedBy(first: 100, after: $after) "+approverFields); err != nil {
+		return review.Change{}, err
+	}
+	if err := mr.Reviewers.loadMore(ctx, c, mr.ID, "reviewers(first: 100, after: $after) "+reviewerFields); err != nil {
+		return review.Change{}, err
+	}
+	if err := mr.Notes.loadMore(ctx, c, mr.ID, "notes(filter: ONLY_COMMENTS, first: 100, after: $after) "+noteFields); err != nil {
+		return review.Change{}, err
+	}
+	return mr.toChange()
+}
+
+// loadMore fetches only the connection that overflowed the initial batch.
+func (conn *connection[T]) loadMore(ctx context.Context, c *Client, id, field string) error {
+	if !conn.PageInfo.HasNextPage {
+		return nil
+	}
+	vars := map[string]any{"id": id}
+	query := `query More($id: MergeRequestID!, $after: String!) {
+  mergeRequest(id: $id) { page: ` + field + ` }
+}`
+	for conn.PageInfo.HasNextPage {
+		if err := conn.PageInfo.advance(vars); err != nil {
+			return err
+		}
+		var data struct{ MergeRequest struct{ Page *connection[T] } }
+		if err := c.query(ctx, query, vars, &data); err != nil {
+			return err
+		}
+		page := data.MergeRequest.Page
+		if page == nil {
+			return errors.New("incomplete GitLab merge request page")
+		}
+		conn.Nodes = append(conn.Nodes, page.Nodes...)
+		conn.PageInfo = page.PageInfo
+	}
+	return nil
+}

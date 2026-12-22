@@ -1,0 +1,225 @@
+package gitlab
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"reflect"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/751836594/gh-prloop/internal/review"
+)
+
+func graphClient(t *testing.T, wantCalls int, respond func(graphQLRequest) string) *Client {
+	t.Helper()
+	var calls atomic.Int32
+	t.Cleanup(func() {
+		if got := int(calls.Load()); got != wantCalls {
+			t.Errorf("GraphQL requests = %d, want %d", got, wantCalls)
+		}
+	})
+	return testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if int(calls.Add(1)) > wantCalls {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var req graphQLRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		fmt.Fprint(w, respond(req))
+	})
+}
+
+func inboxPage(nodes, next string) string {
+	return fmt.Sprintf(`{"data":{"currentUser":{"username":"me","requests":{
+		"nodes":[%s],"pageInfo":{"hasNextPage":%t,"endCursor":%q}
+	}}}}`, nodes, next != "", next)
+}
+
+func TestInboxBatches(t *testing.T) {
+	for _, count := range []int{20, 100} {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			var loaded []int
+			client := graphClient(t, count/20, func(req graphQLRequest) string {
+				if !strings.Contains(req.Query, "authoredMergeRequests") ||
+					strings.Contains(req.Query, "description") || strings.Contains(req.Query, "diffStats") {
+					t.Error("expected a lightweight author query")
+				}
+				after, _ := req.Variables["after"].(string)
+				start, _ := strconv.Atoi(after)
+				if req.Variables["first"] != float64(20) || start >= count {
+					t.Errorf("unexpected page: %v", req.Variables)
+					return "{}"
+				}
+				var rows []string
+				for i := start + 1; i <= start+20; i++ {
+					rows = append(rows, fmt.Sprintf(`{"iid":"%d","targetProject":{"fullPath":"org/project"}}`, i))
+				}
+				next := ""
+				if start+20 < count {
+					next = strconv.Itoa(start + 20)
+				}
+				return inboxPage(strings.Join(rows, ","), next)
+			})
+			viewer, changes, err := client.ListOpenPRs(context.Background(), "", 0, func(n int) { loaded = append(loaded, n) })
+			if err != nil || viewer != "me" || len(changes) != count || changes[count-1].Number != count || len(loaded) != count/20 {
+				t.Fatalf("viewer %q, %d changes, progress %v: %v", viewer, len(changes), loaded, err)
+			}
+		})
+	}
+}
+
+func TestReviewerFilterAndLimit(t *testing.T) {
+	const first = `{"iid":"1","targetProject":{"fullPath":"group/sub/repo"}}`
+	const other = `{"iid":"2","targetProject":{"fullPath":"other/repo"}}`
+	for _, tc := range []struct {
+		filter, project string
+		first, calls    int
+	}{
+		{"group/sub/repo", "group/sub/repo", 1, 1},
+		{"group/sub/REPO, group/other", "", mrPageSize, 2},
+	} {
+		t.Run(tc.filter, func(t *testing.T) {
+			client := graphClient(t, tc.calls, func(req graphQLRequest) string {
+				project, _ := req.Variables["project"].(string)
+				if !strings.Contains(req.Query, "reviewRequestedMergeRequests") ||
+					project != tc.project || req.Variables["first"] != float64(tc.first) {
+					t.Errorf("unexpected reviewer query: %v", req.Variables)
+				}
+				if project == "" && req.Variables["after"] == nil {
+					return inboxPage(other, "next")
+				}
+				return inboxPage(first, "unused")
+			})
+			_, changes, err := client.ListReviewRequestedPRs(context.Background(), tc.filter, 1, nil)
+			if err != nil || len(changes) != 1 || changes[0].Number != 1 {
+				t.Fatalf("filtered changes = %+v, %v", changes, err)
+			}
+		})
+	}
+}
+
+func TestInboxQueryComplexity(t *testing.T) {
+	client := graphClient(t, 3, func(req graphQLRequest) string {
+		if req.Variables["first"] == float64(10) {
+			return inboxPage("", "")
+		}
+		return `{"errors":[{"message":"Query exceeds max complexity"}]}`
+	})
+	if _, _, err := client.ListOpenPRs(context.Background(), "", 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := client.ListOpenPRs(context.Background(), "", 1, nil); !errors.Is(err, errQueryComplexity) {
+		t.Fatalf("expected the complexity error at minimum page size, got %v", err)
+	}
+}
+
+func TestGetMergeRequest(t *testing.T) {
+	client := graphClient(t, 1, func(req graphQLRequest) string {
+		if req.Variables["project"] != "g/sub/p" || req.Variables["iid"] != "12" ||
+			!strings.Contains(req.Query, "diffStats") || !strings.Contains(req.Query, "description") {
+			t.Errorf("unexpected detail query: %v", req.Variables)
+		}
+		return `{"data":{"currentUser":{"username":"me"},"project":{"mergeRequest":{
+			"iid":"12","title":"Change","description":"Details","webUrl":"https://example.org/g/sub/p/-/merge_requests/12",
+			"targetProject":{"fullPath":"g/sub/p"},"sourceProject":{"fullPath":"me/fork"},"author":{"username":"me"},
+			"state":"opened","draft":true,"detailedMergeStatus":"MERGEABLE","sourceBranch":"topic","targetBranch":"main",
+			"diffHeadSha":"abc","commits":{"nodes":[{"sha":"abc","title":"Fix","author":{"username":"dev"},"committedDate":"2026-01-01T00:00:00Z"}]},
+			"headPipeline":{"sha":"abc","status":"FAILED"},
+			"diffStats":[{"path":"file.go","additions":3,"deletions":2}]
+		}}}}`
+	})
+	viewer, pr, err := client.GetMergeRequest(context.Background(), MRRef{Project: "g/sub/p", IID: 12})
+	want := review.Change{
+		Repo: "g/sub/p", Number: 12, Title: "Change", Body: "Details", Author: "me",
+		URL: "https://example.org/g/sub/p/-/merge_requests/12", State: "OPEN", IsDraft: true,
+		HeadRepo: "me/fork", HeadRef: "topic", BaseRef: "main", HeadSHA: "abc",
+		HeadCommitAuthor: "dev", HeadCommitTitle: "Fix", HeadCommitDate: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		CIState: "FAILURE", Mergeable: "MERGEABLE", ReviewDecision: "REVIEW_REQUIRED",
+		ChangedFiles: []string{"file.go"}, FileStats: []review.ChangedFile{{Path: "file.go", Additions: 3, Deletions: 2}},
+	}
+	if err != nil || viewer != "me" || !reflect.DeepEqual(pr, want) {
+		t.Fatalf("viewer %q, merge request %+v, error %v", viewer, pr, err)
+	}
+}
+
+func TestInboxCompletesOnlyMissingConnections(t *testing.T) {
+	const node = `{"id":"gid://gitlab/MergeRequest/123","iid":"9","targetProject":{"fullPath":"org/project"},
+		"approved":true,"approvedBy":{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":"approvers"}},
+		"reviewers":{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":"reviewers"}},
+		"notes":{"nodes":[{"id":"gid://gitlab/Note/1"}],"pageInfo":{"hasNextPage":true,"endCursor":"notes"}}}`
+	client := graphClient(t, 4, func(req graphQLRequest) string {
+		if req.Variables["after"] == nil {
+			return inboxPage(node, "")
+		}
+		if req.Variables["id"] != "gid://gitlab/MergeRequest/123" {
+			t.Error("wrong merge request ID for nested page")
+		}
+		var row string
+		switch req.Variables["after"] {
+		case "approvers":
+			row = `{"username":"alice"}`
+		case "reviewers":
+			row = `{"username":"alice","mergeRequestInteraction":{"reviewState":"APPROVED","approvedAt":"2026-01-01T00:00:00Z"}}`
+		case "notes":
+			row = `{"id":"gid://gitlab/Note/2","body":"Please update"}`
+		default:
+			t.Errorf("unexpected page: %v", req.Variables)
+		}
+		return `{"data":{"mergeRequest":{"page":{"nodes":[` + row + `]}}}}`
+	})
+	_, changes, err := client.ListOpenPRs(context.Background(), "", 0, nil)
+	if err != nil || len(changes) != 1 {
+		t.Fatalf("load nested pages: %v", err)
+	}
+	pr := changes[0]
+	if len(pr.Comments) != 2 || pr.Comments[1].Body != "Please update" ||
+		pr.ReviewDecision != "APPROVED" || len(pr.Reviews) != 1 || pr.Reviews[0].SubmittedAt.IsZero() {
+		t.Fatalf("incomplete merge request: %+v", pr)
+	}
+}
+
+func TestIncompleteMergeRequests(t *testing.T) {
+	const node = `{"iid":"1","targetProject":{"fullPath":"g/p"},"notes":{"pageInfo":{"hasNextPage":true,"endCursor":"x"}}}`
+	for _, tc := range []struct {
+		name, response string
+		calls          int
+	}{
+		{"missing user", `{"data":{"currentUser":null}}`, 1},
+		{"missing identity", inboxPage(`{}`, ""), 1},
+		{"missing nested page", inboxPage(node, ""), 2},
+		{"repeated cursor", inboxPage("", "same"), 2},
+		{"empty cursor", `{"data":{"currentUser":{"username":"me","requests":{"pageInfo":{"hasNextPage":true}}}}}`, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := graphClient(t, tc.calls, func(graphQLRequest) string { return tc.response })
+			if _, got, err := client.ListOpenPRs(context.Background(), "", 0, nil); err == nil || got != nil {
+				t.Fatalf("expected error without partial results, got %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestInaccessibleMergeRequest(t *testing.T) {
+	for _, response := range []string{`{"data":{}}`, `{"data":{"currentUser":{"username":"me"},"project":null}}`, `{"errors":[{"message":"private"}]}`} {
+		client := graphClient(t, 1, func(graphQLRequest) string { return response })
+		if _, _, err := client.GetMergeRequest(context.Background(), MRRef{Project: "g/p", IID: 1}); err == nil {
+			t.Fatal("expected an error for an inaccessible merge request")
+		}
+	}
+}
+
+func TestInvalidProjectFilter(t *testing.T) {
+	client := graphClient(t, 0, func(graphQLRequest) string { return "" })
+	if _, _, err := client.ListOpenPRs(context.Background(), "g/p,group/../p", 0, nil); err == nil {
+		t.Fatal("expected invalid project filter to be rejected before querying")
+	}
+}

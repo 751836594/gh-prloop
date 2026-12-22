@@ -1,0 +1,110 @@
+package gitlab
+
+import (
+	"encoding/json"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/751836594/gh-prloop/internal/review"
+)
+
+func TestApprovalDecision(t *testing.T) {
+	const alice = `{"nodes":[{"username":"alice"}]}`
+	const requested = `{"nodes":[{"username":"bob","mergeRequestInteraction":{"reviewState":"REQUESTED_CHANGES"}}]}`
+	for _, tc := range []struct {
+		name, fields, decision string
+		reviews                int
+	}{
+		{"no approvals required", `"approved":true,"approvedBy":{"nodes":[]}`, "REVIEW_REQUIRED", 0},
+		{"no approver data", `"approved":true,"approvedBy":null`, "REVIEW_REQUIRED", 0},
+		{"hidden approver", `"approved":true,"approvedBy":{"nodes":[null]}`, "REVIEW_REQUIRED", 0},
+		{"bot only", `"approved":true,"approvedBy":{"nodes":[{"username":"ci","bot":true}]}`, "REVIEW_REQUIRED", 1},
+		{"approved", `"approved":true,"approvedBy":` + alice, "APPROVED", 1},
+		{"more approvals needed", `"approved":false,"approvedBy":` + alice, "REVIEW_REQUIRED", 1},
+		{"changes requested", `"approved":true,"approvedBy":` + alice + `,"reviewers":` + requested, "CHANGES_REQUESTED", 2},
+		{"merge blocked by review", `"detailedMergeStatus":"REQUESTED_CHANGES"`, "CHANGES_REQUESTED", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mr mergeRequest
+			if err := json.Unmarshal([]byte("{"+tc.fields+"}"), &mr); err != nil {
+				t.Fatal(err)
+			}
+			pr, err := mr.toChange()
+			if err != nil || pr.ReviewDecision != tc.decision || len(pr.Reviews) != tc.reviews {
+				t.Fatalf("decision %q, reviews %+v, error %v", pr.ReviewDecision, pr.Reviews, err)
+			}
+		})
+	}
+}
+
+func TestPipelineState(t *testing.T) {
+	for _, tc := range []struct {
+		pipeline *pipeline
+		want     string
+	}{
+		{nil, "NO_CI"},
+		{&pipeline{"older", "FAILED"}, "UNKNOWN"},
+		{&pipeline{"", "FAILED"}, "UNKNOWN"},
+		{&pipeline{"head", "SUCCESS"}, "SUCCESS"},
+		{&pipeline{"head", "FAILED"}, "FAILURE"},
+		{&pipeline{"head", "RUNNING"}, "PENDING"},
+		{&pipeline{"head", "MANUAL"}, "MANUAL"},
+		{&pipeline{"head", "CANCELED"}, "CANCELED"},
+		{&pipeline{"head", "SKIPPED"}, "SKIPPED"},
+		{&pipeline{"head", "UNRECOGNIZED"}, "UNKNOWN"},
+	} {
+		mr := mergeRequest{DiffHeadSHA: "head", HeadPipeline: tc.pipeline}
+		if got := mr.ciState(); got != tc.want {
+			t.Errorf("pipeline %+v: got %s, want %s", tc.pipeline, got, tc.want)
+		}
+	}
+}
+
+func TestNotesAcrossDiscussions(t *testing.T) {
+	const raw = `{
+		"state":"merged","conflicts":true,"diffHeadSha":"new",
+		"notes":{"nodes":[
+			{"id":"gid://gitlab/Note/1","system":true},
+			{"id":"gid://gitlab/Note/2","body":"general","author":{"username":"ci","bot":true}},
+			{"id":"gid://gitlab/DiffNote/5000000003","url":"https://example.org/g/p/-/merge_requests/1#note_5000000003",
+			 "author":{"username":"dev"},"body":"rename","createdAt":"2026-01-01T12:00:00Z",
+			 "discussion":{"id":"a","resolvable":true},
+			 "position":{"newPath":"new.go","newLine":4,"diffRefs":{"headSha":"new"}}},
+			{"id":"gid://gitlab/DiffNote/4","discussion":{"id":"b","resolvable":true,"resolved":true},
+			 "position":{"oldPath":"old.go","oldLine":7,"diffRefs":{"headSha":"older"}}},
+			{"id":"gid://gitlab/DiscussionNote/5","discussion":{"id":"a","resolvable":true},"body":"reply"},
+			{"id":"gid://gitlab/DiscussionNote/5","discussion":{"id":"a","resolvable":true},"body":"duplicate"}
+		]}
+	}`
+	var mr mergeRequest
+	if err := json.Unmarshal([]byte(raw), &mr); err != nil {
+		t.Fatal(err)
+	}
+	pr, err := mr.toChange()
+	if err != nil || pr.State != "MERGED" || pr.Mergeable != "CONFLICTING" || len(pr.ReviewThreads) != 2 ||
+		len(pr.Comments) != 1 || pr.Comments[0].Author.TypeName != "Bot" {
+		t.Fatalf("unexpected change: %+v, %v", pr, err)
+	}
+	newLine, oldLine := 4, 7
+	want := []review.Thread{
+		{Path: "new.go", Line: &newLine, Comments: []review.Comment{
+			{DatabaseID: 5000000003, Author: &review.Author{Login: "dev", TypeName: "User"},
+				URL:       "https://example.org/g/p/-/merge_requests/1#note_5000000003",
+				CreatedAt: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), Body: "rename"},
+			{DatabaseID: 5, Body: "reply"},
+		}},
+		{Path: "old.go", Line: &oldLine, IsResolved: true, IsOutdated: true, Comments: []review.Comment{{DatabaseID: 4}}},
+	}
+	if !reflect.DeepEqual(pr.ReviewThreads, want) {
+		t.Fatalf("threads = %+v, want %+v", pr.ReviewThreads, want)
+	}
+}
+
+func TestInvalidNoteID(t *testing.T) {
+	var mr mergeRequest
+	mr.Notes.Nodes = []note{{ID: "gid://gitlab/Note/invalid"}}
+	if _, err := mr.toChange(); err == nil {
+		t.Fatal("missing note ID should not silently merge unrelated notes")
+	}
+}
