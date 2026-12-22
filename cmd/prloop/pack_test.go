@@ -12,6 +12,7 @@ import (
 
 	"github.com/751836594/gh-prloop/internal/github"
 	"github.com/751836594/gh-prloop/internal/render"
+	"github.com/751836594/gh-prloop/internal/review"
 )
 
 func TestPackCopyAndJSONBundle(t *testing.T) {
@@ -136,5 +137,86 @@ func TestGitHubReviewJSONCompatibility(t *testing.T) {
 				`"unaddressedFeedback":`+feedback,
 			)
 		})
+	}
+}
+
+func TestPackTerminalJSON(t *testing.T) {
+	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	platforms := []struct{ name, url, commentAnchor string }{
+		{platformGitHub, "https://github.com/example/widgets/pull/42", "#issuecomment-17"},
+		{review.GitLab, "https://gitlab.example.test/example/widgets/-/merge_requests/42", "#note_17"},
+	}
+	cases := []struct {
+		role, state, bucket string
+		withFeedback        bool
+	}{
+		{"author", "MERGED", "WAITING_REVIEW", false},
+		{"author", "CLOSED", "ACTION_REQUIRED", true},
+		{"reviewer", "MERGED", "ACTION_REQUIRED", true},
+		{"reviewer", "CLOSED", "AWAITING_RE_REVIEW", false},
+	}
+	for _, platform := range platforms {
+		for _, tc := range cases {
+			t.Run(platform.name+"/"+tc.role+"/"+tc.state, func(t *testing.T) {
+				change := review.Change{
+					Repo: "example/widgets", Number: 42, State: tc.state, URL: platform.url,
+					Author: "me", HeadCommitDate: at, HeadCommitAuthor: "me", CIState: "SUCCESS",
+					ChangedFiles: []string{"widget.go"},
+				}
+				commenter := "dev"
+				if tc.role == "reviewer" {
+					change.Author, change.HeadCommitAuthor = "alice", "alice"
+					commenter = change.Author
+					change.Reviews = []review.Review{{
+						Author: &review.Author{Login: "me"}, State: "CHANGES_REQUESTED", SubmittedAt: at.Add(time.Minute),
+					}}
+				}
+				if tc.withFeedback {
+					change.Comments = []review.Comment{{
+						DatabaseID: 17, Author: &review.Author{Login: commenter, TypeName: "User"},
+						CreatedAt: at.Add(time.Hour), URL: change.URL + platform.commentAnchor, Body: "Let's cover the empty input next time.",
+					}}
+				}
+				var h testHarness
+				if platform.name == review.GitLab {
+					change.Platform = review.GitLab
+					h = gitLabPackHarness(&fakeGitLabPack{mr: change})
+				} else {
+					h = newTestHarness(&fakeService{viewer: "me", pr: change}, nil)
+				}
+				assertTerminalPackJSON(t, h, change, tc.role, tc.bucket)
+			})
+		}
+	}
+}
+
+func assertTerminalPackJSON(t *testing.T, h testHarness, change review.Change, role, bucket string) {
+	t.Helper()
+	args := []string{"pack", change.Ref(), "--role=" + role, "--json", "--ci=false", "--diff=false"}
+	if code := h.app.run(context.Background(), args); code != 0 {
+		t.Fatalf("pack exit %d: %s", code, h.stderr)
+	}
+	var got packJSONBundle
+	if err := json.Unmarshal(h.stdout.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.State != change.State || string(got.Role) != role || string(got.Bucket) != bucket {
+		t.Errorf("state/role/bucket = %s/%s/%s, want %s/%s/%s", got.State, got.Role, got.Bucket, change.State, role, bucket)
+	}
+	state := strings.ToLower(change.State)
+	if !strings.Contains(got.Reason, state) {
+		t.Errorf("reason %q does not describe %s", got.Reason, change.State)
+	}
+	assertContainsAll(t, got.Markdown, "**Status**: `"+change.State+"`", "**Triage Summary**: "+got.Reason)
+	_, nextSteps, _ := strings.Cut(got.Markdown, "## Recommended Next Steps")
+	assertContainsAll(t, nextSteps, state)
+	if len(got.UnaddressedFeedback) != len(change.Comments) {
+		t.Fatalf("got %d comments, want %d", len(got.UnaddressedFeedback), len(change.Comments))
+	}
+	for i, comment := range change.Comments {
+		if ev := got.UnaddressedFeedback[i]; ev.ID != comment.DatabaseID || ev.Body != comment.Body || ev.URL != comment.URL {
+			t.Errorf("feedback[%d] = %+v, want %+v", i, ev, comment)
+		}
+		assertContainsAll(t, got.Markdown, comment.Body, comment.URL)
 	}
 }

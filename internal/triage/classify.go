@@ -79,14 +79,39 @@ type TriagedPR struct {
 	LastHumanAt         *time.Time    `json:"lastHumanAt,omitempty"`
 	LastHumanBy         string        `json:"lastHumanBy,omitempty"`
 	LastSelfActionAt    time.Time     `json:"lastSelfActionAt"`
+
+	// These timestamps describe remote activity only. A local ACK can advance LastSelfActionAt.
+	ChangesRequestedAt time.Time `json:"-"`
+	AuthorReplyAt      time.Time `json:"-"`
 }
 
 // IsActionable reports whether the user likely needs to act on this PR right now.
 func (t TriagedPR) IsActionable() bool {
-	return t.Bucket == BucketActionRequired || t.Bucket == BucketConflicting || t.Bucket == BucketCIFailed
+	return t.PR.TerminalState() == "" &&
+		(t.Bucket == BucketActionRequired || t.Bucket == BucketConflicting || t.Bucket == BucketCIFailed)
 }
 
-func (t *TriagedPR) setLastHuman(events []HumanEvent, selfLogin string) {
+func (t *TriagedPR) finalize(acked, ciAcked bool) {
+	// Keep the original bucket for JSON consumers. The lifecycle takes precedence.
+	switch t.PR.TerminalState() {
+	case "MERGED":
+		t.Reason = "already merged"
+	case "CLOSED":
+		t.Reason = "closed without merging"
+	}
+	t.CIAckedLocally = ciAcked && (t.Bucket == BucketApproved || t.Bucket == BucketAwaitingReReview)
+	t.AckedLocally = (acked && t.Bucket == BucketAwaitingReReview) || t.CIAckedLocally
+}
+
+func (t *TriagedPR) setFeedback(tl *prTimeline, selfLogin string) {
+	if t.PR.ReviewDecision == "CHANGES_REQUESTED" {
+		t.ChangesRequestedAt = tl.latestChangeRequest()
+		if !t.ChangesRequestedAt.IsZero() && tl.lastAuthorComment.After(t.ChangesRequestedAt) {
+			t.AuthorReplyAt = tl.lastAuthorComment
+		}
+	}
+
+	events := tl.allHumans
 	for len(events) > 0 && strings.EqualFold(events[len(events)-1].Author, selfLogin) {
 		events = events[:len(events)-1]
 	}
@@ -109,6 +134,7 @@ type prTimeline struct {
 	firstSelf         time.Time
 	lastSelf          time.Time
 	lastSelfOverview  time.Time
+	lastAuthorComment time.Time
 	reviewerDecisions map[string]reviewerDecision
 	allHumans         []HumanEvent
 	actionable        []HumanEvent
@@ -147,6 +173,21 @@ func (tl *prTimeline) recordDecision(login, state string, at time.Time) {
 
 func (tl prTimeline) decisionFor(login string) reviewerDecision {
 	return tl.reviewerDecisions[strings.ToLower(strings.TrimSpace(login))]
+}
+
+func (tl *prTimeline) latestChangeRequest() time.Time {
+	var latest time.Time
+	for _, decision := range tl.reviewerDecisions {
+		if decision.state != "CHANGES_REQUESTED" {
+			continue
+		}
+		// An undated request could be newer than the author's last comment.
+		if decision.at.IsZero() {
+			return time.Time{}
+		}
+		latest = later(latest, decision.at)
+	}
+	return latest
 }
 
 func (tl prTimeline) effectiveReview(pr *review.Change) (string, time.Time) {
@@ -236,11 +277,10 @@ func ClassifyWithAckInfo(pr review.Change, selfLogin string, filter *BotFilter, 
 		FailingChecks:       failing,
 		LastSelfActionAt:    lastSelf,
 	}
-	res.setLastHuman(tl.allHumans, selfLogin)
+	res.setFeedback(&tl, selfLogin)
 
 	res.Bucket, res.Reason = decideBucket(pr, approved, ackedLocally, ciFailed, ciAcked, res.LastHumanBy, len(tl.allHumans) > 0, unaddressed, failing)
-	res.CIAckedLocally = ciAcked && (res.Bucket == BucketApproved || res.Bucket == BucketAwaitingReReview)
-	res.AckedLocally = (ackedLocally && res.Bucket == BucketAwaitingReReview) || res.CIAckedLocally
+	res.finalize(ackedLocally, ciAcked)
 	return res
 }
 
@@ -253,7 +293,7 @@ func collectTimeline(pr review.Change, selfLogin string, filter *BotFilter, role
 	if pr.Platform == review.GitLab {
 		isBot = filter.IsGitLabBot
 	}
-	collectCommentEvents(&tl, pr.Comments, selfLogin, isBot)
+	collectCommentEvents(&tl, &pr, selfLogin, isBot)
 	collectReviewEvents(&tl, &pr, selfLogin, isBot, role)
 	// Inline replies count as activity, but do not answer feedback on the MR overview.
 	tl.lastSelfOverview = tl.lastSelf
@@ -287,8 +327,19 @@ func isSelfCommit(commitAuthor, selfLogin, platform string) bool {
 	return strings.EqualFold(commitAuthor, selfLogin)
 }
 
-func collectCommentEvents(tl *prTimeline, comments []review.Comment, selfLogin string, isBot func(*review.Author) bool) {
-	for _, c := range comments {
+// Only overview comments can establish a reply to a change request.
+func (tl *prTimeline) recordAuthorComment(pr *review.Change, by *review.Author, body string, at time.Time, isBot func(*review.Author) bool) {
+	if pr.ReviewDecision != "CHANGES_REQUESTED" || !isSameUser(by, pr.Author) || isBot(by) {
+		return
+	}
+	if strings.TrimSpace(body) != "" && !isBotCommandComment(body) {
+		tl.lastAuthorComment = later(tl.lastAuthorComment, at)
+	}
+}
+
+func collectCommentEvents(tl *prTimeline, pr *review.Change, selfLogin string, isBot func(*review.Author) bool) {
+	for _, c := range pr.Comments {
+		tl.recordAuthorComment(pr, c.Author, c.Body, c.CreatedAt, isBot)
 		if isSameUser(c.Author, selfLogin) {
 			tl.bumpSelf(c.CreatedAt)
 			continue
@@ -318,6 +369,9 @@ func collectReviewEvents(tl *prTimeline, pr *review.Change, selfLogin string, is
 		}
 		if !ownGitHubReview || role == RoleReviewer {
 			tl.recordDecision(r.Author.Login, r.State, r.SubmittedAt)
+		}
+		if r.State == "COMMENTED" {
+			tl.recordAuthorComment(pr, r.Author, r.Body, r.SubmittedAt, isBot)
 		}
 		if self {
 			tl.bumpSelf(r.SubmittedAt)
@@ -542,7 +596,7 @@ func decideBucket(
 			return BucketAwaitingReReview, "waiting for further review on this MR"
 		}
 		if pr.ReviewDecision == "CHANGES_REQUESTED" {
-			return BucketAwaitingReReview, fmt.Sprintf("changes addressed after @%s; awaiting re-review", lastHumanBy)
+			return BucketAwaitingReReview, "awaiting re-review of requested changes"
 		}
 		return BucketAwaitingReReview, fmt.Sprintf("replied/pushed after @%s; awaiting maintainer", lastHumanBy)
 	default:

@@ -189,6 +189,8 @@ gh prloop pack owner/repo#123 --raw                          # Force raw Markdow
 ```
 In an interactive terminal, `pack` (and `inbox --format md`) automatically renders styled headings, framed color diffs, and badges for human reading while keeping piped/redirected output (`| claude -p -`, `| pbcopy`) 100% pure canonical Markdown (pass `--raw` or `--no-color` to force raw output in a TTY).
 
+In `pack --json`, check `state` first. Use `bucket` for open items only. Merged and closed items keep their original bucket for compatibility. An author reply after a change request does not clear the review decision.
+
 #### Pack a GitLab MR
 
 ```bash

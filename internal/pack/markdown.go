@@ -9,7 +9,10 @@ import (
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
-const maxPRBodyRunes = 2500
+const (
+	maxPRBodyRunes = 2500
+	timeLayout     = "2006-01-02 15:04 UTC"
+)
 
 type Options struct {
 	Role           triage.Role
@@ -116,52 +119,32 @@ func writeHeader(b *strings.Builder, item triage.TriagedPR, role triage.Role, ki
 	if decision == "" {
 		decision = render.Fallback(pr.ReviewDecision, "NONE")
 	}
-	closedState := closedPRState(pr.State)
-	if closedState != "" {
-		fmt.Fprintf(b, "- **Status**: `%s` (review=`%s`, ci=`%s`)\n", closedState, decision, pr.CIState)
+	if terminalState := pr.TerminalState(); terminalState != "" {
+		fmt.Fprintf(b, "- **Status**: `%s` (review=`%s`, ci=`%s`)\n", terminalState, decision, pr.CIState)
 	} else {
 		fmt.Fprintf(b, "- **Status**: `%s` (mergeable=`%s`, review=`%s`, ci=`%s`)\n",
 			item.Bucket, pr.Mergeable, decision, pr.CIState)
+		if !item.ChangesRequestedAt.IsZero() {
+			fmt.Fprintf(b, "- **Changes requested**: %s\n", item.ChangesRequestedAt.UTC().Format(timeLayout))
+		}
+		if !item.AuthorReplyAt.IsZero() {
+			fmt.Fprintf(b, "- **Author reply**: %s (changes still requested)\n", item.AuthorReplyAt.UTC().Format(timeLayout))
+		}
 	}
 	if pr.PipelineURL != "" {
 		fmt.Fprintf(b, "- **Pipeline**: %s\n", pr.PipelineURL)
 	}
 	if pr.HeadSHA != "" {
 		fmt.Fprintf(b, "- **Head Commit**: `%.8s`", pr.HeadSHA)
-		if pr.Platform != review.GitLab || !pr.HeadCommitDate.IsZero() {
-			fmt.Fprintf(b, " (%s) — %s", pr.HeadCommitDate.UTC().Format("2006-01-02 15:04 UTC"), pr.HeadCommitTitle)
+		if !pr.HeadCommitDate.IsZero() {
+			fmt.Fprintf(b, " (%s)", pr.HeadCommitDate.UTC().Format(timeLayout))
+		}
+		if pr.HeadCommitTitle != "" {
+			fmt.Fprintf(b, " — %s", pr.HeadCommitTitle)
 		}
 		b.WriteByte('\n')
 	}
-	fmt.Fprintf(b, "- **Triage Summary**: %s\n\n", formatTriageSummary(item, closedState, kind))
-}
-
-func closedPRState(state string) string {
-	switch strings.ToUpper(strings.TrimSpace(state)) {
-	case "MERGED":
-		return "MERGED"
-	case "CLOSED":
-		return "CLOSED"
-	default:
-		return ""
-	}
-}
-
-func formatTriageSummary(item triage.TriagedPR, closedState, kind string) string {
-	switch closedState {
-	case "MERGED":
-		if n := len(item.UnaddressedFeedback); n > 0 {
-			return fmt.Sprintf("%s is already merged (%d post-commit human comment(s) below for reference)", kind, n)
-		}
-		return kind + " is already merged; no follow-up action required"
-	case "CLOSED":
-		if n := len(item.UnaddressedFeedback); n > 0 {
-			return fmt.Sprintf("%s is closed without merge (%d human comment(s) below for reference)", kind, n)
-		}
-		return kind + " is closed without merge; no follow-up action required"
-	default:
-		return item.Reason
-	}
+	fmt.Fprintf(b, "- **Triage Summary**: %s\n\n", item.Reason)
 }
 
 func writeDescription(b *strings.Builder, kind, body string) {
@@ -289,15 +272,19 @@ func writeFeedback(b *strings.Builder, events []triage.HumanEvent, pr *review.Ch
 	switch {
 	case role == triage.RoleReviewer:
 		b.WriteString("## Review Discussion & Human Comments (Bot Noise Filtered)\n\n")
-	case closedPRState(pr.State) != "":
+	case pr.TerminalState() != "":
 		b.WriteString("## Recent Human Comments (Bot Noise Filtered)\n\n")
 	default:
 		b.WriteString("## Unaddressed Human Feedback (Bot Noise Filtered)\n\n")
 	}
 	seen := make(map[discussionAnchor]bool)
 	for i, ev := range events {
-		fmt.Fprintf(b, "### %d. @%s (%s%s%s, %s)\n\n",
-			i+1, ev.Author, ev.Kind, formatEventLocation(ev), formatEventID(ev), ev.Time.UTC().Format("2006-01-02 15:04 UTC"))
+		var timestamp string
+		if !ev.Time.IsZero() {
+			timestamp = ", " + ev.Time.UTC().Format(timeLayout)
+		}
+		fmt.Fprintf(b, "### %d. @%s (%s%s%s%s)\n\n",
+			i+1, ev.Author, ev.Kind, formatEventLocation(ev), formatEventID(ev), timestamp)
 		if ev.URL != "" {
 			fmt.Fprintf(b, "- URL: %s\n\n", ev.URL)
 		}
@@ -427,8 +414,8 @@ func quoteFileList(files []string) string {
 }
 
 func writeNextSteps(b *strings.Builder, item triage.TriagedPR, opts Options, kind string, diff *filteredDiff) {
-	if closedState := closedPRState(item.PR.State); closedState != "" {
-		writeClosedNextSteps(b, closedState, kind, len(item.UnaddressedFeedback))
+	if terminalState := item.PR.TerminalState(); terminalState != "" {
+		writeTerminalNextSteps(b, terminalState, kind, len(opts.Feedback(&item)) > 0)
 		return
 	}
 	if opts.Role == triage.RoleReviewer {
@@ -454,9 +441,9 @@ func writeNextSteps(b *strings.Builder, item triage.TriagedPR, opts Options, kin
 			b.WriteString("- Check the change request on the MR for details before editing.\n")
 			return
 		}
-		b.WriteString("1. Address every unaddressed human feedback item above with minimal, well-scoped edits.\n")
-		b.WriteString("2. Add or update regression tests covering the reviewer's edge case(s) and run the relevant test suite.\n")
-		b.WriteString("3. Push the commit(s) and post a concise reply referencing the commit SHA and verification command.\n")
+		b.WriteString("1. Review the feedback above and decide whether it calls for a code change, a reply, or no action.\n")
+		b.WriteString("2. If changes are needed, make focused edits and run the relevant tests. Add regression coverage where needed.\n")
+		b.WriteString("3. Confirm with the user before pushing commits or posting a reply.\n")
 	case triage.BucketConflicting:
 		fmt.Fprintf(b, "1. Rebase `%s` onto latest upstream `%s` without dropping upstream changes.\n", pr.HeadRef, pr.BaseRef)
 		b.WriteString("2. Verify whether upstream already ported the fix; if so, close politely instead of force-pushing.\n")
@@ -476,6 +463,10 @@ func writeNextSteps(b *strings.Builder, item triage.TriagedPR, opts Options, kin
 		}
 		b.WriteString("2. If it is a PR regression, fix and verify locally; if it is a transient external flake, note or re-trigger CI.\n")
 	default:
+		if item.EffectiveReview == "CHANGES_REQUESTED" {
+			b.WriteString("- Changes are still requested. Check the latest review before deciding what remains to do.\n")
+			return
+		}
 		b.WriteString("- No immediate blocking action detected; monitor for maintainer review or merge.\n")
 	}
 }
@@ -503,14 +494,14 @@ func writeReviewerChecklist(b *strings.Builder, kind string, diff *filteredDiff,
 	fmt.Fprintf(b, "4. Group findings by severity (`blocking`, `suggestion`, `nit`) with exact `file:line` references; confirm with the user before posting any %s review.\n", platform)
 }
 
-func writeClosedNextSteps(b *strings.Builder, closedState, kind string, commentCount int) {
+func writeTerminalNextSteps(b *strings.Builder, terminalState, kind string, hasFeedback bool) {
 	b.WriteString("## Recommended Next Steps\n\n")
-	if closedState == "MERGED" {
-		fmt.Fprintf(b, "- This %s is already merged; no further commits, pushes, or reviews are needed.\n", kind)
-		if commentCount > 0 {
-			fmt.Fprintf(b, "- Review any post-merge maintainer note(s) above for future %ss.\n", kind)
-		}
-		return
+	if terminalState == "MERGED" {
+		fmt.Fprintf(b, "- This %s is already merged. No further commits, pushes, or reviews are needed.\n", kind)
+	} else {
+		fmt.Fprintf(b, "- This %s is closed. Confirm whether a follow-up %s is needed before preparing changes.\n", kind, kind)
 	}
-	fmt.Fprintf(b, "- This %s is closed; confirm whether a follow-up %s is needed before pushing commits or posting a review.\n", kind, kind)
+	if hasFeedback {
+		b.WriteString("- The discussion above is for reference.\n")
+	}
 }

@@ -234,7 +234,7 @@ func (b Bundle) bucketHeading(role triage.Role, bucket triage.Bucket) (title, su
 		case triage.BucketApproved:
 			return "已审批", "随时可合并"
 		case triage.BucketAwaitingReReview:
-			return "等待复审", "已回复或已推送更新"
+			return "等待复审", "等待评审方进一步反馈"
 		default:
 			return "等待评审", "状态干净，静候维护者评审"
 		}
@@ -251,7 +251,7 @@ func (b Bundle) bucketHeading(role triage.Role, bucket triage.Bucket) (title, su
 	case triage.BucketApproved:
 		return "APPROVED", "ready to merge"
 	case triage.BucketAwaitingReReview:
-		return "AWAITING_RE_REVIEW", "already replied or pushed"
+		return "AWAITING_RE_REVIEW", "waiting for further review"
 	default:
 		return "WAITING_REVIEW", "clean queue"
 	}

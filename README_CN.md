@@ -189,6 +189,8 @@ gh prloop pack owner/repo#123 --raw                          # 在交互式终�
 ```
 在交互式终端（TTY）直接运行时，`pack` 与 `inbox --format md` 会自动以终端友好样式美化标题、彩色 diff 边框与状态徽章；一旦通过管道（`| claude -p -`、`| pbcopy`）或重定向文件，以及传入 `--raw` / `--no-color` / `NO_COLOR=1`，会自动回退为 100% 原始纯 Markdown。
 
+读取 `pack --json` 时先看 `state`，只有开放的改动才用 `bucket` 判断待办。已合并或已关闭的改动保留原有分类以兼容旧脚本。作者回复修改要求后，正式评审状态仍需评审人更新。
+
 #### 打包 GitLab MR
 
 ```bash

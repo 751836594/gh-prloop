@@ -47,7 +47,7 @@ func TestRenderMarkdown(t *testing.T) {
 	for _, want := range []string{
 		"# PR Follow-up Context: samanhappy/mcphub#1913",
 		"src/services/oauthClientRegistration.ts:206",
-		"id=`5000322897`",
+		"id=`5000322897`, 2026-12-21 01:50 UTC",
 		"- URL: https://github.com/samanhappy/mcphub/pull/1913#discussion_r5000322897",
 		"@samanhappy",
 		"[P2] A valid token68 can start with /.",
@@ -124,7 +124,74 @@ func TestRenderMarkdown(t *testing.T) {
 		if !strings.Contains(out, "review=`APPROVED`") {
 			t.Fatalf("expected effective APPROVED review in pack header:\n%s", out)
 		}
+		if !strings.Contains(out, "this PR is ALREADY APPROVED") || !strings.Contains(out, "it may dismiss existing approvals") {
+			t.Fatalf("expected guidance to preserve existing PR approvals:\n%s", out)
+		}
 	})
+}
+
+func TestRenderMarkdownChangeRequest(t *testing.T) {
+	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	pr := review.Change{
+		Repo: "o/r", Number: 42, State: "OPEN", Author: "alice", ReviewDecision: "CHANGES_REQUESTED",
+		Reviews:  []review.Review{{Author: &review.Author{Login: "dev"}, State: "CHANGES_REQUESTED", SubmittedAt: at}},
+		Comments: []review.Comment{{Author: &review.Author{Login: "alice"}, Body: "Updated.", CreatedAt: at.Add(time.Hour)}},
+	}
+	for _, ci := range []string{"SUCCESS", "FAILURE"} {
+		pr.CIState = ci
+		out := RenderMarkdown(triage.Classify(pr, "alice", nil), Options{})
+		for _, want := range []string{
+			"review=`CHANGES_REQUESTED`, ci=`" + ci + "`",
+			"**Changes requested**: 2026-12-20 10:00 UTC",
+			"**Author reply**: 2026-12-20 11:00 UTC (changes still requested)",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("missing %q in %s", want, out)
+			}
+		}
+		if strings.Contains(out, "No immediate blocking action") {
+			t.Errorf("pending change request described as unblocked: %s", out)
+		}
+	}
+}
+
+func TestRenderMarkdownOpenStatusComment(t *testing.T) {
+	const statusUpdate = "Looks good. Waiting for the merge window."
+	item := triage.TriagedPR{
+		PR:     review.Change{Platform: review.GitLab, Repo: "o/r", Number: 3, State: "OPEN"},
+		Bucket: triage.BucketActionRequired,
+		Reason: "new comment from @alice",
+		UnaddressedFeedback: []triage.HumanEvent{
+			{Author: "alice", Kind: "comment", Body: statusUpdate},
+		},
+	}
+	out := RenderMarkdown(item, Options{})
+	for _, want := range []string{
+		"## Unaddressed Human Feedback (Bot Noise Filtered)",
+		statusUpdate,
+		"decide whether it calls for a code change, a reply, or no action",
+		"If changes are needed, make focused edits",
+		"Confirm with the user before pushing commits or posting a reply",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("open MR pack missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Address every unaddressed") || strings.Contains(out, "Push the commit(s)") {
+		t.Errorf("a status update should not trigger unconditional edits or pushes:\n%s", out)
+	}
+}
+
+func TestRenderMarkdownGitLabApprovedCIFail(t *testing.T) {
+	item := triage.TriagedPR{
+		PR:     review.Change{Platform: review.GitLab, Repo: "o/r", Number: 4, State: "OPEN", CIState: "FAILURE"},
+		Bucket: triage.BucketApprovedCIFail,
+	}
+	out := RenderMarkdown(item, Options{})
+	if !strings.Contains(out, "Inspect the failed jobs in the GitLab pipeline for the current commit.") ||
+		!strings.Contains(out, "This MR is already approved. Check whether the failure is transient before pushing changes.") {
+		t.Fatalf("expected CI guidance to preserve existing MR approvals:\n%s", out)
+	}
 }
 
 func TestRenderMarkdownWarnings(t *testing.T) {
@@ -365,45 +432,67 @@ func TestRenderMarkdownGitLabReviewerDiffChecklist(t *testing.T) {
 	}
 }
 
-func TestRenderMarkdownMergedAndClosedPR(t *testing.T) {
-	merged := RenderMarkdown(triage.TriagedPR{
-		PR: github.PullRequest{
-			Repo:      "wader/fq",
-			Number:    1494,
-			State:     "MERGED",
-			Title:     "pcapng: fix section length",
-			Mergeable: "UNKNOWN",
-			CIState:   "SUCCESS",
-		},
-		Bucket: triage.BucketActionRequired,
-		Reason: "new comment from @wader",
-		UnaddressedFeedback: []triage.HumanEvent{
-			{Author: "wader", Kind: "comment", Body: "Thanks! for future PRs include repro notes."},
-		},
-	}, Options{})
+func TestRenderMarkdownMergedPR(t *testing.T) {
+	item := triage.Classify(github.PullRequest{
+		Repo: "wader/fq", Number: 1494, State: " merged ", Author: "alice", CIState: "SUCCESS",
+		Comments: []review.Comment{{
+			Author: &review.Author{Login: "wader"}, CreatedAt: time.Unix(1000, 0),
+			Body: "Thanks! for future PRs include repro notes.",
+		}},
+	}, "alice", nil)
+	merged := RenderMarkdown(item, Options{})
 	for _, want := range []string{
 		"- **Status**: `MERGED` (review=`NONE`, ci=`SUCCESS`)",
-		"PR is already merged (1 post-commit human comment(s) below for reference)",
+		"- **Triage Summary**: " + item.Reason,
 		"## Recent Human Comments (Bot Noise Filtered)",
-		"This PR is already merged; no further commits, pushes, or reviews are needed.",
-		"Review any post-merge maintainer note(s) above for future PRs.",
+		"Thanks! for future PRs include repro notes.",
+		"This PR is already merged. No further commits, pushes, or reviews are needed.",
+		"The discussion above is for reference.",
 	} {
 		if !strings.Contains(merged, want) {
-			t.Fatalf("merged pack missing %q:\n%s", want, merged)
+			t.Errorf("merged pack missing %q:\n%s", want, merged)
 		}
 	}
-	for _, unwanted := range []string{"ACTION_REQUIRED", "mergeable=", "Unaddressed Human Feedback", "Push the commit(s)"} {
+	for _, unwanted := range []string{
+		"ACTION_REQUIRED", "mergeable=", "Unaddressed Human Feedback", "Recommended Next Steps\n\n1.",
+		"post-merge", "post-commit", "0001-01-01",
+	} {
 		if strings.Contains(merged, unwanted) {
-			t.Fatalf("merged pack should not contain %q:\n%s", unwanted, merged)
+			t.Errorf("merged pack should not contain %q:\n%s", unwanted, merged)
+		}
+	}
+}
+
+func TestRenderMarkdownClosedMRDiscussion(t *testing.T) {
+	item := triage.ClassifyReviewer(review.Change{
+		Platform: review.GitLab, Repo: "o/r", Number: 5, State: "closed", CIState: "FAILURE",
+	}, "dev", nil)
+	opts := Options{
+		Role:       triage.RoleReviewer,
+		Discussion: []triage.HumanEvent{{Author: "alice", Kind: "thread", Body: "Superseded by !6."}},
+	}
+	closed := RenderMarkdown(item, opts)
+	for _, want := range []string{
+		"# MR Review Context: o/r!5",
+		"- **Status**: `CLOSED` (review=`NONE`, ci=`FAILURE`)",
+		"- **Triage Summary**: " + item.Reason,
+		"## Review Discussion & Human Comments (Bot Noise Filtered)",
+		"Superseded by !6.",
+		"This MR is closed. Confirm whether a follow-up MR is needed",
+		"The discussion above is for reference.",
+	} {
+		if !strings.Contains(closed, want) {
+			t.Errorf("closed MR pack missing %q:\n%s", want, closed)
+		}
+	}
+	for _, unwanted := range []string{"CI_FAILED", "Review Checklist", "Inspect the failed jobs", "0001-01-01"} {
+		if strings.Contains(closed, unwanted) {
+			t.Errorf("closed MR pack should not contain %q:\n%s", unwanted, closed)
 		}
 	}
 
-	closed := RenderMarkdown(triage.TriagedPR{
-		PR:     github.PullRequest{Repo: "o/r", Number: 5, State: "CLOSED", Title: "wip", Mergeable: "UNKNOWN", CIState: "FAILURE"},
-		Bucket: triage.BucketCIFailed,
-		Reason: "1 CI check(s) failing",
-	}, Options{Role: triage.RoleReviewer})
-	if !strings.Contains(closed, "- **Status**: `CLOSED`") || !strings.Contains(closed, "This PR is closed; confirm whether a follow-up PR is needed") {
-		t.Fatalf("unexpected closed PR pack output:\n%s", closed)
+	opts.Discussion = nil
+	if out := RenderMarkdown(item, opts); strings.Contains(out, "discussion above") || strings.Contains(out, "Human Comments") {
+		t.Errorf("closed MR pack should only refer to discussion when it is shown:\n%s", out)
 	}
 }

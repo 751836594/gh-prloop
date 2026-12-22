@@ -151,6 +151,16 @@ type Change struct {
 	ReviewThreads    []Thread      `json:"reviewThreads,omitempty"`
 }
 
+// TerminalState returns the final lifecycle state, or "" for an open or unknown change.
+func (c *Change) TerminalState() string {
+	switch state := strings.ToUpper(strings.TrimSpace(c.State)); state {
+	case "MERGED", "CLOSED":
+		return state
+	default:
+		return ""
+	}
+}
+
 // NumberRef is the project-local identifier used in grouped inbox rows.
 func (c *Change) NumberRef() string {
 	prefix := "#"

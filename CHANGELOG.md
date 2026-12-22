@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Pack now reports merged and closed PRs and MRs consistently in JSON and Markdown. The original `bucket` stays available for compatibility.
+- Pack distinguishes author replies from new commits and local acknowledgments while a change request remains open.
+
 ## [0.10.0] - 2026-12-22
 
 ### Added

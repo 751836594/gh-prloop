@@ -120,15 +120,14 @@ func (tl prTimeline) classifyReviewer(pr review.Change, reviewerLogin string, ac
 		FailingChecks:       failing,
 		LastSelfActionAt:    tl.lastSelf,
 	}
-	res.setLastHuman(tl.allHumans, reviewerLogin)
+	res.setFeedback(&tl, reviewerLogin)
 
 	// GitLab can retain an approval after a push.
 	if pr.Platform == review.GitLab && (authorUpdated || len(unaddressed) > 0) {
 		selfApproved = false
 	}
 	res.Bucket, res.Reason = decideReviewerBucket(pr, selfApproved, hasReviewed, ackedLocally, authorUpdated, ciFailed, ciAcked, unaddressed, failing)
-	res.CIAckedLocally = ciAcked && (res.Bucket == BucketApproved || res.Bucket == BucketAwaitingReReview)
-	res.AckedLocally = (ackedLocally && res.Bucket == BucketAwaitingReReview) || res.CIAckedLocally
+	res.finalize(ackedLocally, ciAcked)
 	return res
 }
 

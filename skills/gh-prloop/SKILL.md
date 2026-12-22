@@ -103,6 +103,8 @@ The GitLab CI section includes pipeline status and a link when available and dia
 
 ### Step B — Act by Triage Bucket
 
+Check `state` before acting on a `pack --json` bucket. For `MERGED` or `CLOSED`, treat comments as context and skip open-item instructions. An author reply alone does not clear `CHANGES_REQUESTED`.
+
 #### GitHub PRs
 
 1. **`ACTION_REQUIRED` (unaddressed human feedback)**

@@ -382,6 +382,18 @@ func TestLocalizedReasons(t *testing.T) {
 	zh := For(LangZH)
 	en := For(LangEN)
 
+	closed := triage.TriagedPR{PR: github.PullRequest{State: "CLOSED"}, Bucket: triage.BucketCIFailed, FailingChecks: []string{"test"}}
+	if got := en.FormatTriageReason(closed); got != "CLOSED" {
+		t.Errorf("closed PR reason = %q", got)
+	}
+	if got := zh.FormatTriageReasonForRole(triage.RoleReviewer, closed); got != "已关闭 (CLOSED)" {
+		t.Errorf("closed PR reviewer reason = %q", got)
+	}
+	pending := triage.TriagedPR{PR: github.PullRequest{ReviewDecision: "CHANGES_REQUESTED"}, Bucket: triage.BucketAwaitingReReview}
+	if got := zh.FormatTriageReason(pending); got != "修改要求仍有效，等待复审" {
+		t.Errorf("pending request reason = %q", got)
+	}
+
 	cases := []triage.TriagedPR{
 		{
 			Bucket:              triage.BucketActionRequired,

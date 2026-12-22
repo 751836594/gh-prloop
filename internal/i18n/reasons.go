@@ -15,6 +15,9 @@ func (b Bundle) FormatTriageReason(item triage.TriagedPR) string {
 
 // FormatTriageReasonForRole renders a human-friendly reason for author or reviewer mode.
 func (b Bundle) FormatTriageReasonForRole(role triage.Role, item triage.TriagedPR) string {
+	if state := item.PR.TerminalState(); state != "" {
+		return b.PRStateLabel(state)
+	}
 	if !b.IsZH() {
 		if b.GitLab {
 			return item.Reason
@@ -188,7 +191,7 @@ func formatZHAwaitingReason(item triage.TriagedPR) string {
 		return fmt.Sprintf("已在 @%s 之后本地确认，等待新动态", item.LastHumanBy)
 	}
 	if item.PR.ReviewDecision == "CHANGES_REQUESTED" {
-		return fmt.Sprintf("已回应 @%s 的修改要求，等待复审", item.LastHumanBy)
+		return "修改要求仍有效，等待复审"
 	}
 	if item.LastHumanBy != "" {
 		return fmt.Sprintf("已在 @%s 之后回复或推送，等待维护者", item.LastHumanBy)
