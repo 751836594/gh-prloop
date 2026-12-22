@@ -38,6 +38,8 @@ type mergeRequest struct {
 	WebURL, State      string
 	Draft              bool
 	UpdatedAt          time.Time
+	MergedAt, ClosedAt *time.Time
+	MergeUser          user
 	Author             user
 	TargetProject      struct {
 		FullPath  string
@@ -56,16 +58,19 @@ type mergeRequest struct {
 	Notes               connection[note]
 	Activity            activityPage
 	DiffStats           []review.ChangedFile
-	Commits             struct {
-		Nodes []struct {
-			SHA, Title    string
-			CommittedDate time.Time
-			Author        user
-		}
-	}
+	Commits             connection[commit]
 }
 
-type pipeline struct{ SHA, Status, Path string }
+type commit struct {
+	SHA, Title, WebURL string
+	CommittedDate      time.Time
+	Author             user
+}
+
+type pipeline struct {
+	SHA, Status, Path string
+	Jobs              connection[pipelineJob]
+}
 
 type activityPage struct {
 	Nodes []struct {
@@ -102,6 +107,7 @@ func (mr *mergeRequest) toChange() (review.Change, error) {
 		Title: mr.Title, Body: mr.Description, URL: mr.WebURL, Author: mr.Author.Username,
 		BaseRef: mr.TargetBranch, HeadRef: mr.SourceBranch, HeadRepo: mr.SourceProject.FullPath,
 		HeadSHA: mr.DiffHeadSHA, IsDraft: mr.Draft, UpdatedAt: mr.UpdatedAt,
+		MergedAt: mr.MergedAt, ClosedAt: mr.ClosedAt, MergedBy: mr.MergeUser.Username,
 		FileStats: mr.DiffStats, ChangedFiles: mr.changedFiles(), CIState: mr.ciState(), Mergeable: "UNKNOWN",
 	}
 	if pr.State == "OPENED" {
@@ -118,6 +124,15 @@ func (mr *mergeRequest) toChange() (review.Change, error) {
 		pr.HeadCommitDate = head.CommittedDate
 		pr.HeadCommitTitle = head.Title
 		pr.HeadCommitAuthor = head.Author.Username
+	}
+	if pr.CIState == "FAILURE" {
+		jobs := mr.HeadPipeline.Jobs
+		pr.ChecksTruncated = jobs.PageInfo.HasNextPage
+		for _, job := range jobs.Nodes {
+			if !job.AllowFailure {
+				pr.Checks = append(pr.Checks, review.Check{Name: job.Name, Conclusion: "FAILURE"})
+			}
+		}
 	}
 	mr.applyReviews(&pr)
 	if err := mr.applyNotes(&pr); err != nil {

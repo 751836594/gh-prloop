@@ -31,15 +31,36 @@ const (
   nodes { createdAt author { username } systemNoteMetadata { action } }
   pageInfo { hasPreviousPage startCursor }
 }`
-	mrFields = `
+	mrStatusFields = `
   id iid title webUrl state draft updatedAt author { username }
-  sourceProject { fullPath } sourceBranch targetBranch
-  diffHeadSha commits(first: 1) { nodes { sha title committedDate author { username } } }
-  conflicts detailedMergeStatus
+  diffHeadSha conflicts detailedMergeStatus
   approved approvedBy(first: 20) ` + approverFields + `
-  reviewers(first: 20) ` + reviewerFields + `
+  reviewers(first: 20) ` + reviewerFields
+	discussionFields = `
   notes(filter: ONLY_COMMENTS, first: 50) ` + noteFields + `
   activity: notes(filter: ONLY_ACTIVITY, last: 50) ` + activityFields
+	mrFields = mrStatusFields + `
+  sourceProject { fullPath } sourceBranch targetBranch
+  commits(first: 1) { nodes { sha title committedDate author { username } } }
+  ` + discussionFields
+
+	statusDates  = "mergedAt closedAt mergeUser { username }"
+	statusFields = mrStatusFields + `
+  targetProject { fullPath }
+  headPipeline {
+    sha status
+    jobs(statuses: [FAILED], retried: false, first: 20) {
+      nodes { name allow_failure: allowFailure }
+      pageInfo { hasNextPage }
+    }
+  }
+  ` + statusDates
+	timelineFields = statusFields + discussionFields + `
+  commits(first: 5) {
+    nodes { sha webUrl committedDate author { username } }
+    pageInfo { hasNextPage }
+  }
+`
 
 	detailQuery = `query MergeRequest($project: ID!, $iid: String!) {
   currentUser { username }
@@ -227,26 +248,72 @@ func (c *Client) MergeRequestState(ctx context.Context, ref MRRef) (string, erro
 
 // GetMergeRequest loads a single MR including the description and file statistics.
 func (c *Client) GetMergeRequest(ctx context.Context, ref MRRef) (string, review.Change, error) {
+	viewer, mr, err := c.fetchMR(ctx, ref, detailQuery)
+	if err != nil {
+		return "", review.Change{}, err
+	}
+	change, err := c.change(ctx, mr)
+	if p := mr.HeadPipeline; p != nil && p.SHA != "" && p.SHA == change.HeadSHA && validPipelinePath(p.Path) {
+		change.PipelineURL = c.baseURL + p.Path
+	}
+	return viewer, change, err
+}
+
+// GetMergeRequestStatus follows discussion pages only when a timeline is requested.
+func (c *Client) GetMergeRequestStatus(ctx context.Context, ref MRRef, timeline bool) (string, review.Change, error) {
+	fields := statusFields
+	if timeline {
+		fields = timelineFields
+	}
+	query := `query MergeRequestStatus($project: ID!, $iid: String!) {
+  currentUser { username }
+  project(fullPath: $project) { mergeRequest(iid: $iid) { ` + fields + ` } }
+}`
+	viewer, mr, err := c.fetchMR(ctx, ref, query)
+	if errors.Is(err, errUnsupportedStatusDates) {
+		viewer, mr, err = c.fetchMR(ctx, ref, strings.Replace(query, statusDates, "", 1))
+	}
+	if err != nil {
+		return "", review.Change{}, err
+	}
+	if !timeline {
+		pr, err := mr.toChange()
+		pr.HistoryTruncated = mr.ApprovedBy.PageInfo.HasNextPage || mr.Reviewers.PageInfo.HasNextPage
+		return viewer, pr, err
+	}
+	pr, err := c.change(ctx, mr)
+	if err != nil {
+		return "", review.Change{}, err
+	}
+	pr.HistoryTruncated = mr.Commits.PageInfo.HasNextPage || mr.Activity.PageInfo.HasPreviousPage
+	for _, commit := range mr.Commits.Nodes {
+		pr.RecentCommits = append(pr.RecentCommits, review.Commit{
+			SHA: commit.SHA, URL: commit.WebURL, CommittedDate: commit.CommittedDate, AuthorLogin: commit.Author.Username,
+		})
+	}
+	return viewer, pr, nil
+}
+
+func (c *Client) fetchMR(ctx context.Context, ref MRRef, query string) (string, *mergeRequest, error) {
 	var data struct {
 		CurrentUser user
 		Project     struct{ MergeRequest *mergeRequest }
 	}
 	vars := map[string]any{"project": ref.Project, "iid": strconv.Itoa(ref.IID)}
-	if err := c.query(ctx, detailQuery, vars, &data); err != nil {
-		return "", review.Change{}, err
+	if err := c.query(ctx, query, vars, &data); err != nil {
+		return "", nil, err
 	}
 	if data.CurrentUser.Username == "" {
-		return "", review.Change{}, errors.New("cannot identify the current GitLab user")
-	}
-	if data.Project.MergeRequest == nil {
-		return "", review.Change{}, fmt.Errorf("merge request %s not found or inaccessible", ref)
+		return "", nil, errors.New("cannot identify the current GitLab user")
 	}
 	mr := data.Project.MergeRequest
-	change, err := c.change(ctx, mr)
-	if p := mr.HeadPipeline; p != nil && p.SHA != "" && p.SHA == change.HeadSHA && validPipelinePath(p.Path) {
-		change.PipelineURL = c.baseURL + p.Path
+	if mr == nil {
+		return "", nil, fmt.Errorf("merge request %s not found or inaccessible", ref)
 	}
-	return data.CurrentUser.Username, change, err
+	if mr.TargetProject.FullPath == "" || mr.IID == 0 {
+		return "", nil, errors.New("missing GitLab merge request identity")
+	}
+	return data.CurrentUser.Username, mr, nil
 }
 
 // CIChangedFiles checks the inbox commit and returns nil if REST diffs are needed.

@@ -452,3 +452,87 @@ func TestCIChangedFilesChecksHead(t *testing.T) {
 		})
 	}
 }
+
+func TestMergeRequestStatusLightweight(t *testing.T) {
+	c := graphClient(t, 1, func(req graphQLRequest) string {
+		for _, field := range []string{"notes(", "description", "diffStats", "commits(", "activity:", "trace"} {
+			if strings.Contains(req.Query, field) {
+				t.Errorf("lightweight status requested %s", field)
+			}
+		}
+		if req.Variables["project"] != "Group/Sub/p" || req.Variables["iid"] != "7" {
+			t.Errorf("wrong lookup: %v", req.Variables)
+		}
+		return `{"data":{"currentUser":{"username":"me"},"project":{"mergeRequest":{
+			"iid":"7","targetProject":{"fullPath":"Group/Sub/p"},"state":"merged","approved":true,
+			"mergedAt":"2026-01-01T04:00:00Z","mergeUser":{"username":"dev"},
+			"diffHeadSha":"abc","headPipeline":{"sha":"other","status":"SUCCESS"},
+			"approvedBy":{"nodes":[{"username":"alice"}],"pageInfo":{"hasNextPage":true}},
+			"reviewers":{"pageInfo":{"hasNextPage":true}}
+		}}}}`
+	})
+	viewer, mr, err := c.GetMergeRequestStatus(context.Background(), MRRef{Project: "Group/Sub/p", IID: 7}, false)
+	if err != nil || viewer != "me" || mr.Ref() != "Group/Sub/p!7" || mr.State != "MERGED" || mr.MergedBy != "dev" || mr.MergedAt == nil {
+		t.Fatalf("viewer=%q mr=%+v err=%v", viewer, mr, err)
+	}
+	if mr.ReviewDecision != "APPROVED" || mr.CIState != "UNKNOWN" || !mr.HistoryTruncated {
+		t.Fatalf("incorrect approval, CI or truncation: %+v", mr)
+	}
+}
+
+func TestMergeRequestStatusTimeline(t *testing.T) {
+	c := graphClient(t, 2, func(req graphQLRequest) string {
+		if strings.Contains(req.Query, "query More") {
+			return `{"data":{"mergeRequest":{"page":{"nodes":[{"id":"gid://gitlab/Note/1","body":"Following up","author":{"username":"alice"}}]}}}}`
+		}
+		if !strings.Contains(req.Query, "ONLY_ACTIVITY") || strings.Contains(req.Query, "diffStats") {
+			t.Errorf("unexpected timeline query: %s", req.Query)
+		}
+		return `{"data":{"currentUser":{"username":"me"},"project":{"mergeRequest":{
+			"id":"x","iid":"1","targetProject":{"fullPath":"org/p"},"state":"opened","approved":true,
+			"approvedBy":{"nodes":[{"username":"me"}]},"diffHeadSha":"abc",
+			"activity":{"nodes":[{"author":{"username":"me"},"createdAt":"2026-01-01T10:00:00Z","systemNoteMetadata":{"action":"approved"}}]},
+			"notes":{"pageInfo":{"hasNextPage":true,"endCursor":"next"}},
+			"commits":{"nodes":[{"sha":"abc","committedDate":"2026-01-01T11:00:00Z","author":{"username":"alice"}}],"pageInfo":{"hasNextPage":true}}
+		}}}}`
+	})
+	_, mr, err := c.GetMergeRequestStatus(context.Background(), MRRef{Project: "org/p", IID: 1}, true)
+	if err != nil || mr.State != "OPEN" || !mr.HistoryTruncated || len(mr.RecentCommits) != 1 || mr.RecentCommits[0].SHA != "abc" {
+		t.Fatalf("unexpected commit history: %+v err=%v", mr, err)
+	}
+	if len(mr.Comments) != 1 || len(mr.Reviews) != 1 || mr.Reviews[0].SubmittedAt.Hour() != 10 {
+		t.Fatalf("missing reviews or comments: %+v", mr)
+	}
+}
+
+func TestStatusOlderGitLabOmitsUnsupportedDates(t *testing.T) {
+	c := graphClient(t, 2, func(req graphQLRequest) string {
+		if strings.Contains(req.Query, "mergedAt") {
+			return `{"errors":[{"extensions":{"code":"undefinedField","fieldName":"mergedAt"}}]}`
+		}
+		if !strings.Contains(req.Query, "retried: false") {
+			t.Error("retried jobs should be excluded")
+		}
+		return `{"data":{"currentUser":{"username":"me"},"project":{"mergeRequest":{
+		  "iid":"1","targetProject":{"fullPath":"org/p"},"state":"merged","updatedAt":"2026-01-01T10:00:00Z",
+		  "diffHeadSha":"abc","headPipeline":{"sha":"abc","status":"FAILED","jobs":{
+		    "nodes":[{"name":"test"},{"name":"optional","allow_failure":true}],"pageInfo":{"hasNextPage":true}}}
+		}}}}`
+	})
+	_, mr, err := c.GetMergeRequestStatus(context.Background(), MRRef{Project: "org/p", IID: 1}, false)
+	if err != nil || mr.State != "MERGED" || mr.MergedAt != nil || mr.UpdatedAt.IsZero() {
+		t.Fatalf("fallback: %+v, error=%v", mr, err)
+	}
+	if !mr.ChecksTruncated || len(mr.Checks) != 1 || mr.Checks[0].Name != "test" {
+		t.Fatalf("wrong job selection: %+v", mr.Checks)
+	}
+}
+
+func TestStatusPermissionErrorDoesNotRetry(t *testing.T) {
+	c := graphClient(t, 1, func(graphQLRequest) string {
+		return `{"errors":[{"message":"denied","extensions":{"code":"forbidden"}}]}`
+	})
+	if _, _, err := c.GetMergeRequestStatus(context.Background(), MRRef{Project: "org/p", IID: 1}, true); err == nil {
+		t.Fatal("expected a permission error")
+	}
+}

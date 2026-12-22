@@ -1,6 +1,6 @@
 ---
 name: gh-prloop
-description: Triage authored or review-requested GitHub pull requests and GitLab merge requests with gh-prloop. Pack review context, diagnose CI failures (including APPROVED_CI_FAIL), acknowledge feedback and known flakes locally, watch queue changes, and report contributor stats.
+description: Triage authored or review-requested GitHub pull requests and GitLab merge requests with gh-prloop. Check merge status and review progress, pack review context, diagnose CI failures (including APPROVED_CI_FAIL), acknowledge feedback and known flakes locally, watch queue changes, and report contributor stats.
 ---
 
 # `gh-prloop` — GitHub PR and GitLab MR Follow-up
@@ -30,6 +30,15 @@ go install github.com/751836594/gh-prloop@latest
 GitHub authentication uses `GH_TOKEN`, `GITHUB_TOKEN`, or the active `gh auth token` session. Never print or log token values.
 
 ## 2. Core Post-PR Playbook
+
+### Check one change (`status`)
+
+```bash
+gh prloop status owner/repo#123 --json
+gh prloop status 'group/project!42' --timeline --json
+```
+
+Use a reference or URL, or omit it for the current branch. Read `items[0].state` first. For a merge or closure question, report the state and available timestamp and stop. A failed branch lookup proves nothing about merging. Use `--timeline` for review history, including the author-side bucket on open changes. Check `warnings` and excerpt truncation before drawing conclusions. An author comment or commit alone cannot establish resolution or approval. Fall back to `pack` for full context or on older installations without `status`.
 
 ### Step A — Triage Open PRs and MRs (`inbox`)
 

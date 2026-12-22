@@ -67,6 +67,8 @@ type Check struct {
 }
 
 type Commit struct {
+	SHA           string    `json:"-"`
+	URL           string    `json:"-"`
 	CommittedDate time.Time `json:"committedDate"`
 	AuthorLogin   string    `json:"authorLogin,omitempty"`
 }
@@ -120,6 +122,13 @@ func AggregateRepoStats(observations []RepoStatCount) []RepoStatCount {
 
 // Change describes a proposed code change and its review history.
 type Change struct {
+	// Status metadata stays out of existing JSON and cached changes.
+	MergedAt         *time.Time `json:"-"`
+	ClosedAt         *time.Time `json:"-"`
+	MergedBy         string     `json:"-"`
+	HistoryTruncated bool       `json:"-"`
+	ChecksTruncated  bool       `json:"-"`
+
 	Platform         string        `json:"-"`
 	Repo             string        `json:"repo"`
 	RepoStars        int           `json:"repoStars"`

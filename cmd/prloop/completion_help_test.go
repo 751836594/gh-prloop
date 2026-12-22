@@ -14,7 +14,7 @@ import (
 
 func TestBilingualSubcommandHelpAndRouting(t *testing.T) {
 	h := newTestHarness(&fakeService{viewer: "me"}, nil)
-	commands := []string{"inbox", "ci", "pack", "ack", "watch", "stats", "doctor", "init", "completion"}
+	commands := []string{"inbox", "status", "ci", "pack", "ack", "watch", "stats", "doctor", "init", "completion"}
 
 	for _, cmd := range commands {
 		// Default EN help writes to stdout with Usage / Flags / Examples.
@@ -220,6 +220,7 @@ printf '%s\n' "${COMPREPLY[@]}"
 	}{
 		{[]string{"gh-prloop", "inbox", "--platform", "="}, "github gitlab auto"},
 		{[]string{"gh", "prloop", "inbox", "--platform", "=", "gitl"}, "gitlab"},
+		{[]string{"gh-prloop", "status", "--platform", ""}, "github gitlab auto"},
 		{[]string{"gh-prloop", "pack", "--platform", ""}, "github gitlab auto"},
 		{[]string{"gh", "prloop", "pack", "--platform", "gitl"}, "gitlab"},
 		{[]string{"gh", "prloop", "pack", "--platform", "=", "gitl"}, "gitlab"},
@@ -255,7 +256,7 @@ CURRENT=6
 _gh_prloop
 `
 	dir := t.TempDir()
-	for _, command := range []string{"inbox", "ci", "pack", "ack", "watch", "stats", "doctor", "init"} {
+	for _, command := range []string{"inbox", "status", "ci", "pack", "ack", "watch", "stats", "doctor", "init"} {
 		cmd := exec.CommandContext(context.Background(), path, "-f", "-c", script, "zsh", command)
 		cmd.Env = []string{"PATH=" + dir}
 		out, err := cmd.CombinedOutput()
@@ -284,7 +285,7 @@ func TestFishPlatformCompletion(t *testing.T) {
 	script := "set -g fish_complete_path \"$argv[1]\"\n" + generateFishCompletion()
 	script += `
 complete -C "gh existing-com"
-for subcmd in inbox ci pack ack watch stats doctor init
+for subcmd in inbox status ci pack ack watch stats doctor init
     complete -C "gh prloop $subcmd --platform gitl"
     complete -C "gh-prloop $subcmd --platform=aut"
 end
@@ -297,7 +298,7 @@ end
 		value, _, _ := strings.Cut(line, "\t")
 		choices = append(choices, value)
 	}
-	if err != nil || strings.Join(choices, " ") != "existing-command "+strings.TrimSpace(strings.Repeat("gitlab --platform=auto ", 8)) {
+	if err != nil || strings.Join(choices, " ") != "existing-command "+strings.TrimSpace(strings.Repeat("gitlab --platform=auto ", 9)) {
 		t.Fatalf("fish platform completion got %q (err=%v)", out, err)
 	}
 }

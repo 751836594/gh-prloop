@@ -108,6 +108,22 @@ var commandSpecs = []CommandSpec{
 		},
 	},
 	{
+		Name:      "status",
+		SummaryEN: "Check the current branch or one GitHub PR or GitLab MR, including closed and merged changes",
+		SummaryZH: "查看当前分支或指定 GitHub PR、GitLab MR 的状态，也支持已关闭或已合并的改动",
+		UsageEN:   []string{"gh prloop status [owner/repo#number | 'group/project!number' | URL] [flags]"},
+		UsageZH:   []string{"gh prloop status [owner/repo#编号 | 'group/project!编号' | 链接] [参数]"},
+		Flags: []FlagSpec{
+			{Name: "platform", ValueHintEN: "github|gitlab|auto", DescEN: "Select the platform. With no reference, auto checks Git remotes", DescZH: "选择平台。省略引用时，auto 根据 Git 远程仓库判断", Values: platformValues},
+			{Name: "timeline", IsBool: true, DescEN: "Include up to eight recent reviews, comments and commits", DescZH: "附带最近的评审、留言和提交，最多八条"},
+			{Name: "lang", ValueHintEN: "en|zh|auto", DescEN: "Output language (en, zh, auto)", DescZH: "输出语言（en、zh、auto）", Values: langValues},
+			{Name: "json", IsBool: true, DescEN: "Output concise JSON", DescZH: "输出精简 JSON"},
+			{Name: "no-color", IsBool: true, DescEN: "Disable ANSI color output", DescZH: "禁用 ANSI 彩色输出"},
+		},
+		ExamplesEN: []string{"gh prloop status", "gh prloop status owner/repo#123 --json", "gh prloop status 'group/project!42' --timeline --json"},
+		ExamplesZH: []string{"gh prloop status --lang zh", "gh prloop status owner/repo#123 --json", "gh prloop status 'group/project!42' --timeline --json"},
+	},
+	{
 		Name:      "ci",
 		SummaryEN: "Diagnose CI failures on GitHub PRs and GitLab MRs and group them by root cause",
 		SummaryZH: "诊断 GitHub PR 和 GitLab MR 的 CI 失败并按根因归类",

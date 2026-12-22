@@ -19,6 +19,7 @@ import (
 )
 
 type fakeGitLabPack struct {
+	statusTimeline                                 bool
 	mu                                             sync.Mutex
 	pipeline                                       gitlab.Pipeline
 	jobs                                           []review.Check

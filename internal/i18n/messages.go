@@ -19,6 +19,7 @@ func (b Bundle) Usage() string {
 
 子命令:
   inbox       按优先级分拣 GitHub PR 或 GitLab MR，并过滤机器人评论（默认）
+  status      查看单个 PR 或 MR 是否已合并、评审进展和检查结果
   ci          诊断失败的 CI 检查（提取报错日志、聚类根因、可选重跑偶发波动）
   pack        导出面向 Coding Agent（Claude/Codex 等）的高信噪比 Markdown 上下文
   ack         本地确认 PR 或 MR 的非阻塞留言，有新动态或到期时恢复提醒
@@ -35,6 +36,7 @@ func (b Bundle) Usage() string {
   gh prloop inbox --platform gitlab --lang zh      # 查看我发起的 GitLab MR
   gh prloop inbox --role reviewer --lang zh        # 审稿人视图：查看请求我评审的 Open PR
   gh prloop inbox --changes --format md --lang zh  # 导出可直接贴进周报的 Markdown 进展摘要
+  gh prloop status owner/repo#123 --lang zh        # 查看评审和合并状态
   gh prloop ci --failed --summary --lang zh        # 自动扫描所有失败 PR 并按根因聚类汇总
   gh prloop ci --failed --rerun-flakes --dry-run   # 预览可重跑的偶发失败 Actions Job（只读）
   gh prloop pack | pbcopy                          # 打包当前分支 PR 上下文到剪贴板
@@ -55,6 +57,7 @@ Usage:
 
 Commands:
   inbox       Triage GitHub PRs or GitLab MRs with bot noise filtered (default)
+  status      Check one PR or MR for merge status, reviews and CI results
   ci          Diagnose failing CI checks (extract errors, cluster root causes, optional flake re-run)
   pack        Export a token-efficient Markdown prompt bundle for coding agents (Claude/Codex/etc.)
   ack         Acknowledge a PR or MR locally until new human activity or --until expiry
@@ -71,6 +74,7 @@ Examples:
   gh prloop inbox --platform gitlab                # Show GitLab merge requests you opened
   gh prloop inbox --role reviewer                  # Reviewer mode: triage PRs requesting your review
   gh prloop inbox --changes --format md            # Export a Markdown progress report for standups
+  gh prloop status owner/repo#123 --timeline       # Show recent review activity
   gh prloop ci --failed --summary                  # Auto-scan all failing PRs grouped by root cause
   gh prloop ci --failed --rerun-flakes --dry-run   # Preview flaky Actions jobs eligible for re-run
   gh prloop pack | pbcopy                          # Pack current branch's PR
@@ -787,6 +791,35 @@ func (b Bundle) CIClassBadge(c triage.CIClassification) string {
 		}
 	}
 	return string(c)
+}
+
+var statusLabels = map[string]struct{ en, zh string }{
+	"review":                 {"Review", "评审"},
+	"draft":                  {"Draft", "草稿"},
+	"inspect_feedback":       {"Check the latest feedback", "查看最新评审意见"},
+	"inspect_ci":             {"Inspect failing checks", "排查失败的检查"},
+	"resolve_conflicts":      {"Resolve merge conflicts", "处理合并冲突"},
+	"wait_for_review":        {"Waiting for review", "等待评审"},
+	"history_incomplete":     {"Only part of the history is shown", "仅展示部分历史记录"},
+	"checks_incomplete":      {"Only part of the checks are shown", "仅展示部分检查结果"},
+	"merge_time_unavailable": {"Merge time unavailable", "无法获取合并时间"},
+	"close_time_unavailable": {"Close time unavailable", "无法获取关闭时间"},
+	"author_comment":         {"Author comment", "作者留言"},
+	"comment":                {"Comment", "留言"},
+	"thread":                 {"Discussion", "行内讨论"},
+	"commit":                 {"Commit", "提交"},
+}
+
+// StatusLabel localizes action, event and warning codes from status.
+func (b Bundle) StatusLabel(code string) string {
+	label, ok := statusLabels[code]
+	if !ok {
+		return code
+	}
+	if b.IsZH() {
+		return label.zh
+	}
+	return label.en
 }
 
 // ReviewLabel localizes a GitHub review status string while keeping standard meaning clear.

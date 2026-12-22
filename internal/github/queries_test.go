@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -532,5 +533,86 @@ func TestCheckHealth(t *testing.T) {
 	}
 	if health.Viewer != "octocat" || health.GraphQL.Remaining != 4820 || health.REST == nil || health.REST.Remaining != 4910 {
 		t.Fatalf("unexpected health: %+v", health)
+	}
+}
+
+func checkStatusQuery(t *testing.T, req graphQLRequest) {
+	t.Helper()
+	for _, field := range []string{"body", "files(", "comments(", "reviewThreads", "annotations", "diffHunk", "recentCommits"} {
+		if strings.Contains(req.Query, field) {
+			t.Errorf("unexpected detail field %q", field)
+		}
+	}
+	if !strings.Contains(req.Query, "reviews(last: 30)") || req.Variables["num"] != float64(7) {
+		t.Error("missing review decisions or wrong reference")
+	}
+}
+
+func TestGetPullRequestStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data string
+		fail bool
+	}{
+		{"merged", `{"data":{"viewer":{"login":"me"},"repository":{"pullRequest":{
+		  "number":7,"repository":{"nameWithOwner":"Org/Repo"},"state":"MERGED",
+		  "mergedAt":"2026-01-02T10:00:00Z","mergedBy":{"login":"dev"},
+		  "reviews":{"nodes":[{"author":{"login":"dev"},"state":"APPROVED"}],"pageInfo":{"hasPreviousPage":true}},
+		  "commits":{"nodes":[{"commit":{"oid":"123","statusCheckRollup":{"state":"FAILURE",
+		  "contexts":{"pageInfo":{"hasPreviousPage":true},"nodes":[{"__typename":"CheckRun","name":"lint","conclusion":"FAILURE"}]}}}}]}
+		}}}}`, false},
+		{"inaccessible", `{"data":{"repository":{"pullRequest":null}}}`, true},
+		{"API error", `{"errors":[{"message":"not found"}]}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				var req graphQLRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Error(err)
+				}
+				checkStatusQuery(t, req)
+				_, _ = w.Write([]byte(tc.data))
+			}))
+			defer srv.Close()
+			c := NewClientWithEndpoints("test", srv.URL, srv.URL, srv.Client())
+			viewer, pr, err := c.GetPullRequestStatus(context.Background(), PRRef{Owner: "org", Repo: "repo", Number: 7})
+			if (err != nil) != tc.fail || calls.Load() != 1 {
+				t.Fatalf("calls=%d, error=%v", calls.Load(), err)
+			}
+			if err == nil {
+				if viewer != "me" || pr.Ref() != "Org/Repo#7" || pr.MergedBy != "dev" || pr.MergedAt == nil || pr.MergedAt.Hour() != 10 {
+					t.Fatalf("missing lifecycle metadata: %+v", pr)
+				}
+				if len(pr.Reviews) != 1 || !pr.HistoryTruncated || !pr.ChecksTruncated || pr.HeadSHA != "123" || len(pr.Checks) != 1 || pr.Checks[0].Name != "lint" {
+					t.Fatalf("missing checks or review metadata: %+v", pr)
+				}
+			}
+		})
+	}
+}
+
+func TestDetailHistoryMetadataDoesNotChangeLegacyJSON(t *testing.T) {
+	var node gqlPRNode
+	if err := json.Unmarshal([]byte(`{
+		"mergedBy":{"login":"dev"},"closedAt":"2026-01-01T10:00:00Z",
+		"recentCommits":{"nodes":[{"commit":{"oid":"abc12345","url":"https://example.org/commit/abc12345"}}]},
+		"reviewThreads":{"nodes":[{"comments":{"pageInfo":{"hasPreviousPage":true}}}]}
+	}`), &node); err != nil {
+		t.Fatal(err)
+	}
+	pr := convertPRNode(node, "me")
+	if !pr.HistoryTruncated || len(pr.RecentCommits) != 1 || pr.RecentCommits[0].SHA != "abc12345" {
+		t.Fatalf("missing detail metadata: %+v", pr)
+	}
+	data, err := json.Marshal(pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"abc12345", "closedAt", "mergedBy", "historyTruncated"} {
+		if strings.Contains(string(data), field) {
+			t.Errorf("legacy JSON includes %s", field)
+		}
 	}
 }

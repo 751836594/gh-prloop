@@ -27,6 +27,7 @@
 | Capability | GitHub PRs | GitLab MRs (`gitlab.com` & self-managed) |
 |---|:---:|:---:|
 | `inbox` — Author & reviewer triage, bot filtering, `--format md`, `--json`, `--group-by repo`, `--sort`, `--stale`, `--cache`, `--changes` | ✅ | ✅ |
+| `status` — Lifecycle, review decision, CI and optional feedback timeline | ✅ | ✅ |
 | `pack` — Author & reviewer Markdown/JSON bundles, `--diff`, `--file`, `file:line` & blob anchors, `--copy` | ✅ | ✅ |
 | `ack` — Acknowledge non-blocking feedback locally | ✅ | ✅ |
 | `watch` — Monitor queue changes with optional desktop alerts | ✅ | ✅ |
@@ -59,6 +60,20 @@ go install github.com/751836594/gh-prloop@latest
 ---
 
 ## Usage
+
+### Check one PR or MR
+
+```bash
+gh prloop status                              # Current branch
+gh prloop status owner/repo#123 --json
+gh prloop status 'group/project!42' --timeline --json
+```
+
+Pass a reference or URL to look up an open, merged or closed change outside a checkout. Use `--platform auto` to select the platform from Git remotes when you omit the reference. A missing branch match does not establish that a change was merged.
+
+`--json` returns a compact, versioned response. Read `items[0].state` first. `reviewDecision` is the overall decision and `effectiveReview` accounts for the available review records and bot filter. The default query skips discussions, files, diffs, CI logs and local acknowledgments. It omits `bucket` and may omit `nextAction` when the evidence is insufficient.
+
+Add `--timeline` for up to eight recent reviews, comments and commits in chronological order. Open changes include an author-side `bucket`. An `author_comment` records activity, without implying that feedback was resolved. Look for `warnings` on partial history or missing timestamps and `truncated` on excerpts longer than 240 characters.
 
 ### 1. Triage your open PR / MR inbox (GitHub & GitLab)
 ```bash

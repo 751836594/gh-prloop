@@ -27,6 +27,7 @@
 | 能力 | GitHub PR | GitLab MR（`gitlab.com` 及自建实例） |
 |---|:---:|:---:|
 | `inbox` — 作者/审稿人分诊、Bot 过滤、`--format md`、`--json`、`--group-by repo`、`--sort`、`--stale`、`--cache`、`--changes` | ✅ | ✅ |
+| `status` — 合并状态、评审结果、CI 和可选的反馈时间线 | ✅ | ✅ |
 | `pack` — 作者/审稿人 Markdown/JSON 打包、`--diff`、`--file`、`file:line` 与 blob 锚点、`--copy` | ✅ | ✅ |
 | `ack` — 在本地标记非阻塞反馈已读 | ✅ | ✅ |
 | `watch` — 监控队列变化，可选桌面通知 | ✅ | ✅ |
@@ -59,6 +60,20 @@ go install github.com/751836594/gh-prloop@latest
 ---
 
 ## 使用方式
+
+### 查看单个 PR 或 MR 的进展
+
+```bash
+gh prloop status                              # 当前分支
+gh prloop status owner/repo#123 --json
+gh prloop status 'group/project!42' --timeline --json
+```
+
+传入引用或链接即可查询开放、已合并或已关闭的改动，无需进入本地仓库。省略引用时，可用 `--platform auto` 根据 Git 远程仓库识别平台。找不到当前分支对应的改动时，不能据此判断它已合并。
+
+`--json` 输出带版本号的精简结果。先看 `items[0].state`。`reviewDecision` 表示整体评审决定，`effectiveReview` 会结合可见评审记录和机器人过滤规则判断。默认查询跳过讨论、文件、Diff、CI 日志和本地已读记录，不返回 `bucket`。证据不足时也会省略 `nextAction`。
+
+加上 `--timeline` 可按时间顺序查看最近的评审、留言和提交，最多八条。开放的改动会附带作者视角的 `bucket`。`author_comment` 只表示作者有过留言，是否解决问题仍需查看讨论和评审结果。历史不完整或缺少时间时查看 `warnings`，原文超过 240 个字符时会标记 `truncated`。
 
 ### 1. 智能分诊你的 Open PR / MR 收件箱（支持 GitHub 与 GitLab）
 ```bash

@@ -126,6 +126,43 @@ query($q: String!, $cursor: String, $pageSize: Int!) {
 }
 `
 
+// Match the detail query's review window without fetching bodies or discussion.
+const statusQuery = `
+query PullRequestStatus($owner: String!, $repo: String!, $num: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $num) {
+      number state title url isDraft updatedAt mergeable reviewDecision
+      mergedAt closedAt mergedBy { login }
+      author { login }
+      repository { nameWithOwner }
+      reviews(last: 30) {
+        pageInfo { hasPreviousPage }
+        nodes { author { login __typename } state submittedAt }
+      }
+      commits(last: 1) {
+        nodes {
+          commit {
+            oid
+            statusCheckRollup {
+              state
+              contexts(last: 50) {
+                pageInfo { hasPreviousPage }
+                nodes {
+                  __typename
+                  ... on CheckRun { name conclusion status }
+                  ... on StatusContext { context state }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+`
+
 const singlePRQuery = `
 query($owner: String!, $repo: String!, $num: Int!) {
   viewer { login }
@@ -133,6 +170,7 @@ query($owner: String!, $repo: String!, $num: Int!) {
     pullRequest(number: $num) {
       number
       state
+      mergedAt closedAt mergedBy { login }
       title
       body
       url
@@ -159,6 +197,7 @@ query($owner: String!, $repo: String!, $num: Int!) {
             statusCheckRollup {
               state
               contexts(last: 50) {
+                pageInfo { hasPreviousPage }
                 nodes {
                   __typename
                   ... on CheckRun {
@@ -188,8 +227,10 @@ query($owner: String!, $repo: String!, $num: Int!) {
         }
       }
       recentCommits: commits(last: 5) {
+        pageInfo { hasPreviousPage }
         nodes {
           commit {
+            oid url
             committedDate
             author { user { login } }
             committer { user { login } }
@@ -197,6 +238,7 @@ query($owner: String!, $repo: String!, $num: Int!) {
         }
       }
       comments(last: 30) {
+        pageInfo { hasPreviousPage }
         nodes {
           databaseId
           url
@@ -206,6 +248,7 @@ query($owner: String!, $repo: String!, $num: Int!) {
         }
       }
       reviews(last: 30) {
+        pageInfo { hasPreviousPage }
         nodes {
           databaseId
           url
@@ -216,12 +259,14 @@ query($owner: String!, $repo: String!, $num: Int!) {
         }
       }
       reviewThreads(last: 50) {
+        pageInfo { hasPreviousPage }
         nodes {
           isResolved
           isOutdated
           path
           line
           comments(last: 10) {
+            pageInfo { hasPreviousPage }
             nodes {
               databaseId
               url
@@ -304,7 +349,12 @@ type gqlCommitActor struct {
 	} `json:"user"`
 }
 
+type historyPage struct {
+	HasPreviousPage bool
+}
+
 type gqlCommit struct {
+	URL               string          `json:"url"`
 	OID               string          `json:"oid"`
 	CommittedDate     time.Time       `json:"committedDate"`
 	MessageHeadline   string          `json:"messageHeadline"`
@@ -313,12 +363,16 @@ type gqlCommit struct {
 	StatusCheckRollup *struct {
 		State    string `json:"state"`
 		Contexts struct {
-			Nodes []gqlCheckNode `json:"nodes"`
+			PageInfo historyPage
+			Nodes    []gqlCheckNode `json:"nodes"`
 		} `json:"contexts"`
 	} `json:"statusCheckRollup"`
 }
 
 type gqlPRNode struct {
+	MergedAt       *time.Time
+	ClosedAt       *time.Time
+	MergedBy       struct{ Login string }
 	Number         int       `json:"number"`
 	State          string    `json:"state"`
 	Title          string    `json:"title"`
@@ -353,24 +407,29 @@ type gqlPRNode struct {
 		} `json:"nodes"`
 	} `json:"commits"`
 	RecentCommits struct {
-		Nodes []struct {
+		PageInfo historyPage
+		Nodes    []struct {
 			Commit gqlCommit `json:"commit"`
 		} `json:"nodes"`
 	} `json:"recentCommits"`
 	Comments struct {
-		Nodes []Comment `json:"nodes"`
+		PageInfo historyPage
+		Nodes    []Comment `json:"nodes"`
 	} `json:"comments"`
 	Reviews struct {
-		Nodes []Review `json:"nodes"`
+		PageInfo historyPage
+		Nodes    []Review `json:"nodes"`
 	} `json:"reviews"`
 	ReviewThreads struct {
-		Nodes []struct {
+		PageInfo historyPage
+		Nodes    []struct {
 			IsResolved bool   `json:"isResolved"`
 			IsOutdated bool   `json:"isOutdated"`
 			Path       string `json:"path"`
 			Line       *int   `json:"line"`
 			Comments   struct {
-				Nodes []Comment `json:"nodes"`
+				PageInfo historyPage
+				Nodes    []Comment `json:"nodes"`
 			} `json:"comments"`
 		} `json:"nodes"`
 	} `json:"reviewThreads"`
@@ -378,6 +437,9 @@ type gqlPRNode struct {
 
 func convertPRNode(n gqlPRNode, defaultAuthor string) PullRequest {
 	pr := PullRequest{
+		MergedAt: n.MergedAt, ClosedAt: n.ClosedAt, MergedBy: n.MergedBy.Login,
+		HistoryTruncated: n.Comments.PageInfo.HasPreviousPage || n.Reviews.PageInfo.HasPreviousPage ||
+			n.ReviewThreads.PageInfo.HasPreviousPage || n.RecentCommits.PageInfo.HasPreviousPage,
 		Repo:           n.Repository.NameWithOwner,
 		RepoStars:      n.Repository.StargazerCount,
 		Number:         n.Number,
@@ -417,11 +479,13 @@ func convertPRNode(n gqlPRNode, defaultAuthor string) PullRequest {
 	}
 	for _, rc := range n.RecentCommits.Nodes {
 		pr.RecentCommits = append(pr.RecentCommits, CommitInfo{
+			SHA: rc.Commit.OID, URL: rc.Commit.URL,
 			CommittedDate: rc.Commit.CommittedDate,
 			AuthorLogin:   extractCommitLogin(rc.Commit.Author, rc.Commit.Committer),
 		})
 	}
 	for _, th := range n.ReviewThreads.Nodes {
+		pr.HistoryTruncated = pr.HistoryTruncated || th.Comments.PageInfo.HasPreviousPage
 		pr.ReviewThreads = append(pr.ReviewThreads, ReviewThread{
 			IsResolved: th.IsResolved,
 			IsOutdated: th.IsOutdated,
@@ -444,6 +508,7 @@ func applyHeadCommit(pr *PullRequest, c gqlCommit) {
 	if c.StatusCheckRollup.State != "" {
 		pr.CIState = c.StatusCheckRollup.State
 	}
+	pr.ChecksTruncated = c.StatusCheckRollup.Contexts.PageInfo.HasPreviousPage
 	for _, node := range c.StatusCheckRollup.Contexts.Nodes {
 		pr.Checks = append(pr.Checks, convertCheckNode(node))
 	}
@@ -699,6 +764,15 @@ func notifyProgress(fn func(loaded int), loaded int) {
 
 // GetPullRequest fetches rich details for a single PR including changed files and threads.
 func (c *Client) GetPullRequest(ctx context.Context, ref PRRef) (string, review.Change, error) {
+	return c.getPullRequest(ctx, ref, singlePRQuery)
+}
+
+// GetPullRequestStatus fetches lifecycle, review decisions and check names in one request.
+func (c *Client) GetPullRequestStatus(ctx context.Context, ref PRRef) (string, review.Change, error) {
+	return c.getPullRequest(ctx, ref, statusQuery)
+}
+
+func (c *Client) getPullRequest(ctx context.Context, ref PRRef, query string) (string, review.Change, error) {
 	vars := map[string]any{
 		"owner": ref.Owner,
 		"repo":  ref.Repo,
@@ -712,7 +786,7 @@ func (c *Client) GetPullRequest(ctx context.Context, ref PRRef) (string, review.
 			PullRequest *gqlPRNode `json:"pullRequest"`
 		} `json:"repository"`
 	}
-	if err := c.DoGraphQL(ctx, singlePRQuery, vars, &resp); err != nil {
+	if err := c.DoGraphQL(ctx, query, vars, &resp); err != nil {
 		return "", PullRequest{}, err
 	}
 	if resp.Repository == nil || resp.Repository.PullRequest == nil {

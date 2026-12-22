@@ -71,6 +71,7 @@ type gitlabInboxReader interface {
 // githubService is the consumer-side interface required by GitHub commands.
 type githubService interface {
 	inboxReader
+	GetPullRequestStatus(context.Context, github.PRRef) (string, github.PullRequest, error)
 	GetPullRequest(ctx context.Context, ref github.PRRef) (string, github.PullRequest, error)
 	FindOpenPRByBranch(ctx context.Context, owner, repo, branch, headRepo string) (github.PRRef, error)
 	FetchJobLog(ctx context.Context, owner, repo string, jobID int64) (string, error)
@@ -187,13 +188,18 @@ func (a *app) run(ctx context.Context, args []string) int {
 		args = rest
 	}
 
+	return a.runCommand(ctx, args)
+}
+
+func (a *app) runCommand(ctx context.Context, args []string) int {
 	if len(args) == 0 {
 		return a.runInbox(ctx, nil)
 	}
-
 	switch args[0] {
 	case "inbox":
 		return a.runInbox(ctx, args[1:])
+	case "status":
+		return a.runStatus(ctx, args[1:])
 	case "ci":
 		return a.runCI(ctx, args[1:])
 	case "pack":
@@ -400,9 +406,13 @@ func hasHelpFlag(fs *flag.FlagSet, args []string) bool {
 }
 
 func (a *app) writeJSON(v any) int {
+	return a.encodeJSON(v, "  ")
+}
+
+func (a *app) encodeJSON(v any, indent string) int {
 	enc := json.NewEncoder(a.stdout)
 	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
+	enc.SetIndent("", indent)
 	if err := enc.Encode(v); err != nil {
 		a.errf("error encoding JSON: %v\n", err)
 		return 1

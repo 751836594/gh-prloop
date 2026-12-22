@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Check one GitHub PR or GitLab MR with `status`. Use `--json` for concise lifecycle, review and CI details, and `--timeline` for recent feedback and commits.
+
 ### Fixed
 
 - Pack reports `MERGED` and `CLOSED` consistently for PRs and MRs in JSON and Markdown. JSON retains the original `bucket` for compatibility.

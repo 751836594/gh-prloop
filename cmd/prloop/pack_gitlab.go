@@ -21,19 +21,27 @@ type gitlabPackReader interface {
 	gitlabBranchFinder
 	gitlabCIReader
 	GetMergeRequest(context.Context, gitlab.MRRef) (string, review.Change, error)
+	GetMergeRequestStatus(context.Context, gitlab.MRRef, bool) (string, review.Change, error)
+}
+
+func (a *app) resolveMRArg(ctx context.Context, args []string, cfg config.Config, filter *triage.BotFilter, projects map[string]string) (gitlabPackReader, gitlab.MRRef, int) {
+	refs, err := parseGitLabRefs(args, cfg)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return nil, gitlab.MRRef{}, 2
+	}
+	svc, refs, code := a.gitlabMRs(ctx, cfg, filter, refs, projects)
+	if code != 0 {
+		return nil, gitlab.MRRef{}, code
+	}
+	return svc, refs[0], 0
 }
 
 func (a *app) packGitLab(ctx context.Context, f packFlags, projects map[string]string) int {
-	refs, err := parseGitLabRefs(f.args, f.cfg)
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return 2
-	}
-	svc, refs, code := a.gitlabMRs(ctx, f.cfg, f.filter, refs, projects)
+	svc, ref, code := a.resolveMRArg(ctx, f.args, f.cfg, f.filter, projects)
 	if code != 0 {
 		return code
 	}
-	ref := refs[0]
 	viewer, mr, err := svc.GetMergeRequest(ctx, ref)
 	if err != nil {
 		a.errf("error fetching %s: %v\n", ref, err)
@@ -131,7 +139,7 @@ func currentMR(ctx context.Context, svc gitlabBranchFinder, source, upstream, br
 	return found, nil
 }
 
-// Both pack and ci can resolve the current branch, including fork MRs.
+// Pack, ci and status can resolve the current branch, including fork MRs.
 // Validate local remotes and branch before consulting credentials.
 func (a *app) gitlabMRs(ctx context.Context, cfg config.Config, filter *triage.BotFilter, refs []gitlab.MRRef, projects map[string]string) (gitlabPackReader, []gitlab.MRRef, int) {
 	var source, branch string
