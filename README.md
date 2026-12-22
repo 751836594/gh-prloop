@@ -401,7 +401,7 @@ Set persistent defaults (overridden by CLI flags and configurable via `GH_PRLOOP
 
 ## Use with Coding Agents (Official Skill)
 
-The bundled Skill covers triage, review bundles, CI diagnosis, and local follow-up on GitHub PRs and GitLab MRs, including how to handle `APPROVED_CI_FAIL`.
+Ask “Did my change merge?”, “Which comments need a fix?” or “Why did these checks fail?” You can start with a project name, branch or link. The Skill guides your assistant to use `status` for a single change and compact JSON for queues, feedback and failed checks on GitHub and GitLab.
 
 Install with the Agent Skills CLI:
 ```bash

@@ -401,7 +401,9 @@ gh prloop stats --lang auto                # 按 LC_ALL / LC_MESSAGES / LANG 自
 
 ## 配合 Coding Agent 使用（内置官方 Skill）
 
-内置 Skill 提供 GitHub PR 和 GitLab MR 的待办分诊、评审打包、CI 诊断和本地跟进指引，包括如何处理 `APPROVED_CI_FAIL`。
+只记得项目名、分支或链接，也可以直接问助手“我的修改合并了吗？”“哪些反馈需要我改代码？”或“这些检查为什么失败？”
+
+Skill 会引导助手用 `status` 查看单条变更，用精简 JSON 查询 GitHub 和 GitLab 上的待办、反馈和失败检查。
 
 使用 Agent Skills CLI 一键安装：
 ```bash

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Use `inbox --match <substring>` to find a PR or MR by project path, full reference, title, or source branch within the fetched inbox.
 - Add single-line `--json --compact` output to `pack` for status, files, and feedback, and to `ci` for review progress and grouped CI diagnoses.
 
+### Changed
+
+- Organize the official Skill around everyday questions. Start with `status` or compact JSON and fetch discussions, diffs and logs only as needed.
+
 ### Fixed
 
 - Avoid inferring a CI flake from an incomplete file list. Keep GitLab pack links in sync with the diagnosed pipeline.
