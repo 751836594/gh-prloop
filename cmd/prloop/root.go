@@ -42,10 +42,29 @@ type inboxReader interface {
 	ListReviewRequestedPRs(ctx context.Context, repoFilter string, limit int, onProgress func(loaded int)) (string, []review.Change, error)
 }
 
+type gitlabUserReader interface {
+	CurrentUser(context.Context) (int64, string, error)
+}
+
+type gitlabDoctorReader interface {
+	gitlabUserReader
+	AuthSource() string
+	CheckHealth(context.Context) error
+}
+
+type gitlabCIReader interface {
+	FetchMRDiff(context.Context, gitlab.MRRef) ([]gitlab.Diff, error)
+	HeadPipeline(context.Context, gitlab.MRRef) (gitlab.Pipeline, error)
+	FailedJobs(context.Context, gitlab.Pipeline) ([]review.Check, error)
+	FetchJobTrace(context.Context, int64, int64) (string, error)
+}
+
 type gitlabInboxReader interface {
 	inboxReader
 	gitlabBranchFinder
-	CurrentUser(context.Context) (int64, string, error)
+	gitlabUserReader
+	gitlabCIReader
+	CIChangedFiles(context.Context, gitlab.MRRef, string) ([]string, error)
 	MergeRequestState(context.Context, gitlab.MRRef) (string, error)
 }
 
@@ -69,6 +88,8 @@ type app struct {
 	service       func(context.Context) (githubService, error)
 	gitlabInbox   func(context.Context, string, bool, *triage.BotFilter) (gitlabInboxReader, error)
 	gitlabPack    func(context.Context, string, *triage.BotFilter) (gitlabPackReader, error)
+	gitlabStats   func(context.Context, string) (review.UserStats, error)
+	gitlabDoctor  func(context.Context, string) (gitlabDoctorReader, error)
 	tokenSource   func(context.Context) (string, error)
 	currentPR     func(context.Context, githubService) (github.PRRef, error)
 	configDir     func() (string, error)
@@ -116,6 +137,16 @@ func defaultApp() *app {
 		},
 		gitlabPack: func(ctx context.Context, host string, filter *triage.BotFilter) (gitlabPackReader, error) {
 			return gitlabClient(ctx, host, false, filter)
+		},
+		gitlabStats: func(ctx context.Context, host string) (review.UserStats, error) {
+			c, err := gitlab.NewClient(ctx, host)
+			if err != nil {
+				return review.UserStats{}, err
+			}
+			return c.GetUserStats(ctx)
+		},
+		gitlabDoctor: func(ctx context.Context, host string) (gitlabDoctorReader, error) {
+			return gitlab.NewClient(ctx, host)
 		},
 		tokenSource: func(ctx context.Context) (string, error) {
 			_, src, err := github.ResolveTokenWithSource(ctx)

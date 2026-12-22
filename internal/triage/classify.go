@@ -226,7 +226,7 @@ func ClassifyWithAckInfo(pr review.Change, selfLogin string, filter *BotFilter, 
 	unaddressed := tl.unaddressed(&pr, RoleAuthor, cutoff, ack.At)
 	failing := FailingCheckNames(pr.Checks)
 	ciFailed := isCIFailed(pr, failing)
-	ciAcked := ciFailed && matchesCIAck(pr, failing, ack)
+	ciAcked := ciFailed && ack.MatchesCI(pr.HeadSHA, failing)
 
 	res := TriagedPR{
 		PR:                  pr,
@@ -467,9 +467,10 @@ func isCIFailed(pr review.Change, failing []string) bool {
 	return pr.CIState == "FAILURE" || pr.CIState == "ERROR" || len(failing) > 0
 }
 
-func matchesCIAck(pr review.Change, failing []string, ack AckInfo) bool {
+// MatchesCI reports whether the same commit has no new failures since the acknowledgment.
+func (ack AckInfo) MatchesCI(sha string, failing []string) bool {
 	ackSHA := strings.TrimSpace(ack.CIHeadSHA)
-	prSHA := strings.TrimSpace(pr.HeadSHA)
+	prSHA := strings.TrimSpace(sha)
 	if ackSHA == "" || prSHA == "" || !strings.EqualFold(prSHA, ackSHA) {
 		return false
 	}

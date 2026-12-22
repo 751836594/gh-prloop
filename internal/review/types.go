@@ -4,6 +4,7 @@ package review
 import (
 	"cmp"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -74,6 +75,47 @@ type ChangedFile struct {
 	Path      string `json:"path"`
 	Additions int    `json:"additions"`
 	Deletions int    `json:"deletions"`
+}
+
+// UserStats reports a user's authored changes and their recent merge activity.
+type UserStats struct {
+	Login       string          `json:"login"`
+	Name        string          `json:"name"`
+	TotalPRs    int             `json:"totalPRs"`
+	OpenPRs     int             `json:"openPRs"`
+	MergedPRs   int             `json:"mergedPRs"`
+	ClosedPRs   int             `json:"closedPRs"`
+	RecentRepos []RepoStatCount `json:"recentRepos,omitempty"`
+}
+
+type RepoStatCount struct {
+	Repo  string `json:"repo"`
+	Count int    `json:"count"`
+	Stars int    `json:"stars"`
+}
+
+// AggregateRepoStats sums counts by repository, keeping the last observed star
+// count. It sorts by descending count, descending stars, then ascending path.
+func AggregateRepoStats(observations []RepoStatCount) []RepoStatCount {
+	counts := make(map[string]RepoStatCount)
+	for _, repo := range observations {
+		repo.Count += counts[repo.Repo].Count
+		counts[repo.Repo] = repo
+	}
+	repos := make([]RepoStatCount, 0, len(counts))
+	for _, repo := range counts {
+		repos = append(repos, repo)
+	}
+	slices.SortFunc(repos, func(a, b RepoStatCount) int {
+		if byCount := cmp.Compare(b.Count, a.Count); byCount != 0 {
+			return byCount
+		}
+		if byStars := cmp.Compare(b.Stars, a.Stars); byStars != 0 {
+			return byStars
+		}
+		return cmp.Compare(a.Repo, b.Repo)
+	})
+	return repos
 }
 
 // Change describes a proposed code change and its review history.

@@ -13,34 +13,34 @@ import (
 
 const glabTimeout = 5 * time.Second
 
-func resolveToken(ctx context.Context, host string) (string, error) {
-	token, err := normalizeToken(os.Getenv("GITLAB_TOKEN"))
+func resolveToken(ctx context.Context, host string) (token, source string, err error) {
+	token, err = normalizeToken(os.Getenv("GITLAB_TOKEN"))
 	if err != nil {
-		return "", fmt.Errorf("invalid GITLAB_TOKEN: %w", err)
+		return "", "", fmt.Errorf("invalid GITLAB_TOKEN: %w", err)
 	}
 	if token != "" {
-		return token, nil
+		return token, "GITLAB_TOKEN", nil
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, glabTimeout)
 	defer cancel()
 	hostToken, hostErr := glabConfigToken(ctx, host)
 	if hostErr != nil {
-		return "", fmt.Errorf("read host-specific GitLab credentials from glab (set GITLAB_TOKEN): %w", hostErr)
+		return "", "", fmt.Errorf("read host-specific GitLab credentials from glab (set GITLAB_TOKEN): %w", hostErr)
 	}
 	if hostToken == "" {
-		return "", errors.New("no host-specific GitLab credentials from glab (set GITLAB_TOKEN)")
+		return "", "", errors.New("no host-specific GitLab credentials from glab (set GITLAB_TOKEN)")
 	}
 
 	// A scoped glab lookup can fall back to the local or global token.
 	unscopedToken, unscopedErr := glabConfigToken(ctx, "")
 	if unscopedErr != nil {
-		return "", fmt.Errorf("check unscoped GitLab credentials from glab (set GITLAB_TOKEN): %w", unscopedErr)
+		return "", "", fmt.Errorf("check unscoped GitLab credentials from glab (set GITLAB_TOKEN): %w", unscopedErr)
 	}
 	if hostToken == unscopedToken {
-		return "", errors.New("glab returned the same token for host-specific and unscoped lookups (set GITLAB_TOKEN)")
+		return "", "", errors.New("glab returned the same token for host-specific and unscoped lookups (set GITLAB_TOKEN)")
 	}
-	return hostToken, nil
+	return hostToken, "glab", nil
 }
 
 func glabConfigToken(ctx context.Context, host string) (string, error) {

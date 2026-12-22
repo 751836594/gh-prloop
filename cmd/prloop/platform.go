@@ -5,9 +5,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"flag"
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -38,12 +40,89 @@ func gitlabInstanceDir(root, host string) (string, error) {
 	return filepath.Join(root, "gitlab", fmt.Sprintf("%x", sha256.Sum256([]byte(authority)))), nil
 }
 
-func gitlabAccountDir(ctx context.Context, svc gitlabInboxReader, instance string) (dir, login string, err error) {
+func gitlabAccountDir(ctx context.Context, svc gitlabUserReader, instance string) (dir, login string, err error) {
 	id, login, err := svc.CurrentUser(ctx)
 	if err != nil {
 		return "", "", err
 	}
-	return filepath.Join(instance, strconv.FormatInt(id, 10)), login, nil
+	dir, err = gitlabAccountPath(instance, id)
+	return dir, login, err
+}
+
+// Keep every directory below the user's chosen config root in its own scope.
+func gitlabAccountPath(instance string, id int64) (string, error) {
+	account := filepath.Join(instance, strconv.FormatInt(id, 10))
+	for _, dir := range []string{filepath.Dir(instance), instance, account} {
+		if err := checkStateDirectory(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+	}
+	return account, nil
+}
+
+func checkStateDirectory(dir string) error {
+	info, err := os.Lstat(dir)
+	if err == nil && !info.IsDir() {
+		return errors.New("expected a state directory")
+	}
+	return err
+}
+
+func stateFileSize(dir, name string) (int64, error) {
+	if err := checkStateDirectory(dir); err != nil {
+		return 0, err
+	}
+	info, err := os.Lstat(filepath.Join(dir, name))
+	if err != nil {
+		return 0, err
+	}
+	// Scope state to the current account and read only files the CLI writes.
+	if !info.Mode().IsRegular() {
+		return 0, errors.New("expected a regular state file")
+	}
+	return info.Size(), nil
+}
+
+func parsePlatformFlag(fs *flag.FlagSet, value string) (string, error) {
+	if !flagProvided(fs, "platform") {
+		return "", nil
+	}
+	if strings.TrimSpace(value) == "" {
+		return "", errors.New("invalid --platform (expected github, gitlab, or auto)")
+	}
+	return selectPlatform(value, "", "")
+}
+
+func referencesPlatform(args []string) (string, error) {
+	var inferred string
+	for _, arg := range args {
+		platform := referencePlatform(arg)
+		if platform == "" {
+			continue
+		}
+		if inferred != "" && inferred != platform {
+			return "", errors.New("cannot mix GitHub and GitLab references in one command")
+		}
+		inferred = platform
+	}
+	return inferred, nil
+}
+
+func parseGitLabRefs(args []string, cfg config.Config) ([]gitlab.MRRef, error) {
+	seen := make(map[string]bool, len(args))
+	refs := make([]gitlab.MRRef, 0, len(args))
+	for _, arg := range args {
+		ref, err := gitlab.ParseMRRef(arg, cfg.GitLabHost, cfg.GitLabRemoteHosts...)
+		if err != nil {
+			return nil, err
+		}
+		key := strings.ToLower(ref.String())
+		if !seen[key] {
+			refs = append(refs, ref)
+			seen[key] = true
+		}
+	}
+	return refs, nil
 }
 
 // Leave ambiguous input to the selected platform's parser.

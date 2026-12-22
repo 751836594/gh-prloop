@@ -102,7 +102,7 @@ func (mr *mergeRequest) toChange() (review.Change, error) {
 		Title: mr.Title, Body: mr.Description, URL: mr.WebURL, Author: mr.Author.Username,
 		BaseRef: mr.TargetBranch, HeadRef: mr.SourceBranch, HeadRepo: mr.SourceProject.FullPath,
 		HeadSHA: mr.DiffHeadSHA, IsDraft: mr.Draft, UpdatedAt: mr.UpdatedAt,
-		FileStats: mr.DiffStats, CIState: mr.ciState(), Mergeable: "UNKNOWN",
+		FileStats: mr.DiffStats, ChangedFiles: mr.changedFiles(), CIState: mr.ciState(), Mergeable: "UNKNOWN",
 	}
 	if pr.State == "OPENED" {
 		pr.State = "OPEN"
@@ -119,14 +119,23 @@ func (mr *mergeRequest) toChange() (review.Change, error) {
 		pr.HeadCommitTitle = head.Title
 		pr.HeadCommitAuthor = head.Author.Username
 	}
-	for _, file := range mr.DiffStats {
-		pr.ChangedFiles = append(pr.ChangedFiles, file.Path)
-	}
 	mr.applyReviews(&pr)
 	if err := mr.applyNotes(&pr); err != nil {
 		return review.Change{}, err
 	}
 	return pr, nil
+}
+
+// A null diffStats needs a REST fallback. An empty array is a known empty list.
+func (mr *mergeRequest) changedFiles() []string {
+	if mr.DiffStats == nil {
+		return nil
+	}
+	files := make([]string, len(mr.DiffStats))
+	for i, file := range mr.DiffStats {
+		files[i] = file.Path
+	}
+	return files
 }
 
 func (mr *mergeRequest) ciState() string {
@@ -137,9 +146,13 @@ func (mr *mergeRequest) ciState() string {
 	case p.SHA == "" || p.SHA != mr.DiffHeadSHA:
 		return "UNKNOWN"
 	}
-	switch p.Status {
+	return pipelineState(p.Status)
+}
+
+func pipelineState(status string) string {
+	switch status {
 	case "SUCCESS", "MANUAL", "SKIPPED", "CANCELED":
-		return p.Status
+		return status
 	case "FAILED":
 		return "FAILURE"
 	case "CREATED", "PENDING", "RUNNING", "PREPARING", "SCHEDULED", "WAITING_FOR_RESOURCE", "WAITING_FOR_CALLBACK":

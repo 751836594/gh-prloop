@@ -87,6 +87,19 @@ func (p pageInfo) advance(vars map[string]any) error {
 	return nil
 }
 
+// CheckHealth verifies that GitLab GraphQL accepts the client's credentials.
+func (c *Client) CheckHealth(ctx context.Context) error {
+	const query = `query Health { currentUser { username } }`
+	var data struct{ CurrentUser user }
+	if err := c.query(ctx, query, nil, &data); err != nil {
+		return err
+	}
+	if strings.TrimSpace(data.CurrentUser.Username) == "" {
+		return errors.New("cannot identify the current GitLab user")
+	}
+	return nil
+}
+
 // ListOpenPRs lists open merge requests authored by the authenticated user.
 func (c *Client) ListOpenPRs(
 	ctx context.Context, repoFilter string, limit int, onProgress func(int),
@@ -234,6 +247,27 @@ func (c *Client) GetMergeRequest(ctx context.Context, ref MRRef) (string, review
 		change.PipelineURL = c.baseURL + p.Path
 	}
 	return data.CurrentUser.Username, change, err
+}
+
+// CIChangedFiles checks the inbox commit and returns nil if REST diffs are needed.
+func (c *Client) CIChangedFiles(ctx context.Context, ref MRRef, sha string) ([]string, error) {
+	const query = `query CIChangedFiles($project: ID!, $iid: String!) {
+  project(fullPath: $project) {
+    mergeRequest(iid: $iid) { diffHeadSha diffStats { path } }
+  }
+}`
+	var data struct {
+		Project struct{ MergeRequest mergeRequest }
+	}
+	vars := map[string]any{"project": ref.Project, "iid": strconv.Itoa(ref.IID)}
+	if err := c.query(ctx, query, vars, &data); err != nil {
+		return nil, err
+	}
+	mr := data.Project.MergeRequest
+	if mr.DiffHeadSHA != sha {
+		return nil, errors.New("cannot confirm changed files for the current GitLab commit")
+	}
+	return mr.changedFiles(), nil
 }
 
 func validPipelinePath(path string) bool {

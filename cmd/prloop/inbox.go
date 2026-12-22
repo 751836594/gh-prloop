@@ -202,30 +202,37 @@ func (a *app) prepareInbox(ctx context.Context, opts inboxOptions) (q inboxQuery
 		return q, tr, code
 	}
 	tr.GitLab = opts.platform == review.GitLab
+	q, code = a.buildInboxQuery(ctx, cfg, opts)
+	return q, tr, code
+}
+
+func (a *app) buildInboxQuery(ctx context.Context, cfg config.Config, opts inboxOptions) (q inboxQuery, code int) {
+	gitLab := opts.platform == review.GitLab
 	if !opts.noDraftsSet {
 		opts.noDrafts = cfg.ExcludeDrafts
 	}
 	opts.excludeRepos = mergeBotLists(cfg.IgnoreRepos, opts.excludeRepos)
-	if !tr.GitLab && !opts.changes && !opts.cacheSet {
+	if !gitLab && !opts.changes && !opts.cacheSet {
 		opts.cacheTTL = cfg.CacheTTLDuration
 	}
 	q.inboxOptions = opts
 	q.filter = triage.NewBotFilter(opts.includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(opts.extraBots)))
+	var err error
 	q.dir, err = a.resolveConfigDir()
-	if err != nil && (opts.changes || (tr.GitLab && opts.cacheTTL > 0)) {
+	if err != nil && (opts.changes || (gitLab && opts.cacheTTL > 0)) {
 		a.errf("error: %v\n", err)
-		return q, tr, 1
+		return q, 1
 	}
 	q.cacheKey = config.InboxCacheKeyForRole(string(opts.role), opts.repoFilter, opts.limit)
 	q.scopeKey = q.cacheKey
-	if tr.GitLab {
+	if gitLab {
 		if err := a.prepareGitLabInbox(ctx, &q, cfg.GitLabHost); err != nil {
 			a.errf("error: %v\n", err)
-			return q, tr, 1
+			return q, 1
 		}
 	}
 	q.snapshotDir = q.dir
-	return q, tr, 0
+	return q, 0
 }
 
 func (a *app) prepareGitLabInbox(ctx context.Context, q *inboxQuery, host string) error {
@@ -294,11 +301,14 @@ func (a *app) readInbox(ctx context.Context, q inboxQuery, tr i18n.Bundle) (resu
 	prs := a.applyInboxPRFilters(fetched.prs, q.inboxOptions)
 	var acks map[string]triage.AckInfo
 	if !q.noAcks && q.dir != "" {
-		fetched.ackState = a.loadAckState(q.dir)
-		if q.gitlab == nil {
+		if q.gitlab != nil {
+			fetched.ackState = a.loadGitLabAckState(q.dir, false)
+			acks = a.gitlabInboxAcks(ctx, q, prs, &fetched.ackState)
+		} else {
+			fetched.ackState = a.loadAckState(q.dir)
 			a.pruneStaleAcks(q, fetched)
+			acks = activeAckInfoMap(fetched.ackState, a.now().UTC())
 		}
-		acks = activeAckInfoMap(fetched.ackState, a.now().UTC())
 	}
 	fetched.triaged = triage.TriageAllForRoleWithAckInfo(q.role, prs, fetched.viewer, q.filter, acks)
 	if q.changes {

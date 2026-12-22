@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/751836594/gh-prloop/internal/config"
 	"github.com/751836594/gh-prloop/internal/gitlab"
 	"github.com/751836594/gh-prloop/internal/review"
 	"github.com/751836594/gh-prloop/internal/triage"
@@ -18,39 +19,21 @@ type gitlabBranchFinder interface {
 
 type gitlabPackReader interface {
 	gitlabBranchFinder
+	gitlabCIReader
 	GetMergeRequest(context.Context, gitlab.MRRef) (string, review.Change, error)
-	FetchMRDiff(context.Context, gitlab.MRRef) ([]gitlab.Diff, error)
 }
 
 func (a *app) packGitLab(ctx context.Context, f packFlags, projects map[string]string) int {
-	var ref gitlab.MRRef
-	var source, branch string
-	var err error
-	if len(f.args) > 0 {
-		ref, err = gitlab.ParseMRRef(f.args[0], f.cfg.GitLabHost, f.cfg.GitLabRemoteHosts...)
-		if err != nil {
-			a.errf("error: %v\n", err)
-			return 2
-		}
-	} else {
-		source, branch, err = gitLabSourceBranch(ctx, projects)
-		if err != nil {
-			a.errf("error: %v\n", err)
-			return 1
-		}
-	}
-	svc, err := a.gitlabPack(ctx, f.cfg.GitLabHost, f.filter)
+	refs, err := parseGitLabRefs(f.args, f.cfg)
 	if err != nil {
 		a.errf("error: %v\n", err)
-		return 1
+		return 2
 	}
-	if branch != "" {
-		ref, err = currentMR(ctx, svc, source, projects["upstream"], branch)
-		if err != nil {
-			a.errf("error: %v\n", err)
-			return 1
-		}
+	svc, refs, code := a.gitlabMRs(ctx, f.cfg, f.filter, refs, projects)
+	if code != 0 {
+		return code
 	}
+	ref := refs[0]
 	viewer, mr, err := svc.GetMergeRequest(ctx, ref)
 	if err != nil {
 		a.errf("error fetching %s: %v\n", ref, err)
@@ -63,6 +46,20 @@ func (a *app) packGitLab(ctx context.Context, f packFlags, projects map[string]s
 	if f.needsDiff(&item) || (mr.FileStats == nil && mr.ChangedFiles == nil) {
 		f.loadMRDiff(ctx, svc, ref, &item)
 	}
+	if f.includeCI && (mr.CIState == "FAILURE" || mr.CIState == "UNKNOWN") {
+		res := diagnoseGitLabMR(ctx, svc, item, true, triage.AckInfo{}, nil)
+		if res.CIState != "" && res.CIState != mr.CIState {
+			item.PR.CIState = res.CIState
+			item = f.classifyForPack(item.PR, viewer)
+		}
+		if res.Error != "" {
+			f.opts.Warnings = append(f.opts.Warnings, "GitLab CI: "+res.Error)
+		}
+		f.opts.Diagnoses = res.Diagnoses
+		for _, d := range res.Diagnoses {
+			item.FailingChecks = append(item.FailingChecks, d.CheckName)
+		}
+	}
 	return a.emitPackOutput(ctx, ref.String(), item, f)
 }
 
@@ -73,22 +70,17 @@ func (f *packFlags) loadMRDiff(ctx context.Context, svc gitlabPackReader, ref gi
 		return
 	}
 	// Some instances return null for diffStats. Reuse this response for the file list.
-	fillFileList := len(item.PR.ChangedFiles) == 0
+	if item.PR.ChangedFiles == nil && item.PR.FileStats == nil {
+		item.PR.ChangedFiles = gitlab.DiffPaths(diffs)
+	}
 	for _, d := range diffs {
-		name := d.NewPath
-		if d.DeletedFile || name == "" {
-			name = d.OldPath
-		}
-		if fillFileList {
-			item.PR.ChangedFiles = append(item.PR.ChangedFiles, name)
-		}
 		if !d.GeneratedFile {
 			continue
 		}
 		if f.opts.GeneratedFiles == nil {
 			f.opts.GeneratedFiles = make(map[string]bool)
 		}
-		f.opts.GeneratedFiles[name] = true
+		f.opts.GeneratedFiles[d.Path()] = true
 	}
 	f.opts.DiffText, f.opts.FileWarnings = gitlab.UnifiedDiff(diffs)
 	if total := len(item.PR.ChangedFiles); len(diffs) < total {
@@ -137,4 +129,32 @@ func currentMR(ctx context.Context, svc gitlabBranchFinder, source, upstream, br
 		return gitlab.MRRef{}, fmt.Errorf("%w %q (pass group/project!123 explicitly)", gitlab.ErrNoMRForBranch, branch)
 	}
 	return found, nil
+}
+
+// Both pack and ci can resolve the current branch, including fork MRs.
+// Validate local remotes and branch before consulting credentials.
+func (a *app) gitlabMRs(ctx context.Context, cfg config.Config, filter *triage.BotFilter, refs []gitlab.MRRef, projects map[string]string) (gitlabPackReader, []gitlab.MRRef, int) {
+	var source, branch string
+	var err error
+	if len(refs) == 0 {
+		source, branch, err = gitLabSourceBranch(ctx, projects)
+		if err != nil {
+			a.errf("error: %v\n", err)
+			return nil, nil, 1
+		}
+	}
+	svc, err := a.gitlabPack(ctx, cfg.GitLabHost, filter)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return nil, nil, 1
+	}
+	if branch != "" {
+		ref, err := currentMR(ctx, svc, source, projects["upstream"], branch)
+		if err != nil {
+			a.errf("error: %v\n", err)
+			return nil, nil, 1
+		}
+		refs = []gitlab.MRRef{ref}
+	}
+	return svc, refs, 0
 }

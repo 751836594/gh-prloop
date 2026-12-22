@@ -107,8 +107,15 @@ func TestAckCIValidationAndCleanPR(t *testing.T) {
 	h.app.configDir = func() (string, error) { return t.TempDir(), nil }
 	h.app.now = func() time.Time { return t0 }
 
-	if code := h.app.run(context.Background(), []string{"ack", "--ci", "--undo", "org/repo#5"}); code != 2 {
-		t.Fatalf("expected exit 2 for --ci --undo, got %d", code)
+	for _, args := range [][]string{
+		{"ack", "--ci", "--undo", "org/repo#5"},
+		{"ack", "--ci", "--list"},
+		{"ack", "--ci", "--clear"},
+	} {
+		h.stderr.Reset()
+		if code := h.app.run(context.Background(), args); code != 2 || !strings.Contains(h.stderr.String(), "requires GitLab") {
+			t.Fatalf("%v: expected exit 2 and a platform error, got %d and %q", args, code, h.stderr.String())
+		}
 	}
 	h.stdout.Reset()
 	h.stderr.Reset()

@@ -114,7 +114,7 @@ func TestGitLabAckBatchAndCurrentMR(t *testing.T) {
 		{"ack", "g/p!1", "broken"}, {"ack", "g/p!1", "owner/repo#2"}, {"ack", "owner/repo#2", "g/p!1"},
 		{"ack", "g/p!1", "https://wrong.test/g/p/-/merge_requests/2"},
 		{"ack", "--platform", "github", "g/p!1"}, {"ack", "--platform="},
-		{"ack", "--ci", "g/p!1"}, {"ack", "--ci", "--all-flakes"}, {"watch", "--platform="},
+		{"ack", "--ci", "--all-flakes", "g/p!1"}, {"watch", "--platform="},
 	} {
 		if code := h.app.run(context.Background(), args); code != 2 {
 			t.Fatalf("%v: exit %d", args, code)

@@ -85,13 +85,6 @@ _gh_prloop() {
         (( i++ ))
         continue
         ;;
-      inbox|pack|ack|watch)
-        subcmd="${words[i]}"
-        # _arguments expects words[1] to be the command it is completing.
-        shift $((i - 1)) words
-        (( CURRENT -= i - 1 ))
-        break
-        ;;
       -*)
         (( i++ ))
         continue
@@ -119,6 +112,9 @@ _gh_prloop() {
     return
   fi
 
+  # _arguments expects words[1] to be the command it is completing.
+  shift $((i - 1)) words
+  (( CURRENT -= i - 1 ))
   case "$subcmd" in
 `)
 	for _, cmd := range specs {
@@ -420,6 +416,11 @@ func generateFishCompletion() string {
 #
 # Persistent install:
 #   gh prloop completion fish > ~/.config/fish/completions/gh-prloop.fish
+
+# Load gh first. Its vendor script clears previously registered gh completions.
+if type -q gh
+    complete -C 'gh ' >/dev/null 2>&1
+end
 
 function __gh_prloop_is_gh_prloop
     set -l tokens (commandline -opc)

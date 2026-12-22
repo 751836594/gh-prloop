@@ -71,7 +71,7 @@ func (a *app) parsePackFlags(args []string) (f packFlags, handled bool, exitCode
 	includeDiff := fs.Bool("diff", false, "Include the unified diff (defaults to true with --role reviewer)")
 	fileFilterArg := fs.String("file", "", "Comma-separated file paths or basenames to include in diff (implies --diff)")
 	fs.IntVar(&f.opts.MaxDiffLines, "max-diff-lines", defaultMaxDiffLines, "Max diff lines when --diff is set (0 = unlimited)")
-	fs.BoolVar(&f.includeCI, "ci", true, "Include GitHub CI diagnostics or the GitLab pipeline link")
+	fs.BoolVar(&f.includeCI, "ci", true, "Include CI diagnostics and available pipeline links")
 	includeAnchors := fs.Bool("anchors", true, "Attach matching diff snippets to unaddressed comments")
 	includeBots := fs.Bool("include-bots", false, "Include automated bot comments/reviews")
 	extraBots := fs.String("ignore-bots", "", "Comma-separated extra bot logins to ignore")

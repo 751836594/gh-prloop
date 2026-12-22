@@ -11,6 +11,7 @@ import (
 	"github.com/751836594/gh-prloop/internal/github"
 	"github.com/751836594/gh-prloop/internal/i18n"
 	"github.com/751836594/gh-prloop/internal/render"
+	"github.com/751836594/gh-prloop/internal/review"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
@@ -20,6 +21,7 @@ const (
 )
 
 type ciPRResult struct {
+	Platform      string                `json:"platform,omitempty"`
 	Ref           github.PRRef          `json:"-"`
 	PR            string                `json:"pr"`
 	State         string                `json:"state,omitempty"`
@@ -31,10 +33,10 @@ type ciPRResult struct {
 	Error         string                `json:"error,omitempty"`
 	headSHA       string
 	failingChecks []string
-	err           error
 }
 
 type ciOptions struct {
+	platform      string
 	failedMode    bool
 	repoFilter    string
 	bucketArg     string
@@ -52,12 +54,13 @@ type ciOptions struct {
 func (a *app) parseCIOptions(args []string) (opts ciOptions, posArgs []string, handled bool, exitCode int) {
 	fs := flag.NewFlagSet("ci", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
-	failedMode := fs.Bool("failed", false, "Automatically scan open PRs with failing CI checks (CI_FAILED and APPROVED_CI_FAIL)")
-	repoFilter := fs.String("repo", "", "Filter repositories when --failed is set (comma-separated owner/repo)")
+	platform := fs.String("platform", "", "Platform: github, gitlab, or auto")
+	failedMode := fs.Bool("failed", false, "Automatically scan open PRs or MRs with failing CI checks (CI_FAILED and APPROVED_CI_FAIL)")
+	repoFilter := fs.String("repo", "", "Filter repositories when --failed is set (comma-separated repository paths)")
 	bucketArg := fs.String("bucket", "", "Filter failing buckets when --failed is set (CI_FAILED,APPROVED_CI_FAIL)")
-	limit := fs.Int("limit", 0, "Max open PRs to scan when --failed is set (0 = all)")
+	limit := fs.Int("limit", 0, "Max open PRs or MRs to scan when --failed is set (0 = all)")
 	cacheTTL := fs.Duration("cache", 0, "Reuse cached inbox snapshot when --failed is set (e.g. 60s; 0 disables)")
-	summaryOnly := fs.Bool("summary", false, "Show only root-cause summary groups (omit per-PR detail blocks)")
+	summaryOnly := fs.Bool("summary", false, "Show only root-cause summary groups (omit individual detail blocks)")
 	rerunFlakes := fs.Bool("rerun-flakes", false, "Explicitly re-run GitHub Actions jobs classified as LIKELY_EXTERNAL_OR_FLAKE (write action)")
 	dryRun := fs.Bool("dry-run", false, "Preview flaky GitHub Actions jobs that --rerun-flakes would re-run without calling GitHub write APIs")
 	langFlag := fs.String("lang", "", "Output language (en, zh, auto)")
@@ -65,6 +68,11 @@ func (a *app) parseCIOptions(args []string) (opts ciOptions, posArgs []string, h
 	noColor := fs.Bool("no-color", false, "Disable ANSI color output")
 	if h, code := a.parseSubcommandFlags(fs, "ci", args, true); h {
 		return ciOptions{}, nil, true, code
+	}
+	explicit, err := parsePlatformFlag(fs, *platform)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return ciOptions{}, nil, true, 2
 	}
 	if *cacheTTL < 0 {
 		a.errln("error: --cache must be >= 0")
@@ -79,10 +87,11 @@ func (a *app) parseCIOptions(args []string) (opts ciOptions, posArgs []string, h
 		return ciOptions{}, nil, true, 2
 	}
 	if *failedMode && fs.NArg() > 0 {
-		a.errln("error: --failed cannot be combined with explicit PR arguments")
+		a.errln("error: --failed cannot be combined with explicit PR or MR arguments")
 		return ciOptions{}, nil, true, 2
 	}
 	return ciOptions{
+		platform:      explicit,
 		failedMode:    *failedMode,
 		repoFilter:    *repoFilter,
 		bucketArg:     *bucketArg,
@@ -104,22 +113,49 @@ func (a *app) runCI(ctx context.Context, args []string) int {
 		return code
 	}
 
-	cfg := a.loadConfig()
+	inferred, err := referencesPlatform(posArgs)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 2
+	}
+	cfg, cfgErr := a.readConfig()
+	if cfgErr != nil && inferred != platformGitHub && opts.platform != platformGitHub {
+		a.errln("error: cannot select a platform without a readable config")
+		return 1
+	}
+	platform, err := selectPlatform(opts.platform, inferred, cfg.DefaultPlatform)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 2
+	}
+	var projects map[string]string
+	if platform == platformAuto || (platform == review.GitLab && len(posArgs) == 0 && !opts.failedMode && !opts.rerunFlakes) {
+		platform, projects, code = a.branchPlatform(ctx, platform, cfg)
+		if code != 0 {
+			return code
+		}
+	}
 	tr, langCode := a.resolveLang(opts.langFlag, cfg)
 	if langCode != 0 {
 		return langCode
 	}
 
+	if platform == review.GitLab {
+		tr.GitLab = true
+		return a.runGitLabCI(ctx, cfg, opts, posArgs, projects, tr)
+	}
 	if opts.failedMode {
 		return a.runCIFailed(ctx, cfg, opts, tr)
 	}
+	return a.runGitHubCI(ctx, posArgs, opts, triage.NewBotFilter(false, cfg.IgnoreBots), tr)
+}
 
+func (a *app) runGitHubCI(ctx context.Context, posArgs []string, opts ciOptions, botFilter *triage.BotFilter, tr i18n.Bundle) int {
 	svc, refs, code := a.resolveCIArgs(ctx, posArgs)
 	if code != 0 {
 		return code
 	}
 
-	botFilter := triage.NewBotFilter(false, cfg.IgnoreBots)
 	results := diagnosePRs(ctx, svc, refs, botFilter)
 	var (
 		reruns    []ciRerunResult
@@ -160,37 +196,49 @@ func (a *app) resolveCIArgs(ctx context.Context, args []string) (svc githubServi
 	return svc, []github.PRRef{ref}, 0
 }
 
+// forEachCI bounds work across changes or jobs. Callers store results by index.
+func forEachCI(count, limit int, run func(int)) {
+	if count <= 1 || limit == 1 {
+		for i := range count {
+			run(i)
+		}
+		return
+	}
+	var wg sync.WaitGroup
+	jobs := make(chan int)
+	for range min(count, limit) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				run(i)
+			}
+		}()
+	}
+	for i := range count {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+}
+
 func diagnosePRs(ctx context.Context, svc githubService, refs []github.PRRef, botFilter *triage.BotFilter) []ciPRResult {
 	results := make([]ciPRResult, len(refs))
-	if len(refs) == 1 {
-		results[0] = diagnoseSinglePR(ctx, svc, refs[0], botFilter)
-		return results
-	}
-
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, maxConcurrentPRDiagnoses)
-	for i, ref := range refs {
-		wg.Add(1)
-		go func(idx int, target github.PRRef) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				results[idx] = ciPRResult{Ref: target, PR: target.String(), Error: ctx.Err().Error(), err: ctx.Err()}
-				return
-			}
-			results[idx] = diagnoseSinglePR(ctx, svc, target, botFilter)
-		}(i, ref)
-	}
-	wg.Wait()
+	forEachCI(len(refs), maxConcurrentPRDiagnoses, func(i int) {
+		ref := refs[i]
+		if err := ctx.Err(); err != nil {
+			results[i] = ciPRResult{Ref: ref, PR: ref.String(), Error: err.Error()}
+			return
+		}
+		results[i] = diagnoseSinglePR(ctx, svc, ref, botFilter)
+	})
 	return results
 }
 
 func diagnoseSinglePR(ctx context.Context, svc githubService, ref github.PRRef, botFilter *triage.BotFilter) ciPRResult {
 	viewer, pr, err := svc.GetPullRequest(ctx, ref)
 	if err != nil {
-		return ciPRResult{Ref: ref, PR: ref.String(), Error: err.Error(), err: err}
+		return ciPRResult{Ref: ref, PR: ref.String(), Error: err.Error()}
 	}
 	return ciPRResult{
 		Ref:           ref,
@@ -207,12 +255,16 @@ func diagnoseSinglePR(ctx context.Context, svc githubService, ref github.PRRef, 
 }
 
 func (a *app) renderSingleCIResult(res ciPRResult, reruns []ciRerunResult, untouched int, opts ciOptions, tr i18n.Bundle) int {
-	if res.err != nil {
-		a.errf("error fetching %s: %v\n", res.Ref, res.err)
-		return 1
+	code := 0
+	if res.Error != "" {
+		a.errf("error fetching %s: %s\n", res.PR, res.Error)
+		if len(res.Diagnoses) == 0 {
+			return 1
+		}
+		code = 1
 	}
 	if opts.jsonOut {
-		return a.writeSingleCIJSON(res, reruns, opts)
+		return max(code, a.writeSingleCIJSON(res, reruns, opts))
 	}
 	st := render.NewStyleFor(a.stdout, opts.noColor)
 	a.renderCIDiagnosis(res, st, tr)
@@ -222,7 +274,7 @@ func (a *app) renderSingleCIResult(res ciPRResult, reruns []ciRerunResult, untou
 			return 1
 		}
 	}
-	return 0
+	return code
 }
 
 func (a *app) writeSingleCIJSON(res ciPRResult, reruns []ciRerunResult, opts ciOptions) int {
@@ -287,9 +339,11 @@ func (a *app) renderBatchCIDetails(results []ciPRResult, groups []triage.CIFailu
 func (a *app) renderCIResultList(results []ciPRResult, st render.Style, tr i18n.Bundle) {
 	rendered := 0
 	for _, r := range results {
-		if r.err != nil {
-			a.errf("error fetching %s: %v\n", r.Ref, r.err)
-			continue
+		if r.Error != "" {
+			a.errf("error fetching %s: %s\n", r.PR, r.Error)
+			if len(r.Diagnoses) == 0 {
+				continue
+			}
 		}
 		if rendered > 0 {
 			a.outln()
@@ -376,30 +430,15 @@ func diagnoseFailingChecks(ctx context.Context, svc githubService, ref github.PR
 	}
 
 	results := make([]triage.JobDiagnosis, len(failing))
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, maxConcurrentLogFetches)
-
-	for i, ch := range failing {
-		wg.Add(1)
-		go func(idx int, check github.CheckContext) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				results[idx] = triage.JobDiagnosis{
-					CheckName:      check.Name,
-					JobID:          check.JobID,
-					DetailsURL:     check.DetailsURL,
-					Classification: triage.CIUnknown,
-					Reason:         "canceled: " + ctx.Err().Error(),
-				}
-				return
-			}
-			results[idx] = diagnoseSingleCheck(ctx, svc, ref, pr.ChangedFiles, check)
-		}(i, ch)
-	}
-	wg.Wait()
+	forEachCI(len(failing), maxConcurrentLogFetches, func(i int) {
+		check := failing[i]
+		if err := ctx.Err(); err != nil {
+			results[i] = triage.JobDiagnosis{CheckName: check.Name, JobID: check.JobID, DetailsURL: check.DetailsURL,
+				Classification: triage.CIUnknown, Reason: "canceled: " + err.Error()}
+			return
+		}
+		results[i] = diagnoseSingleCheck(ctx, svc, ref, pr.ChangedFiles, check)
+	})
 	return results
 }
 

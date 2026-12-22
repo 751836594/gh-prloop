@@ -426,3 +426,29 @@ func TestInboxProjectStars(t *testing.T) {
 		}
 	}
 }
+
+func TestCIChangedFilesChecksHead(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       []string
+		wantErr    bool
+	}{
+		{"matching", `{"diffHeadSha":"abc","diffStats":[{"path":"main.go"}]}`, []string{"main.go"}, false},
+		{"new commit", `{"diffHeadSha":"def","diffStats":[{"path":"main.go"}]}`, nil, true},
+		{"unavailable", `{"diffHeadSha":"abc","diffStats":null}`, nil, false},
+		{"empty", `{"diffHeadSha":"abc","diffStats":[]}`, []string{}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := graphClient(t, 1, func(req graphQLRequest) string {
+				if req.Variables["project"] != "g/sub/app" || req.Variables["iid"] != "7" || strings.Contains(req.Query, "notes") {
+					t.Errorf("unexpected CI file query: %+v", req)
+				}
+				return `{"data":{"project":{"mergeRequest":` + tc.body + `}}}`
+			})
+			files, err := c.CIChangedFiles(context.Background(), MRRef{Project: "g/sub/app", IID: 7}, "abc")
+			if (err != nil) != tc.wantErr || !reflect.DeepEqual(files, tc.want) {
+				t.Fatalf("files %v, error %v", files, err)
+			}
+		})
+	}
+}
