@@ -67,7 +67,7 @@ type mergeRequest struct {
 	}
 }
 
-type pipeline struct{ SHA, Status string }
+type pipeline struct{ SHA, Status, Path string }
 
 type note struct {
 	ID, Body, URL string
@@ -186,6 +186,9 @@ func (mr *mergeRequest) applyNotes(pr *review.Change) error {
 		}
 		seen[id] = true
 		comment := review.Comment{DatabaseID: id, URL: n.URL, Author: n.Author.author(), CreatedAt: n.CreatedAt, Body: n.Body}
+		if comment.URL == "" && mr.WebURL != "" {
+			comment.URL = mr.WebURL + "#note_" + strconv.FormatInt(id, 10)
+		}
 		if !n.Discussion.Resolvable && n.Position == nil {
 			pr.Comments = append(pr.Comments, comment)
 			continue
@@ -194,14 +197,14 @@ func (mr *mergeRequest) applyNotes(pr *review.Change) error {
 		if !ok {
 			i = len(pr.ReviewThreads)
 			threads[n.Discussion.ID] = i
-			pr.ReviewThreads = append(pr.ReviewThreads, review.Thread{IsResolved: n.Discussion.Resolved})
+			pr.ReviewThreads = append(pr.ReviewThreads, review.Thread{DiscussionID: n.Discussion.ID, IsResolved: n.Discussion.Resolved})
 		}
 		thread := &pr.ReviewThreads[i]
 		thread.Comments = append(thread.Comments, comment)
 		if pos := n.Position; pos != nil && thread.Path == "" {
-			thread.Path, thread.Line = pos.NewPath, pos.NewLine
+			thread.Path, thread.Line, thread.DiffSide = pos.NewPath, pos.NewLine, "new"
 			if pos.NewLine == nil && pos.OldLine != nil {
-				thread.Path, thread.Line = pos.OldPath, pos.OldLine
+				thread.Path, thread.Line, thread.DiffSide = pos.OldPath, pos.OldLine, "old"
 			}
 			head := pos.DiffRefs.HeadSHA
 			thread.IsOutdated = head != "" && pr.HeadSHA != "" && head != pr.HeadSHA

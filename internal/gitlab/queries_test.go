@@ -125,7 +125,8 @@ func TestInboxQueryComplexity(t *testing.T) {
 func TestGetMergeRequest(t *testing.T) {
 	client := graphClient(t, 1, func(req graphQLRequest) string {
 		if req.Variables["project"] != "g/sub/p" || req.Variables["iid"] != "12" ||
-			!strings.Contains(req.Query, "diffStats") || !strings.Contains(req.Query, "description") {
+			!strings.Contains(req.Query, "diffStats") || !strings.Contains(req.Query, "description") ||
+			!strings.Contains(req.Query, "headPipeline { sha status path }") {
 			t.Errorf("unexpected detail query: %v", req.Variables)
 		}
 		return `{"data":{"currentUser":{"username":"me"},"project":{"mergeRequest":{
@@ -133,7 +134,7 @@ func TestGetMergeRequest(t *testing.T) {
 			"targetProject":{"fullPath":"g/sub/p"},"sourceProject":{"fullPath":"me/fork"},"author":{"username":"me"},
 			"state":"opened","draft":true,"detailedMergeStatus":"MERGEABLE","sourceBranch":"topic","targetBranch":"main",
 			"diffHeadSha":"abc","commits":{"nodes":[{"sha":"abc","title":"Fix","author":{"username":"dev"},"committedDate":"2026-01-01T00:00:00Z"}]},
-			"headPipeline":{"sha":"abc","status":"FAILED"},
+			"headPipeline":{"sha":"abc","status":"FAILED","path":"/g/sub/p/-/pipelines/8"},
 			"diffStats":[{"path":"file.go","additions":3,"deletions":2}]
 		}}}}`
 	})
@@ -145,10 +146,26 @@ func TestGetMergeRequest(t *testing.T) {
 		HeadRepo: "me/fork", HeadRef: "topic", BaseRef: "main", HeadSHA: "abc",
 		HeadCommitAuthor: "dev", HeadCommitTitle: "Fix", HeadCommitDate: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		CIState: "FAILURE", Mergeable: "MERGEABLE", ReviewDecision: "REVIEW_REQUIRED",
+		PipelineURL:  client.baseURL + "/g/sub/p/-/pipelines/8",
 		ChangedFiles: []string{"file.go"}, FileStats: []review.ChangedFile{{Path: "file.go", Additions: 3, Deletions: 2}},
 	}
 	if err != nil || viewer != "me" || !reflect.DeepEqual(pr, want) {
 		t.Fatalf("viewer %q, merge request %+v, error %v", viewer, pr, err)
+	}
+}
+
+func TestMergeRequestLinksExcludeStalePipeline(t *testing.T) {
+	const mrURL = "https://gitlab.example.test/g/p/-/merge_requests/12"
+	client := graphClient(t, 1, func(graphQLRequest) string {
+		return `{"data":{"currentUser":{"username":"me"},"project":{"mergeRequest":{
+			"iid":"12","targetProject":{"fullPath":"g/p"},"webUrl":"` + mrURL + `","diffHeadSha":"new",
+			"headPipeline":{"sha":"old","status":"FAILED","path":"/g/p/-/pipelines/123"},
+			"notes":{"nodes":[{"id":"gid://gitlab/Note/42","body":"check this"}]}
+		}}}}`
+	})
+	_, mr, err := client.GetMergeRequest(context.Background(), MRRef{Project: "g/p", IID: 12})
+	if err != nil || mr.PipelineURL != "" || mr.CIState != "UNKNOWN" || len(mr.Comments) != 1 || mr.Comments[0].URL != mrURL+"#note_42" {
+		t.Fatalf("incorrect merge request links: %+v, %v", mr, err)
 	}
 }
 

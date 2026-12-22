@@ -2,6 +2,7 @@ package pack
 
 import (
 	"path"
+	"strconv"
 	"strings"
 )
 
@@ -70,34 +71,20 @@ type filteredDiff struct {
 	omittedFiles    []string
 }
 
-type keptDiffSection struct {
+type diffSection struct {
 	path string
 	text string
 }
 
-// parseDiffFileStats counts added and deleted lines per file from a unified diff.
-func parseDiffFileStats(rawDiff string) map[string]diffFileStats {
-	sections := splitDiffSections(rawDiff)
-	if len(sections) == 0 {
-		return nil
-	}
-	stats := make(map[string]diffFileStats, len(sections))
-	for _, sec := range sections {
-		filePath := extractDiffFilePath(sec)
-		if filePath == "" {
-			continue
-		}
-		stats[filePath] = countSectionStats(sec)
-	}
-	return stats
-}
-
 func countSectionStats(section string) diffFileStats {
 	var st diffFileStats
+	var inHunk bool
 	for _, line := range strings.Split(section, "\n") {
 		switch {
-		case strings.HasPrefix(line, "+++ ") || strings.HasPrefix(line, "--- "):
-			continue
+		case strings.HasPrefix(line, "@@ "):
+			inHunk = true
+		case !inHunk && (strings.HasPrefix(line, "+++ ") || strings.HasPrefix(line, "--- ")):
+			continue // File headers before the first hunk are not changed lines.
 		case strings.HasPrefix(line, "+"):
 			st.additions++
 		case strings.HasPrefix(line, "-"):
@@ -110,25 +97,24 @@ func countSectionStats(section string) diffFileStats {
 // filterAndCapDiff strips noisy lockfile/generated file sections from a unified diff
 // and optionally caps the remaining output to maxLines (0 = unlimited).
 func filterAndCapDiff(rawDiff string, maxLines int) (filtered string, skippedFiles []string, truncatedLines int) {
-	res := filterDiff(rawDiff, maxLines, nil)
+	res := filterDiff(splitDiffSections(rawDiff), maxLines, nil)
 	return res.content, res.skippedNoisy, res.truncatedLines
 }
 
 // filterDiff filters a unified diff by optional file paths/basenames (or skips noisy
 // lockfile/generated files when no file filter is set) and caps remaining lines to maxLines.
-func filterDiff(rawDiff string, maxLines int, fileFilters []string) filteredDiff {
+func filterDiff(sections []diffSection, maxLines int, fileFilters []string) filteredDiff {
 	filters := normalizeFileFilters(fileFilters)
-	sections := splitDiffSections(rawDiff)
 
 	var (
-		kept    []keptDiffSection
+		kept    []diffSection
 		skipped []string
 	)
 	for _, sec := range sections {
-		filePath := extractDiffFilePath(sec)
+		filePath := sec.path
 		if len(filters) > 0 {
 			if filePath != "" && matchesFileFilter(filePath, filters) {
-				kept = append(kept, keptDiffSection{path: filePath, text: sec})
+				kept = append(kept, sec)
 			}
 			continue
 		}
@@ -136,7 +122,7 @@ func filterDiff(rawDiff string, maxLines int, fileFilters []string) filteredDiff
 			skipped = append(skipped, filePath)
 			continue
 		}
-		kept = append(kept, keptDiffSection{path: filePath, text: sec})
+		kept = append(kept, sec)
 	}
 
 	if len(kept) == 0 {
@@ -167,7 +153,7 @@ func filterDiff(rawDiff string, maxLines int, fileFilters []string) filteredDiff
 	}
 }
 
-func findOmittedFiles(kept []keptDiffSection, maxLines int) []string {
+func findOmittedFiles(kept []diffSection, maxLines int) []string {
 	var omitted []string
 	offset := 0
 	for _, k := range kept {
@@ -202,21 +188,18 @@ func matchesFileFilter(filePath string, filters []string) bool {
 	return false
 }
 
-func splitDiffSections(rawDiff string) []string {
-	lines := strings.SplitAfter(rawDiff, "\n")
-	var (
-		sections []string
-		cur      strings.Builder
-	)
-	for _, line := range lines {
-		if strings.HasPrefix(line, "diff --git ") && cur.Len() > 0 {
-			sections = append(sections, cur.String())
-			cur.Reset()
+// Each section shares the original diff text. A pack reuses these slices for
+// file stats, every comment anchor and the filtered diff.
+func splitDiffSections(raw string) []diffSection {
+	var sections []diffSection
+	for raw != "" {
+		end := len(raw)
+		if i := strings.Index(raw, "\ndiff --git "); i >= 0 {
+			end = i + 1
 		}
-		cur.WriteString(line)
-	}
-	if cur.Len() > 0 {
-		sections = append(sections, cur.String())
+		text := raw[:end]
+		sections = append(sections, diffSection{path: extractDiffFilePath(text), text: text})
+		raw = raw[end:]
 	}
 	return sections
 }
@@ -227,6 +210,12 @@ func extractDiffFilePath(section string) string {
 		return ""
 	}
 	rest := strings.TrimPrefix(firstLine, "diff --git ")
+	if oldPath, err := strconv.QuotedPrefix(rest); err == nil {
+		return decodeDiffHeaderPath(strings.TrimSpace(rest[len(oldPath):]))
+	}
+	if _, afterB, ok := strings.Cut(rest, ` "b/`); ok {
+		return decodeDiffHeaderPath(`"b/` + strings.TrimSpace(afterB))
+	}
 	if _, afterB, ok := strings.Cut(rest, " b/"); ok {
 		return strings.Trim(strings.TrimSpace(afterB), `"`)
 	}
@@ -235,6 +224,13 @@ func extractDiffFilePath(section string) string {
 		return ""
 	}
 	return strings.TrimPrefix(strings.Trim(fields[len(fields)-1], `"`), "b/")
+}
+
+func decodeDiffHeaderPath(p string) string {
+	if unquoted, err := strconv.Unquote(p); err == nil {
+		p = unquoted
+	}
+	return strings.TrimPrefix(p, "b/")
 }
 
 func isNoisyDiffFile(filePath string) bool {

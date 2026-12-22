@@ -200,7 +200,7 @@ func TestCompletionScriptsPassShellSyntaxCheck(t *testing.T) {
 	}
 }
 
-func TestBashInboxPlatformCompletion(t *testing.T) {
+func TestBashPlatformCompletion(t *testing.T) {
 	path, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("bash not installed")
@@ -218,7 +218,10 @@ printf '%s\n' "${COMPREPLY[@]}"
 	}{
 		{[]string{"gh-prloop", "inbox", "--platform", "="}, "github gitlab auto"},
 		{[]string{"gh", "prloop", "inbox", "--platform", "=", "gitl"}, "gitlab"},
-		{[]string{"gh", "prloop", "pack", "--platform", "=", "gitl"}, ""},
+		{[]string{"gh-prloop", "pack", "--platform", ""}, "github gitlab auto"},
+		{[]string{"gh", "prloop", "pack", "--platform", "gitl"}, "gitlab"},
+		{[]string{"gh", "prloop", "pack", "--platform", "=", "gitl"}, "gitlab"},
+		{[]string{"gh", "prloop", "ci", "--platform", "gitl"}, ""},
 	} {
 		args := append([]string{"--noprofile", "--norc", "-c", script, "bash"}, tc.args...)
 		cmd := exec.CommandContext(context.Background(), path, args...)
@@ -230,33 +233,44 @@ printf '%s\n' "${COMPREPLY[@]}"
 	}
 }
 
-func TestZshInboxPlatformCompletion(t *testing.T) {
+func TestZshPlatformCompletion(t *testing.T) {
 	path, err := exec.LookPath("zsh")
 	if err != nil {
 		t.Skip("zsh not installed")
 	}
 	script := generateZshCompletion() + `
 _arguments() { printf '%s\n' "$words[1] $CURRENT" "$@"; }
-words=(gh-prloop --lang zh inbox --platform gitl)
+words=(gh-prloop --lang zh "$1" --platform gitl)
 CURRENT=6
 _gh_prloop
 `
-	cmd := exec.CommandContext(context.Background(), path, "-f", "-c", script)
-	cmd.Env = []string{"PATH=" + t.TempDir()}
-	out, err := cmd.CombinedOutput()
-	if err != nil || !strings.HasPrefix(string(out), "inbox 3\n") || !strings.Contains(string(out), "github gitlab auto") {
-		t.Fatalf("zsh completion did not pass the inbox words and choices to _arguments: %v\n%s", err, out)
+	dir := t.TempDir()
+	for _, command := range []string{"inbox", "pack"} {
+		cmd := exec.CommandContext(context.Background(), path, "-f", "-c", script, "zsh", command)
+		cmd.Env = []string{"PATH=" + dir}
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "]:platform:(github gitlab auto)") {
+			t.Errorf("zsh completion for %s did not pass platform choices to _arguments: %v\n%s", command, err, out)
+		}
+		if !strings.HasPrefix(string(out), command+" 3\n") {
+			t.Errorf("zsh completion did not pass the %s words to _arguments:\n%s", command, out)
+		}
 	}
 }
 
-func TestFishInboxPlatformCompletion(t *testing.T) {
+func TestFishPlatformCompletion(t *testing.T) {
 	path, err := exec.LookPath("fish")
 	if err != nil {
 		t.Skip("fish not installed")
 	}
 	dir := t.TempDir()
 	script := "set -g fish_complete_path \"$argv[1]\"\n" + generateFishCompletion()
-	script += "\ncomplete -C 'gh prloop inbox --platform gitl'\ncomplete -C 'gh-prloop inbox --platform=aut'\n"
+	script += `
+complete -C 'gh prloop inbox --platform gitl'
+complete -C 'gh-prloop inbox --platform=aut'
+complete -C 'gh prloop pack --platform gitl'
+complete -C 'gh-prloop pack --platform=aut'
+`
 	cmd := exec.CommandContext(context.Background(), path, "--no-config", "--private", "-c", script, dir)
 	cmd.Env = []string{"PATH=" + dir}
 	out, err := cmd.CombinedOutput()
@@ -265,7 +279,7 @@ func TestFishInboxPlatformCompletion(t *testing.T) {
 		value, _, _ := strings.Cut(line, "\t")
 		choices = append(choices, value)
 	}
-	if err != nil || strings.Join(choices, " ") != "gitlab --platform=auto" {
-		t.Fatalf("fish completion for inbox got %q (err=%v)", out, err)
+	if err != nil || strings.Join(choices, " ") != "gitlab --platform=auto gitlab --platform=auto" {
+		t.Fatalf("fish platform completion got %q (err=%v)", out, err)
 	}
 }

@@ -1,11 +1,11 @@
 ---
 name: gh-prloop
-description: Triage authored or review-requested GitHub pull requests and GitLab merge requests with gh-prloop. For GitHub PRs, also diagnose flaky vs. real CI failures (including external checks such as CodeQL, Codecov, and Vercel), protect approved PRs (APPROVED_CI_FAIL), pack review/diffHunk/file:line context for coding agents, and locally acknowledge non-blocking maintainer notes. Use for open PR or MR triage, GitHub review follow-up, failing GitHub CI jobs, or GitHub contributor stats.
+description: Triage authored or review-requested GitHub pull requests and GitLab merge requests with gh-prloop and pack their review context for coding agents. For GitHub PRs, also diagnose CI failures, protect approved PRs (APPROVED_CI_FAIL), and locally acknowledge non-blocking maintainer notes. Use for PR or MR triage and review follow-up, failing GitHub CI jobs, or GitHub contributor stats.
 ---
 
 # `gh-prloop` — Post-PR Follow-up Workflow
 
-Use `gh prloop` (or standalone `gh-prloop`) to triage open GitHub PRs or GitLab merge requests (MRs) with bot noise filtered. For GitHub PRs, use the follow-up commands to inspect review feedback and diagnose failing checks.
+Use `gh prloop` (or standalone `gh-prloop`) to triage open GitHub PRs or GitLab merge requests (MRs) and pack their review feedback with bot noise filtered. Use `gh prloop ci` to diagnose failing GitHub checks.
 
 ## 1. Check Installation
 
@@ -75,7 +75,19 @@ For a self-managed instance, set the API host in `config.json` first, for exampl
 
 Use the inbox filters, sorting, grouping, and English or Chinese output. `--format md` exports Markdown. `--json` returns an array whose entries include `"platform": "gitlab"` and a `pr` field. Report MRs using `group/subgroup/project!123` and their GitLab links.
 
-GitLab inbox bypasses GitHub's local state files and runs with implicit `--no-acks`. It ignores `cacheTTL` and returns an error for explicit `--cache` or `--changes`. End the GitLab workflow after reporting inbox results. Keep `ack`, `watch`, `ci`, `stats`, `doctor`, `pack`, and follow-up with `gh pr` or `gh api` scoped to GitHub PRs.
+GitLab inbox bypasses GitHub's local state files and runs with implicit `--no-acks`. It ignores `cacheTTL` and returns an error for explicit `--cache` or `--changes`. Keep `ack`, `watch`, `ci`, `stats`, `doctor`, and follow-up with `gh pr` or `gh api` scoped to GitHub PRs.
+
+#### Pack a GitLab MR
+
+```bash
+gh prloop pack --role reviewer 'group/subgroup/project!123'
+gh prloop pack 'https://gitlab.com/group/subgroup/project/-/merge_requests/123' --json
+gh prloop pack --platform gitlab
+```
+
+A GitLab reference or an HTTPS MR URL on `gitlabHost` or a configured alias selects GitLab ahead of `defaultPlatform`. An explicit `--platform github` or `--platform gitlab` must match the reference. For branch lookup, use `--platform gitlab`, `--platform auto`, or the corresponding `defaultPlatform`. Lookup supports `origin` as the fork and `upstream` as the target. If multiple MRs match, pass the full reference or URL.
+
+Reviewer mode includes the MR description and filtered diff by default. Use `--diff=false` to skip the full diff. The same `--diff`, `--file`, `--max-diff-lines`, `--anchors`, bot filters, and output flags apply. The GitLab CI section shows pipeline status and a link when available. Use `--ci=false` to omit pipeline details. Report any warnings about diff content omitted by GitLab. GitLab JSON includes `"platform": "gitlab"` and a `pr` field.
 
 ### Step B — Act on GitHub PRs by Triage Bucket
 
@@ -156,9 +168,9 @@ Persistent defaults can be configured in `~/.config/gh-prloop/config.json` (or `
 }
 ```
 
-- `defaultPlatform` selects `github` (default), `gitlab`, or `auto` for `inbox`. An explicit `--platform` takes precedence. Only `auto` checks Git fetch remotes. If no remote matches or matches conflict, pass `--platform github` or `--platform gitlab`.
-- `gitlabHost` sets the GitLab API host as `host[:port]` without a scheme. It defaults to `gitlab.com`. GitLab API requests always use this host.
-- `gitlabRemoteHosts` is an optional string array of remote host aliases recognized by `auto`, for example `["gitlab-mirror.example.com"]`.
+- `defaultPlatform` selects `github` (default), `gitlab`, or `auto` for `inbox` and for `pack` without a PR or MR reference. `--platform` overrides this setting. `auto` uses Git fetch remotes. If no remote matches or both platforms match, pass `--platform github` or `--platform gitlab`.
+- `gitlabHost` sets the GitLab API host as `host[:port]` without a scheme. It defaults to `gitlab.com`. GitLab API requests use this host and its credentials.
+- `gitlabRemoteHosts` is an optional string array of aliases used to recognize Git fetch remotes and HTTPS MR URLs, for example `["gitlab-mirror.example.com"]`.
 
 Pass `--lang zh` (or `en` / `auto`) on any command, or set `GH_PRLOOP_LANG` / `"lang"` in `config.json`, when the user prefers localized Chinese or English terminal output (`--json` and `pack` remain canonical). Pass `--no-color` (or set `NO_COLOR=1`) to force plain uncolored text.
 

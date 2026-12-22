@@ -44,15 +44,15 @@ func TestPipelineState(t *testing.T) {
 		want     string
 	}{
 		{nil, "NO_CI"},
-		{&pipeline{"older", "FAILED"}, "UNKNOWN"},
-		{&pipeline{"", "FAILED"}, "UNKNOWN"},
-		{&pipeline{"head", "SUCCESS"}, "SUCCESS"},
-		{&pipeline{"head", "FAILED"}, "FAILURE"},
-		{&pipeline{"head", "RUNNING"}, "PENDING"},
-		{&pipeline{"head", "MANUAL"}, "MANUAL"},
-		{&pipeline{"head", "CANCELED"}, "CANCELED"},
-		{&pipeline{"head", "SKIPPED"}, "SKIPPED"},
-		{&pipeline{"head", "UNRECOGNIZED"}, "UNKNOWN"},
+		{&pipeline{SHA: "older", Status: "FAILED"}, "UNKNOWN"},
+		{&pipeline{SHA: "", Status: "FAILED"}, "UNKNOWN"},
+		{&pipeline{SHA: "head", Status: "SUCCESS"}, "SUCCESS"},
+		{&pipeline{SHA: "head", Status: "FAILED"}, "FAILURE"},
+		{&pipeline{SHA: "head", Status: "RUNNING"}, "PENDING"},
+		{&pipeline{SHA: "head", Status: "MANUAL"}, "MANUAL"},
+		{&pipeline{SHA: "head", Status: "CANCELED"}, "CANCELED"},
+		{&pipeline{SHA: "head", Status: "SKIPPED"}, "SKIPPED"},
+		{&pipeline{SHA: "head", Status: "UNRECOGNIZED"}, "UNKNOWN"},
 	} {
 		mr := mergeRequest{DiffHeadSHA: "head", HeadPipeline: tc.pipeline}
 		if got := mr.ciState(); got != tc.want {
@@ -88,13 +88,13 @@ func TestNotesAcrossDiscussions(t *testing.T) {
 	}
 	newLine, oldLine := 4, 7
 	want := []review.Thread{
-		{Path: "new.go", Line: &newLine, Comments: []review.Comment{
+		{DiscussionID: "a", Path: "new.go", Line: &newLine, DiffSide: "new", Comments: []review.Comment{
 			{DatabaseID: 5000000003, Author: &review.Author{Login: "dev", TypeName: "User"},
 				URL:       "https://example.org/g/p/-/merge_requests/1#note_5000000003",
 				CreatedAt: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), Body: "rename"},
 			{DatabaseID: 5, Body: "reply"},
 		}},
-		{Path: "old.go", Line: &oldLine, IsResolved: true, IsOutdated: true, Comments: []review.Comment{{DatabaseID: 4}}},
+		{DiscussionID: "b", Path: "old.go", Line: &oldLine, DiffSide: "old", IsResolved: true, IsOutdated: true, Comments: []review.Comment{{DatabaseID: 4}}},
 	}
 	if !reflect.DeepEqual(pr.ReviewThreads, want) {
 		t.Fatalf("threads = %+v, want %+v", pr.ReviewThreads, want)

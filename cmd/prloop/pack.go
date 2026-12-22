@@ -8,16 +8,21 @@ import (
 	"strings"
 
 	"github.com/751836594/gh-prloop/internal/config"
-	"github.com/751836594/gh-prloop/internal/github"
 	"github.com/751836594/gh-prloop/internal/pack"
 	"github.com/751836594/gh-prloop/internal/render"
+	"github.com/751836594/gh-prloop/internal/review"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
-const defaultMaxDiffLines = 400
+const (
+	defaultMaxDiffLines = 400
+	packUsage           = "usage: gh prloop pack [owner/repo#number|group/project!number|URL] [flags]"
+)
 
 type packJSONBundle struct {
-	PR                  github.PullRequest    `json:"pr"`
+	Platform            string                `json:"platform,omitempty"`
+	Warnings            []string              `json:"warnings,omitempty"`
+	PR                  review.Change         `json:"pr"`
 	Role                triage.Role           `json:"role"`
 	State               string                `json:"state,omitempty"`
 	Bucket              triage.Bucket         `json:"bucket"`
@@ -29,109 +34,166 @@ type packJSONBundle struct {
 	Markdown            string                `json:"markdown"`
 }
 
+type packFlags struct {
+	args                              []string
+	platform                          string
+	cfg                               config.Config
+	filter                            *triage.BotFilter
+	opts                              pack.Options
+	includeCI                         bool
+	jsonOut, copyOut, rawOut, noColor bool
+}
+
 func (a *app) runPack(ctx context.Context, args []string) int {
-	fs := flag.NewFlagSet("pack", flag.ContinueOnError)
-	fs.SetOutput(a.stderr)
-	roleArg := fs.String("role", "author", "Pack perspective: author (default, follow-up bundle) or reviewer (AI code-review bundle with PR description and diff)")
-	includeDiff := fs.Bool("diff", false, "Include the unified PR diff in the prompt bundle (lockfiles filtered; defaults to true with --role reviewer)")
-	fileFilterArg := fs.String("file", "", "Comma-separated file paths or basenames to include in diff (implies --diff)")
-	maxDiffLines := fs.Int("max-diff-lines", defaultMaxDiffLines, "Max diff lines when --diff is set (0 = unlimited)")
-	includeCI := fs.Bool("ci", true, "Include extracted error snippets for failing CI jobs")
-	includeAnchors := fs.Bool("anchors", true, "Attach matching diff snippets for file:line references in unaddressed comments")
-	includeBots := fs.Bool("include-bots", false, "Include automated bot comments/reviews")
-	extraBots := fs.String("ignore-bots", "", "Comma-separated extra bot logins to ignore")
-	copyOut := fs.Bool("copy", false, "Copy canonical raw Markdown (or JSON with --json) to the system clipboard")
-	jsonOut := fs.Bool("json", false, "Output structured JSON context bundle including canonical Markdown")
-	rawOut := fs.Bool("raw", false, "Output raw unstyled Markdown even in an interactive terminal")
-	noColor := fs.Bool("no-color", false, "Disable ANSI terminal styling (outputs raw Markdown)")
-	if handled, code := a.parseSubcommandFlags(fs, "pack", args, true); handled {
+	flags, handled, code := a.parsePackFlags(args)
+	if handled {
 		return code
 	}
-	if *maxDiffLines < 0 {
-		a.errln("error: --max-diff-lines must be >= 0")
-		return 2
+	var remotes fetchRemotes
+	if len(flags.args) == 0 && flags.platform != platformGitHub {
+		var err error
+		remotes, err = readFetchRemotes(ctx, flags.cfg)
+		if err != nil {
+			a.errf("error: %v\n", err)
+			return 1
+		}
+		if flags.platform == platformAuto {
+			flags.platform, err = remotes.platform()
+			if err != nil {
+				a.errf("error: %v\n", err)
+				return 2
+			}
+		}
 	}
-	if *rawOut && *jsonOut {
+	if flags.platform == review.GitLab {
+		return a.packGitLab(ctx, flags, remotes.gitlab)
+	}
+	return a.packGitHub(ctx, flags)
+}
+
+func (a *app) parsePackFlags(args []string) (f packFlags, handled bool, exitCode int) {
+	fs := flag.NewFlagSet("pack", flag.ContinueOnError)
+	fs.SetOutput(a.stderr)
+	platform := fs.String("platform", "", "Platform: github, gitlab, or auto")
+	roleArg := fs.String("role", "author", "Pack perspective: author (default) or reviewer")
+	includeDiff := fs.Bool("diff", false, "Include the unified diff (defaults to true with --role reviewer)")
+	fileFilterArg := fs.String("file", "", "Comma-separated file paths or basenames to include in diff (implies --diff)")
+	fs.IntVar(&f.opts.MaxDiffLines, "max-diff-lines", defaultMaxDiffLines, "Max diff lines when --diff is set (0 = unlimited)")
+	fs.BoolVar(&f.includeCI, "ci", true, "Include GitHub CI diagnostics or the GitLab pipeline link")
+	includeAnchors := fs.Bool("anchors", true, "Attach matching diff snippets to unaddressed comments")
+	includeBots := fs.Bool("include-bots", false, "Include automated bot comments/reviews")
+	extraBots := fs.String("ignore-bots", "", "Comma-separated extra bot logins to ignore")
+	fs.BoolVar(&f.copyOut, "copy", false, "Copy canonical raw Markdown (or JSON with --json) to the system clipboard")
+	fs.BoolVar(&f.jsonOut, "json", false, "Output structured JSON context bundle including canonical Markdown")
+	fs.BoolVar(&f.rawOut, "raw", false, "Output raw unstyled Markdown even in an interactive terminal")
+	fs.BoolVar(&f.noColor, "no-color", false, "Disable ANSI terminal styling (outputs raw Markdown)")
+	if h, code := a.parseSubcommandFlags(fs, "pack", args, true); h {
+		return f, true, code
+	}
+	switch {
+	case fs.NArg() > 1:
+		a.errln(packUsage)
+		return f, true, 2
+	case f.opts.MaxDiffLines < 0:
+		a.errln("error: --max-diff-lines must be >= 0")
+		return f, true, 2
+	case f.rawOut && f.jsonOut:
 		a.errln("error: --raw cannot be combined with --json")
-		return 2
+		return f, true, 2
+	case flagProvided(fs, "platform") && strings.TrimSpace(*platform) == "":
+		a.errln("error: invalid --platform (expected github, gitlab, or auto)")
+		return f, true, 2
 	}
 	role, err := triage.ParseRole(*roleArg)
 	if err != nil {
 		a.errf("error: %v\n", err)
-		return 2
+		return f, true, 2
 	}
+	f.args = fs.Args()
+	var configErr error
+	f.cfg, configErr = a.readConfig()
+	f.platform, err = selectPlatform(*platform, referencePlatform(fs.Arg(0)), f.cfg.DefaultPlatform)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return f, true, 2
+	}
+	if configErr != nil && f.platform != platformGitHub {
+		a.errln("error: cannot select a platform without a readable config")
+		return f, true, 1
+	}
+	if !flagProvided(fs, "max-diff-lines") && f.cfg.MaxDiffLines != nil {
+		f.opts.MaxDiffLines = *f.cfg.MaxDiffLines
+	}
+	f.opts.Role = role
+	f.opts.DisableAnchors = !*includeAnchors
+	f.opts.FileFilters = cleanTrimmedCSV(*fileFilterArg)
+	f.opts.IncludeDiff = *includeDiff || len(f.opts.FileFilters) > 0 || (role == triage.RoleReviewer && !flagProvided(fs, "diff"))
+	f.filter = triage.NewBotFilter(*includeBots, mergeBotLists(f.cfg.IgnoreBots, splitCSV(*extraBots)))
+	return f, false, 0
+}
 
-	svc, ref, code := a.resolvePRArg(ctx, fs.Args(), "usage: gh prloop pack [owner/repo#number|PR-URL] [--role author|reviewer] [--diff] [--file path] [--max-diff-lines=400] [--ci=true]")
+func (f *packFlags) needsDiff(item *triage.TriagedPR) bool {
+	return f.opts.IncludeDiff || (!f.opts.DisableAnchors && pack.HasCommentAnchors(item.UnaddressedFeedback, &item.PR))
+}
+
+func (a *app) packGitHub(ctx context.Context, f packFlags) int {
+	svc, ref, code := a.resolvePRArg(ctx, f.args, packUsage)
 	if code != 0 {
 		return code
 	}
-
 	viewer, pr, err := svc.GetPullRequest(ctx, ref)
 	if err != nil {
 		a.errf("error fetching %s: %v\n", ref, err)
 		return 1
 	}
-
-	cfg := a.loadConfig()
-	effectiveMaxDiff := *maxDiffLines
-	if !flagProvided(fs, "max-diff-lines") && cfg.MaxDiffLines != nil {
-		effectiveMaxDiff = *cfg.MaxDiffLines
+	item := classifyForPack(f.opts.Role, pr, viewer, f.filter)
+	if f.includeCI && len(item.FailingChecks) > 0 {
+		f.opts.Diagnoses = diagnoseFailingChecks(ctx, svc, ref, pr)
 	}
-	fileFilters := cleanTrimmedCSV(*fileFilterArg)
-	wantDiff := *includeDiff || len(fileFilters) > 0 || (role == triage.RoleReviewer && !flagProvided(fs, "diff"))
-
-	botFilter := triage.NewBotFilter(*includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(*extraBots)))
-	item := classifyForPack(role, pr, viewer, botFilter)
-	opts := a.buildPackOptions(ctx, svc, ref, item, role, *includeCI, wantDiff, *includeAnchors, effectiveMaxDiff, fileFilters)
-	md := pack.RenderMarkdown(item, opts)
-	return a.emitPackOutput(ctx, cfg, ref, item, opts, md, *jsonOut, *copyOut, *rawOut, *noColor)
+	if f.needsDiff(&item) {
+		diffText, err := svc.FetchPRDiff(ctx, ref.Owner, ref.Repo, ref.Number)
+		if err != nil {
+			a.errf("warning: could not fetch diff: %v\n", err)
+		} else {
+			f.opts.DiffText = diffText
+		}
+	}
+	return a.emitPackOutput(ctx, ref.String(), item, f)
 }
 
-func (a *app) emitPackOutput(
-	ctx context.Context,
-	cfg config.Config,
-	ref github.PRRef,
-	item triage.TriagedPR,
-	opts pack.Options,
-	md string,
-	jsonOut, copyOut, rawOut, noColor bool,
-) int {
+func (a *app) emitPackOutput(ctx context.Context, ref string, item triage.TriagedPR, f packFlags) int {
+	md := pack.RenderMarkdown(item, f.opts)
 	bundle := packJSONBundle{
+		Platform:            item.Platform,
+		Warnings:            f.opts.Warnings,
 		PR:                  item.PR,
-		Role:                opts.Role,
+		Role:                f.opts.Role,
 		State:               strings.ToUpper(strings.TrimSpace(item.PR.State)),
 		Bucket:              item.Bucket,
 		Reason:              item.Reason,
 		EffectiveReview:     item.EffectiveReview,
 		UnaddressedFeedback: item.UnaddressedFeedback,
 		FailingChecks:       item.FailingChecks,
-		Diagnoses:           opts.Diagnoses,
+		Diagnoses:           f.opts.Diagnoses,
 		Markdown:            md,
 	}
-	if copyOut {
-		return a.copyPackOutput(ctx, cfg, ref, bundle, md, jsonOut, noColor)
+	if f.copyOut {
+		return a.copyPackOutput(ctx, ref, bundle, f)
 	}
-	if jsonOut {
+	if f.jsonOut {
 		return a.writeJSON(bundle)
 	}
-	if !rawOut {
-		md = render.Markdown(md, a.style(noColor))
+	if !f.rawOut {
+		md = render.Markdown(md, a.style(f.noColor))
 	}
 	a.outstr(md)
 	return 0
 }
 
-func (a *app) copyPackOutput(
-	ctx context.Context,
-	cfg config.Config,
-	ref github.PRRef,
-	bundle packJSONBundle,
-	md string,
-	jsonOut, noColor bool,
-) int {
-	payload := md
+func (a *app) copyPackOutput(ctx context.Context, ref string, bundle packJSONBundle, f packFlags) int {
+	payload := bundle.Markdown
 	kind := "Markdown"
-	if jsonOut {
+	if f.jsonOut {
 		encoded, err := encodeJSONString(bundle)
 		if err != nil {
 			a.errf("error encoding JSON: %v\n", err)
@@ -148,9 +210,9 @@ func (a *app) copyPackOutput(
 		a.errf("error copying to clipboard: %v\n", err)
 		return 1
 	}
-	tr, _ := a.resolveLang("", cfg)
-	st := a.style(noColor)
-	a.outln(st.Green("✓ " + tr.PackCopied(ref.String(), kind, len(payload), estimateTokens(payload))))
+	tr, _ := a.resolveLang("", f.cfg)
+	st := a.style(f.noColor)
+	a.outln(st.Green("✓ " + tr.PackCopied(ref, kind, len(payload), estimateTokens(payload))))
 	return 0
 }
 
@@ -165,7 +227,7 @@ func encodeJSONString(v any) (string, error) {
 	return buf.String(), nil
 }
 
-func classifyForPack(role triage.Role, pr github.PullRequest, viewer string, botFilter *triage.BotFilter) triage.TriagedPR {
+func classifyForPack(role triage.Role, pr review.Change, viewer string, botFilter *triage.BotFilter) triage.TriagedPR {
 	if role == triage.RoleReviewer {
 		return triage.ClassifyReviewer(pr, viewer, botFilter)
 	}
@@ -184,36 +246,4 @@ func cleanTrimmedCSV(raw string) []string {
 		}
 	}
 	return out
-}
-
-func (a *app) buildPackOptions(
-	ctx context.Context,
-	svc githubService,
-	ref github.PRRef,
-	item triage.TriagedPR,
-	role triage.Role,
-	includeCI, includeDiff, includeAnchors bool,
-	maxDiffLines int,
-	fileFilters []string,
-) pack.Options {
-	opts := pack.Options{
-		Role:           role,
-		IncludeDiff:    includeDiff,
-		MaxDiffLines:   maxDiffLines,
-		FileFilters:    fileFilters,
-		DisableAnchors: !includeAnchors,
-	}
-	if includeCI && len(item.FailingChecks) > 0 {
-		opts.Diagnoses = diagnoseFailingChecks(ctx, svc, ref, item.PR)
-	}
-	needDiff := includeDiff || (includeAnchors && pack.HasCommentAnchors(item.UnaddressedFeedback, item.PR.ChangedFiles))
-	if needDiff {
-		diffText, err := svc.FetchPRDiff(ctx, ref.Owner, ref.Repo, ref.Number)
-		if err != nil {
-			a.errf("warning: could not fetch diff: %v\n", err)
-		} else {
-			opts.DiffText = diffText
-		}
-	}
-	return opts
 }

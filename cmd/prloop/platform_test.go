@@ -74,7 +74,7 @@ func TestPlatformFromFetchRemotes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := platformFromFetchRemotes(tt.remotes, tt.cfg)
+			got, err := parseFetchRemotes(tt.remotes, tt.cfg).platform()
 			if got != tt.want {
 				t.Errorf("platform = %q, want %q", got, tt.want)
 			}
@@ -91,7 +91,8 @@ func TestPlatformFromFetchRemotes(t *testing.T) {
 	}
 }
 
-func TestResolvePlatformAutoUsesFetchRemote(t *testing.T) {
+func testFetchRemotes(t *testing.T, remotes ...[]string) string {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is unavailable")
 	}
@@ -106,17 +107,23 @@ func TestResolvePlatformAutoUsesFetchRemote(t *testing.T) {
 	t.Setenv("GIT_CONFIG_PARAMETERS", "")
 
 	ctx := context.Background()
-	for _, args := range [][]string{
-		{"init", "--quiet", "--template="},
-		{"remote", "add", "origin", "ssh://git@mirror.example.test:2222/group/project.git"},
-		{"remote", "set-url", "--push", "origin", "git@github.com:org/project.git"},
-	} {
+	init := []string{"init", "--quiet", "--template=", "--initial-branch=fix/issue"}
+	for _, args := range append([][]string{init}, remotes...) {
 		cmd := exec.CommandContext(ctx, "git", args...)
 		cmd.Dir = dir
 		if err := cmd.Run(); err != nil {
 			t.Fatalf("prepare temporary Git repository: %v", err)
 		}
 	}
+	return dir
+}
+
+func TestResolvePlatformAutoUsesFetchRemote(t *testing.T) {
+	testFetchRemotes(t,
+		[]string{"remote", "add", "origin", "ssh://git@mirror.example.test:2222/group/project.git"},
+		[]string{"remote", "set-url", "--push", "origin", "git@github.com:org/project.git"},
+	)
+	ctx := context.Background()
 	cfg := config.Config{
 		DefaultPlatform:   "github",
 		GitLabHost:        "gitlab.example.test:8443",

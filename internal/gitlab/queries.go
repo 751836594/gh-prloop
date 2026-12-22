@@ -31,7 +31,7 @@ const (
   id iid title webUrl state draft updatedAt author { username }
   sourceProject { fullPath } sourceBranch targetBranch
   diffHeadSha commits(first: 1) { nodes { sha title committedDate author { username } } }
-  conflicts detailedMergeStatus headPipeline { sha status }
+  conflicts detailedMergeStatus
   approved approvedBy(first: 20) ` + approverFields + `
   reviewers(first: 20) ` + reviewerFields + `
   notes(filter: ONLY_COMMENTS, first: 50) ` + noteFields
@@ -41,6 +41,7 @@ const (
   project(fullPath: $project) {
     mergeRequest(iid: $iid) {
       targetProject { fullPath } description diffStats { path additions deletions }
+      headPipeline { sha status path }
       ` + mrFields + `
     }
   }
@@ -55,6 +56,7 @@ func inboxQuery(field string) string {
       ` + pageFields + `
       nodes {
         targetProject { fullPath starCount @include(if: $stars) }
+        headPipeline { sha status }
         ` + mrFields + `
       }
     }
@@ -199,7 +201,11 @@ func (c *Client) GetMergeRequest(ctx context.Context, ref MRRef) (string, review
 	if data.Project.MergeRequest == nil {
 		return "", review.Change{}, fmt.Errorf("merge request %s not found or inaccessible", ref)
 	}
-	change, err := c.change(ctx, data.Project.MergeRequest)
+	mr := data.Project.MergeRequest
+	change, err := c.change(ctx, mr)
+	if p := mr.HeadPipeline; p != nil && p.SHA != "" && p.SHA == change.HeadSHA && p.Path != "" {
+		change.PipelineURL = c.baseURL + p.Path
+	}
 	return data.CurrentUser.Username, change, err
 }
 

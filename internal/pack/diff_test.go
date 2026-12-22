@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/gitlab"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
@@ -155,19 +156,20 @@ func TestParseDiffFileStatsAndFileFilters(t *testing.T) {
 		"",
 	}, "\n")
 
-	stats := parseDiffFileStats(multiDiff)
+	sections := splitDiffSections(multiDiff)
+	stats := buildFileStatsMap(nil, sections)
 	if got := stats["internal/mcppool/http_server.go"]; got.additions != 2 || got.deletions != 1 {
 		t.Fatalf("unexpected http_server.go stats: %+v", got)
 	}
 
 	// Basename filter matches targeted file and excludes sibling files.
-	byBase := filterDiff(multiDiff, 0, []string{"http_server.go"})
+	byBase := filterDiff(sections, 0, []string{"http_server.go"})
 	if !strings.Contains(byBase.content, "newLine1()") || strings.Contains(byBase.content, "http_server_test.go") {
 		t.Fatalf("unexpected basename filtered diff:\n%s", byBase.content)
 	}
 
 	// Explicit --file filter allows inspecting a lockfile when requested directly.
-	explicitLock := filterDiff(multiDiff, 0, []string{"./go.sum"})
+	explicitLock := filterDiff(sections, 0, []string{"./go.sum"})
 	if !strings.Contains(explicitLock.content, "mod v1.0.0") || len(explicitLock.skippedNoisy) != 0 {
 		t.Fatalf("expected explicit go.sum filter to include go.sum:\n%+v", explicitLock)
 	}
@@ -196,6 +198,51 @@ func TestParseDiffFileStatsAndFileFilters(t *testing.T) {
 	} {
 		if !strings.Contains(capped, want) {
 			t.Errorf("capped markdown missing %q:\n%s", want, capped)
+		}
+	}
+}
+
+func TestGitLabUnifiedDiffUsesPackFiltersAndStats(t *testing.T) {
+	const (
+		filePath = "src b/new name.go"
+		binary   = "src/icon.png"
+		lockfile = "web/package-lock.json"
+	)
+	diff, warnings := gitlab.UnifiedDiff([]gitlab.Diff{
+		{NewPath: lockfile, Patch: "@@ -0,0 +1 @@\n+lockfile\n"},
+		{OldPath: "src b/old name.go", NewPath: filePath, RenamedFile: true, Patch: "@@ -1 +1 @@\n--- old\n+++ new\n"},
+		{NewPath: binary, Patch: "Binary files a/src/icon.png and b/src/icon.png differ\n"},
+	})
+	if len(warnings) != 0 {
+		t.Fatalf("unexpected diff warnings: %v", warnings)
+	}
+	sections := splitDiffSections(diff)
+	stats := buildFileStatsMap(nil, sections)
+	if len(stats) != 3 || stats[filePath] != (diffFileStats{additions: 1, deletions: 1}) || stats[binary] != (diffFileStats{}) {
+		t.Fatalf("unexpected GitLab diff stats: %+v", stats)
+	}
+	for _, filter := range []string{filePath, "new name.go"} {
+		result := filterDiff(sections, 0, []string{filter})
+		if result.unmatchedFilter || len(splitDiffSections(result.content)) != 1 || extractDiffFilePath(result.content) != filePath {
+			t.Errorf("filter %q did not select %q: %+v", filter, filePath, result)
+		}
+	}
+	capped := filterDiff(sections, 6, nil)
+	if capped.truncatedLines != 2 || len(capped.omittedFiles) != 1 || capped.omittedFiles[0] != binary ||
+		len(capped.skippedNoisy) != 1 || capped.skippedNoisy[0] != lockfile {
+		t.Errorf("unexpected capped GitLab diff: %+v", capped)
+	}
+}
+
+func TestExtractDiffFilePathMixedQuoting(t *testing.T) {
+	tests := []struct{ header, path string }{
+		{`diff --git "a/old b/name.go" b/new name.go`, "new name.go"},
+		{`diff --git a/old name.go "b/new b/name.go"`, "new b/name.go"},
+		{`diff --git a/old.go "b/pr\303\251nom.go"`, "prénom.go"},
+	}
+	for _, tt := range tests {
+		if got := extractDiffFilePath(tt.header); got != tt.path {
+			t.Errorf("extractDiffFilePath(%q) = %q, want %q", tt.header, got, tt.path)
 		}
 	}
 }

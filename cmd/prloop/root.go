@@ -60,6 +60,7 @@ type app struct {
 	stderr        io.Writer
 	service       func(context.Context) (githubService, error)
 	gitlabInbox   func(ctx context.Context, host string, stars bool) (inboxReader, error)
+	gitlabPack    func(context.Context, string) (gitlabPackReader, error)
 	tokenSource   func(context.Context) (string, error)
 	currentPR     func(context.Context, githubService) (github.PRRef, error)
 	configDir     func() (string, error)
@@ -100,6 +101,9 @@ func defaultApp() *app {
 			}
 			c.IncludeStars = stars
 			return c, nil
+		},
+		gitlabPack: func(ctx context.Context, host string) (gitlabPackReader, error) {
+			return gitlab.NewClient(ctx, host)
 		},
 		tokenSource: func(ctx context.Context) (string, error) {
 			_, src, err := github.ResolveTokenWithSource(ctx)

@@ -211,6 +211,10 @@ func TestBilingualMessagesAndFormatters(t *testing.T) {
 }
 
 func TestSubcommandHelpSpecs(t *testing.T) {
+	wantByCommand := map[string][]string{
+		"inbox": {"--platform <github|gitlab|auto>", "gh prloop --platform gitlab", "inbox --platform gitlab --role reviewer", "inbox --platform github --changes"},
+		"pack":  {"--platform <github|gitlab|auto>", "pack --platform gitlab", "pack --role reviewer 'group/subgroup/project!123'"},
+	}
 	for _, b := range []Bundle{For(LangEN), For(LangZH)} {
 		if b.HelpHint("inbox") == "" {
 			t.Error("empty HelpHint")
@@ -220,11 +224,9 @@ func TestSubcommandHelpSpecs(t *testing.T) {
 			if !ok || !strings.Contains(txt, "gh prloop "+spec.Name) {
 				t.Errorf("SubcommandHelp(%q) missing header (ok=%v)", spec.Name, ok)
 			}
-			if spec.Name == "inbox" {
-				for _, want := range []string{"--platform <github|gitlab|auto>", "gh prloop --platform gitlab", "inbox --platform gitlab --role reviewer", "inbox --platform github --changes"} {
-					if !strings.Contains(txt, want) {
-						t.Errorf("%s inbox help missing %q", b.Lang, want)
-					}
+			for _, want := range wantByCommand[spec.Name] {
+				if !strings.Contains(txt, want) {
+					t.Errorf("%s %s help missing %q", b.Lang, spec.Name, want)
 				}
 			}
 		}

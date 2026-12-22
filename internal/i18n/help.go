@@ -35,6 +35,7 @@ type CommandSpec struct {
 var (
 	allBucketValues     = []string{"ACTION_REQUIRED", "CONFLICTING", "CI_FAILED", "APPROVED_CI_FAIL", "APPROVED", "AWAITING_RE_REVIEW", "WAITING_REVIEW"}
 	failingBucketValues = []string{"CI_FAILED", "APPROVED_CI_FAIL"}
+	platformValues      = []string{"github", "gitlab", "auto"}
 	roleValues          = []string{"author", "reviewer"}
 	langValues          = []string{"en", "zh", "auto"}
 	inboxFormatValues   = []string{"text", "md", "markdown", "json"}
@@ -62,7 +63,7 @@ var commandSpecs = []CommandSpec{
 				ValueHintEN: "github|gitlab|auto",
 				DescEN:      "Select the inbox platform (github by default, auto detects from Git fetch remotes)",
 				DescZH:      "选择 inbox 平台（默认 github，auto 根据 Git fetch remote 判断）",
-				Values:      []string{"github", "gitlab", "auto"},
+				Values:      platformValues,
 			},
 			{Name: "role", ValueHintEN: "author|reviewer", DescEN: "View your open PRs or MRs (author, default) or incoming review requests (reviewer)", DescZH: "查看自己发起的 PR 或 MR（author，默认），或请求你评审的 PR 或 MR（reviewer）", Values: roleValues},
 			{Name: "repo", ValueHintEN: "owner/repo,...", DescEN: "Filter by repository or GitLab project path (comma-separated)", DescZH: "按仓库或 GitLab 项目路径过滤，多个路径用逗号分隔"},
@@ -146,20 +147,29 @@ var commandSpecs = []CommandSpec{
 	},
 	{
 		Name:      "pack",
-		SummaryEN: "Export a token-efficient Markdown prompt bundle for coding agents (Claude/Codex/Cursor)",
-		SummaryZH: "导出面向 Coding Agent（Claude/Codex/Cursor 等）的高信噪比 Markdown 上下文",
+		SummaryEN: "Pack GitHub PR or GitLab MR context as Markdown for coding agents",
+		SummaryZH: "将 GitHub PR 或 GitLab MR 的上下文打包成 Markdown，供 Coding Agent 使用",
 		UsageEN: []string{
 			"gh prloop pack [owner/repo#number|PR-URL] [flags]",
+			"gh prloop pack ['group/subgroup/project!number'|MR-URL] [flags]",
 		},
 		UsageZH: []string{
 			"gh prloop pack [owner/repo#编号|PR链接] [参数]",
+			"gh prloop pack ['group/subgroup/project!编号'|MR链接] [参数]",
 		},
 		Flags: []FlagSpec{
+			{
+				Name:        "platform",
+				ValueHintEN: "github|gitlab|auto",
+				DescEN:      "Select the platform. Without a reference, auto uses Git fetch remotes",
+				DescZH:      "选择平台。省略引用时，auto 根据 Git 远程仓库的拉取地址判断",
+				Values:      platformValues,
+			},
 			{Name: "role", ValueHintEN: "author|reviewer", DescEN: "Pack perspective: author (follow-up bundle) or reviewer (AI code-review bundle)", DescZH: "打包视角：author（跟进修复上下文）或 reviewer（AI 代码评审上下文）", Values: roleValues},
-			{Name: "diff", IsBool: true, DescEN: "Include filtered unified PR diff (defaults to true with --role reviewer)", DescZH: "附带过滤锁文件后的 unified diff（--role reviewer 默认开启）"},
+			{Name: "diff", IsBool: true, DescEN: "Include filtered unified diff (defaults to true with --role reviewer)", DescZH: "附带过滤锁文件后的 unified diff（--role reviewer 默认开启）"},
 			{Name: "file", ValueHintEN: "path,...", ValueHintZH: "文件路径,...", DescEN: "Comma-separated file paths or basenames to include in diff (implies --diff)", DescZH: "仅导出指定文件或文件名的 diff（逗号分隔，自动开启 --diff）"},
 			{Name: "max-diff-lines", ValueHintEN: "n", DescEN: "Max diff lines when --diff is set (default 400; 0 = unlimited)", DescZH: "开启 --diff 时的最大行数上限（默认 400；0 表示不截断）"},
-			{Name: "ci", IsBool: true, DescEN: "Include extracted error snippets for failing CI jobs (default true)", DescZH: "包含失败 CI 任务的报错日志摘要（默认 true）"},
+			{Name: "ci", IsBool: true, DescEN: "Include GitHub CI diagnostics or GitLab pipeline status and link (default true)", DescZH: "附带 GitHub CI 诊断或 GitLab 流水线状态和链接（默认 true）"},
 			{Name: "anchors", IsBool: true, DescEN: "Attach matching diff snippets for file:line comment references (default true)", DescZH: "自动提取评论中 file:line 锚点对应的 diff 代码片段（默认 true）"},
 			{Name: "include-bots", IsBool: true, DescEN: "Include automated bot comments and reviews", DescZH: "包含自动化机器人评论与评审"},
 			{Name: "ignore-bots", ValueHintEN: "logins", ValueHintZH: "账号列表", DescEN: "Comma-separated extra bot logins to ignore", DescZH: "额外忽略的机器人账号（逗号分隔）"},
@@ -173,12 +183,16 @@ var commandSpecs = []CommandSpec{
 			"gh prloop pack owner/repo#123 --diff | claude -p -",
 			"gh prloop pack --role reviewer owner/repo#123 --copy",
 			"gh prloop pack owner/repo#123 --json",
+			"gh prloop pack --role reviewer 'group/subgroup/project!123'",
+			"gh prloop pack --platform gitlab",
 		},
 		ExamplesZH: []string{
 			"gh prloop pack --copy",
 			"gh prloop pack owner/repo#123 --diff | claude -p -",
 			"gh prloop pack --role reviewer owner/repo#123 --copy",
 			"gh prloop pack owner/repo#123 --json",
+			"gh prloop pack --role reviewer 'group/subgroup/project!123'",
+			"gh prloop pack --platform gitlab",
 		},
 	},
 	{

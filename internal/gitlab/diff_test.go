@@ -12,6 +12,96 @@ import (
 	"testing"
 )
 
+func TestUnifiedDiffCompletesFileHeaders(t *testing.T) {
+	const hunk = "@@ -1 +1 @@\n--- old text\n+++ new text\n"
+	tests := []struct {
+		name string
+		diff Diff
+		want string
+	}{
+		{
+			name: "headerless hunk",
+			diff: Diff{OldPath: "src/my file.go", NewPath: "src/my file.go", Patch: strings.TrimSuffix(hunk, "\n")},
+			want: "diff --git a/src/my file.go b/src/my file.go\n--- a/src/my file.go\n+++ b/src/my file.go\n" + hunk,
+		},
+		{
+			name: "file headers only",
+			diff: Diff{OldPath: "main.go", NewPath: "main.go", Patch: "--- a/main.go\n+++ b/main.go\n" + hunk},
+			want: "diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n" + hunk,
+		},
+		{
+			name: "complete patch",
+			diff: Diff{OldPath: "main.go", NewPath: "main.go", Patch: "diff --git a/main.go b/main.go\nindex 123..456 100644\n--- a/main.go\n+++ b/main.go\n" + hunk},
+			want: "diff --git a/main.go b/main.go\nindex 123..456 100644\n--- a/main.go\n+++ b/main.go\n" + hunk,
+		},
+		{
+			name: "complete patch without separate paths",
+			diff: Diff{Patch: "diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n" + hunk},
+			want: "diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n" + hunk,
+		},
+		{
+			name: "old header with git header and metadata",
+			diff: Diff{OldPath: "main.go", NewPath: "main.go", Patch: "diff --git a/main.go b/main.go\nindex 123..456 100644\n--- a/main.go\n" + hunk},
+			want: "diff --git a/main.go b/main.go\nindex 123..456 100644\n--- a/main.go\n+++ b/main.go\n" + hunk,
+		},
+		{
+			name: "new file with only destination header",
+			diff: Diff{NewPath: "new.txt", NewFile: true, Patch: "new file mode 100644\n+++ b/new.txt\n@@ -0,0 +1 @@\n+added\n"},
+			want: "diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+added\n",
+		},
+		{
+			name: "deleted file",
+			diff: Diff{OldPath: "gone.txt", DeletedFile: true, Patch: "@@ -1 +0,0 @@\n-deleted\n"},
+			want: "diff --git a/gone.txt b/gone.txt\n--- a/gone.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-deleted\n",
+		},
+		{
+			name: "complete rename patch with ambiguous Git header",
+			diff: Diff{
+				OldPath: "src b/old.txt", NewPath: "src/new name.txt", RenamedFile: true,
+				Patch: "diff --git a/src b/old.txt b/src/new name.txt\n--- a/src b/old.txt\t\n+++ b/src/new name.txt\t\n" + hunk,
+			},
+			want: "diff --git \"a/src b/old.txt\" b/src/new name.txt\n--- a/src b/old.txt\t\n+++ b/src/new name.txt\t\n" + hunk,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, warnings := UnifiedDiff([]Diff{tt.diff})
+			if got != tt.want || len(warnings) != 0 {
+				t.Fatalf("UnifiedDiff() = %q, %v; want %q and no warnings", got, warnings, tt.want)
+			}
+		})
+	}
+}
+
+func TestUnifiedDiffMetadataAndWarnings(t *testing.T) {
+	diffs := []Diff{
+		{OldPath: "old.txt", NewPath: "new.txt", RenamedFile: true},
+		{NewPath: "hidden.go", Collapsed: true},
+		{NewPath: "icon.png", Patch: "Binary files a/icon.png and b/icon.png differ\n"},
+		{OldPath: "large.bin", DeletedFile: true, TooLarge: true},
+		{NewPath: "empty-new", NewFile: true, BMode: "100644"},
+		{OldPath: "empty-deleted", DeletedFile: true, AMode: "100644"},
+		{NewPath: "script.sh", AMode: "100644", BMode: "100755"},
+		{NewPath: "opaque.bin", Patch: "\n"},
+		{NewPath: "partial.txt", Patch: "--- a/partial.txt"},
+	}
+	want := "diff --git a/old.txt b/new.txt\nrename from old.txt\nrename to new.txt\n" +
+		"diff --git a/icon.png b/icon.png\nBinary files a/icon.png and b/icon.png differ\n" +
+		"diff --git a/empty-new b/empty-new\nnew file mode 100644\n" +
+		"diff --git a/empty-deleted b/empty-deleted\ndeleted file mode 100644\n" +
+		"diff --git a/script.sh b/script.sh\nold mode 100644\nnew mode 100755\n" +
+		"diff --git a/opaque.bin b/opaque.bin\n" +
+		"diff --git a/partial.txt b/partial.txt\n--- a/partial.txt\n+++ b/partial.txt\n"
+	wantWarnings := []string{
+		`GitLab omitted the diff for "hidden.go" (collapsed)`,
+		`GitLab omitted the diff for "large.bin" (too large)`,
+	}
+	got, warnings := UnifiedDiff(diffs)
+	if got != want || !slices.Equal(warnings, wantWarnings) {
+		t.Fatalf("UnifiedDiff() = %q, %v; want %q, %v", got, warnings, want, wantWarnings)
+	}
+}
+
 func TestFetchMRDiffPaginates(t *testing.T) {
 	other := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("pagination requested the server named in the Link header")

@@ -44,16 +44,19 @@ func BucketOrder(b Bucket) int {
 }
 
 type HumanEvent struct {
-	ID       int64     `json:"id,omitempty"`
-	URL      string    `json:"url,omitempty"`
-	Time     time.Time `json:"time"`
-	Author   string    `json:"author"`
-	Kind     string    `json:"kind"` // comment, review:CHANGES_REQUESTED, review:COMMENTED, review:APPROVED, thread
-	Path     string    `json:"path,omitempty"`
-	Line     int       `json:"line,omitempty"`
-	Body     string    `json:"body"`
-	DiffHunk string    `json:"diffHunk,omitempty"`
-	Resolved bool      `json:"resolved,omitempty"`
+	DiscussionID string    `json:"discussionId,omitempty"`
+	ID           int64     `json:"id,omitempty"`
+	URL          string    `json:"url,omitempty"`
+	Time         time.Time `json:"time"`
+	Author       string    `json:"author"`
+	Kind         string    `json:"kind"` // comment, review:CHANGES_REQUESTED, review:COMMENTED, review:APPROVED, thread
+	Path         string    `json:"path,omitempty"`
+	Line         int       `json:"line,omitempty"`
+	DiffSide     string    `json:"diffSide,omitempty"`
+	Outdated     bool      `json:"outdated,omitempty"`
+	Body         string    `json:"body"`
+	DiffHunk     string    `json:"diffHunk,omitempty"`
+	Resolved     bool      `json:"resolved,omitempty"`
 }
 
 // AckInfo holds local acknowledgment state for a single PR: an optional timestamp
@@ -361,15 +364,18 @@ func makeThreadEvent(th review.Thread, c review.Comment) HumanEvent {
 		line = *th.Line
 	}
 	return HumanEvent{
-		ID:       c.DatabaseID,
-		URL:      c.URL,
-		Time:     c.CreatedAt,
-		Author:   c.Author.Login,
-		Kind:     "thread",
-		Path:     th.Path,
-		Line:     line,
-		Body:     strings.TrimSpace(c.Body),
-		DiffHunk: c.DiffHunk,
+		ID:           c.DatabaseID,
+		URL:          c.URL,
+		Time:         c.CreatedAt,
+		Author:       c.Author.Login,
+		Kind:         "thread",
+		Path:         th.Path,
+		Line:         line,
+		DiscussionID: th.DiscussionID,
+		DiffSide:     th.DiffSide,
+		Outdated:     th.DiffSide != "" && th.IsOutdated,
+		Body:         strings.TrimSpace(c.Body),
+		DiffHunk:     c.DiffHunk,
 	}
 }
 

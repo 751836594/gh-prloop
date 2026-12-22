@@ -33,11 +33,13 @@ type Review struct {
 }
 
 type Thread struct {
-	IsResolved bool      `json:"isResolved"`
-	IsOutdated bool      `json:"isOutdated"`
-	Path       string    `json:"path"`
-	Line       *int      `json:"line"`
-	Comments   []Comment `json:"comments"`
+	DiscussionID string    `json:"discussionId,omitempty"`
+	IsResolved   bool      `json:"isResolved"`
+	IsOutdated   bool      `json:"isOutdated"`
+	DiffSide     string    `json:"diffSide,omitempty"`
+	Path         string    `json:"path"`
+	Line         *int      `json:"line"`
+	Comments     []Comment `json:"comments"`
 }
 
 type Annotation struct {
@@ -94,6 +96,7 @@ type Change struct {
 	Mergeable        string        `json:"mergeable"`
 	ReviewDecision   string        `json:"reviewDecision"`
 	CIState          string        `json:"ciState"`
+	PipelineURL      string        `json:"pipelineUrl,omitempty"`
 	UpdatedAt        time.Time     `json:"updatedAt"`
 	ChangedFiles     []string      `json:"changedFiles,omitempty"`
 	FileStats        []ChangedFile `json:"fileStats,omitempty"`
