@@ -6,7 +6,7 @@
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20(Go%20stdlib)-10b981)](go.mod)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**English** | [简体中文](README_CN.md)
+**English** | [简体中文](README_CN.md) | [Roadmap](ROADMAP.md)
 
 **Follow up on GitHub pull requests and GitLab merge requests from your terminal.**
 
