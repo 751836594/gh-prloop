@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/review"
 )
 
 const (
@@ -23,9 +23,9 @@ const (
 
 // InboxCacheEntry stores a single cached open-PR snapshot for a query key.
 type InboxCacheEntry struct {
-	Viewer    string               `json:"viewer"`
-	PRs       []github.PullRequest `json:"prs"`
-	FetchedAt time.Time            `json:"fetchedAt"`
+	Viewer    string          `json:"viewer"`
+	PRs       []review.Change `json:"prs"`
+	FetchedAt time.Time       `json:"fetchedAt"`
 }
 
 // InboxCache stores keyed inbox snapshots on disk in dir/inbox-cache.json.

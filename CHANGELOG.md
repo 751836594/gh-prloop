@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-22
+
+### Added
+
+- Triage GitLab merge requests with `gh prloop inbox --platform gitlab`. Add `--role reviewer` to see incoming review requests. The inbox tracks overview feedback and individual discussions separately and flags new commits after a review.
+- Pack an MR with `gh prloop pack 'group/project!123'`, an HTTPS MR URL, or the current branch. Reviewer packs include both sides of open discussions, a filtered diff, and pipeline status when available. Markdown summarizes omitted diffs and JSON retains all warnings.
+- Use GitLab.com or set `gitlabHost` for a self-managed instance. Authenticate with `GITLAB_TOKEN` or an existing `glab` login. GitHub remains the default. Choose `--platform auto` to detect the platform from Git remotes.
+
+### Fixed
+
+- Prefer an exact file path when attaching diff snippets to review comments. Skip ambiguous filenames so a comment cannot pick up code from the wrong file.
+
 ## [0.8.0] - 2026-12-21
 
 ### Added
@@ -165,7 +177,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/751836594/gh-prloop/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/751836594/gh-prloop/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/751836594/gh-prloop/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/751836594/gh-prloop/compare/v0.6.2...v0.7.0

@@ -20,13 +20,16 @@ const (
 
 // Config holds optional persistent user defaults loaded from config.json.
 type Config struct {
-	IgnoreBots       []string      `json:"ignoreBots,omitempty"`
-	IgnoreRepos      []string      `json:"ignoreRepos,omitempty"`
-	ExcludeDrafts    bool          `json:"excludeDrafts,omitempty"`
-	MaxDiffLines     *int          `json:"maxDiffLines,omitempty"`
-	CacheTTL         string        `json:"cacheTTL,omitempty"`
-	Lang             string        `json:"lang,omitempty"`
-	CacheTTLDuration time.Duration `json:"-"`
+	IgnoreBots        []string      `json:"ignoreBots,omitempty"`
+	IgnoreRepos       []string      `json:"ignoreRepos,omitempty"`
+	ExcludeDrafts     bool          `json:"excludeDrafts,omitempty"`
+	MaxDiffLines      *int          `json:"maxDiffLines,omitempty"`
+	CacheTTL          string        `json:"cacheTTL,omitempty"`
+	Lang              string        `json:"lang,omitempty"`
+	DefaultPlatform   string        `json:"defaultPlatform,omitempty"`
+	GitLabHost        string        `json:"gitlabHost,omitempty"`
+	GitLabRemoteHosts []string      `json:"gitlabRemoteHosts,omitempty"`
+	CacheTTLDuration  time.Duration `json:"-"`
 }
 
 // LoadConfig reads user configuration from dir/config.json. Missing files return a zero Config.
@@ -108,12 +111,15 @@ func normalizeAndValidateConfig(cfg Config) (Config, error) {
 	} else {
 		cfg.Lang = ""
 	}
-	cfg.IgnoreBots = cleanBotList(cfg.IgnoreBots)
-	cfg.IgnoreRepos = cleanBotList(cfg.IgnoreRepos)
+	cfg.IgnoreBots = cleanStringList(cfg.IgnoreBots)
+	cfg.IgnoreRepos = cleanStringList(cfg.IgnoreRepos)
+	cfg.DefaultPlatform = strings.TrimSpace(cfg.DefaultPlatform)
+	cfg.GitLabHost = strings.TrimSpace(cfg.GitLabHost)
+	cfg.GitLabRemoteHosts = cleanStringList(cfg.GitLabRemoteHosts)
 	return cfg, nil
 }
 
-func cleanBotList(raw []string) []string {
+func cleanStringList(raw []string) []string {
 	if len(raw) == 0 {
 		return nil
 	}

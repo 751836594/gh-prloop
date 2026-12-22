@@ -93,3 +93,24 @@ func TestInitInteractiveWizard(t *testing.T) {
 		t.Fatalf("unexpected arg code=%d, want 2", code)
 	}
 }
+
+func TestInitKeepsPlatformSettings(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Config{DefaultPlatform: "auto", GitLabHost: "gitlab.example.test", GitLabRemoteHosts: []string{"mirror.example.test"}}
+	if err := config.SaveConfig(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	h := newTestHarness(nil, nil)
+	h.app.configDir = func() (string, error) { return dir, nil }
+	for _, interactive := range []bool{false, true} {
+		h.app.stdinIsTTY = func() bool { return interactive }
+		h.app.stdin = strings.NewReader(strings.Repeat("\n", 6))
+		if code := h.app.run(context.Background(), []string{"init", "--force"}); code != 0 {
+			t.Fatalf("init exit %d: %s", code, h.stderr)
+		}
+		got, err := config.LoadConfig(dir)
+		if err != nil || got.DefaultPlatform != cfg.DefaultPlatform || got.GitLabHost != cfg.GitLabHost || strings.Join(got.GitLabRemoteHosts, ",") != "mirror.example.test" {
+			t.Fatalf("lost platform settings: %+v, err=%v", got, err)
+		}
+	}
+}

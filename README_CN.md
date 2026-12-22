@@ -6,18 +6,18 @@
 
 [English](README.md) | **简体中文**
 
-**在终端里闭环你的 Post-PR（提交 PR 之后）跟进流程。**
+**在终端里跟进 GitHub 的拉取请求（PR）和 GitLab 的合并请求（MR）。**
 
 > `tuicr` 解决推送前（Pre-PR）的本地审查，`gh-dash` 帮你浏览 PR 列表。
-> **`gh-prloop`** 专注推送后（Post-PR）的自动化分诊——自动过滤 Bot 噪音、精准定位未处理的真人评审意见、区分 CI 真回归与外部 Flake，并一键打包干净的 Markdown 上下文喂给你的 Coding Agent（Claude Code / Codex / Antigravity / Cursor 等）。
+> **`gh-prloop`** 过滤机器人留言，列出需要你处理的评审反馈，并将讨论和代码变更打包成 Markdown。在 GitHub 上，还可以帮你判断 CI 失败是偶发波动还是代码回归。
 
 - **核心零外部依赖**：纯 Go 标准库实现，编译极快、单二进制分发。
 - **默认只读安全（Safe-by-Default）**：绝不在后台替你强推分支、关闭 PR 或代发评论。
 - **时间线感知分诊**：自动比对最新提交/回复时间与维护者留言时间，区分“真正待处理”与“你已修复回复、正在等复审的旧 `CHANGES_REQUESTED`”。
 - **防误伤 Approved PR**：单独拆分 `APPROVED_CI_FAIL` 分组，防止因为一个外部 Flake 盲目强推冲掉已有 Approval。
-- **Agent 友好打包器**：`gh prloop pack owner/repo#123 | claude -p -`，剔除全部 Bot 垃圾信息，只保留核心行内评审线程、失败 CI 日志与可选 diff。
+- **Agent 上下文打包**支持 GitHub PR 和 GitLab MR，可提取评审讨论、CI 信息和可选的 diff，并过滤 Bot 噪音。
 
-![gh-prloop 终端工作流演示：Bot 降噪分诊、CI 根因聚类与 Coding Agent 上下文打包](docs/demo_zh.svg)
+![在终端里查看 GitHub PR 待办、诊断 CI 失败并打包 GitLab MR 评审上下文](docs/demo_zh.svg)
 
 ---
 
@@ -38,7 +38,7 @@ brew install 751836594/tap/gh-prloop
 go install github.com/751836594/gh-prloop@latest
 ```
 
-认证自动读取 `GH_TOKEN`、`GITHUB_TOKEN`，或直接复用你当前已登录的 `gh auth token` 会话。
+GitHub 认证自动读取 `GH_TOKEN`、`GITHUB_TOKEN`，或直接复用你当前已登录的 `gh auth token` 会话。
 
 ---
 
@@ -100,6 +100,26 @@ gh prloop inbox --ignore-bots custom-ci-bot --json
 - `AWAITING_RE_REVIEW`：维护者此前留过意见，但你已经推送过新提交或已回复，等待对方复审
 - `WAITING_REVIEW`：状态干净、无冲突，等待初次 Review
 
+#### GitLab 合并请求（MR）
+
+```bash
+gh prloop inbox --platform gitlab                   # 你发起的合并请求
+gh prloop inbox --platform gitlab --role reviewer   # 等待你评审的合并请求
+gh prloop inbox --platform gitlab --repo group/subgroup/project --all
+```
+
+默认平台仍为 GitHub。GitLab 命令默认连接 GitLab.com。使用自建实例时，在 `~/.config/gh-prloop/config.json` 中设置 `gitlabHost`，例如 `{"gitlabHost":"gitlab.example.com"}`。认证优先使用 `GITLAB_TOKEN`，其次复用 `glab` 在对应主机上的登录凭据。请勿将令牌写入配置文件。将 `defaultPlatform` 设为 `gitlab` 后，直接运行 `gh prloop` 即可打开 GitLab 收件箱。
+
+合并请求显示为 `group/subgroup/project!123`。GitLab 收件箱沿用筛选、排序、分组和中英文输出。使用 `--format md` 导出 Markdown，或使用 `--json` 输出数组，每个元素都包含 `"platform": "gitlab"` 和 `pr` 字段。
+
+评审人视角会检查作者在你批准或要求修改后是否提交了新代码。留言不会更新正式评审时间。如果 GitLab 没有提供评审时间，请自行核对最新提交。
+
+作者在行内讨论里回复后，MR 首页的反馈仍会保留在待办中。评审人如果只在首页留过言，早于首次留言的讨论仍会显示在评审包里，但其中的后续回复不会触发提醒。
+
+工具根据 GitLab 账户类型、机器人后缀（`[bot]`、`-bot`、`_bot`）以及 `--ignore-bots` 或 `ignoreBots` 指定的名单过滤机器人，审批记录也适用。用 `--include-bots` 可以包含这些账号。GitLab 的审批要求仍然有效。
+
+GitLab 收件箱跳过 GitHub 的本地状态文件，默认按 `--no-acks` 运行。它会忽略 `cacheTTL`，显式传入 `--cache` 或 `--changes` 会报错。`ack`、`watch`、`ci`、`stats` 和 `doctor` 仅支持 GitHub。
+
 ### 2. 诊断失败的 CI 任务（区分代码回归 vs 外部 Flake）
 ```bash
 gh prloop ci                                # 自动推断当前 Git 分支对应的 PR
@@ -115,7 +135,7 @@ gh prloop ci https://github.com/owner/repo/pull/123 --json
 
 ### 3. 一键打包跟进上下文喂给 Coding Agent
 ```bash
-gh prloop pack                              # 自动推断当前 Git 分支对应的 PR
+gh prloop pack                              # 默认在 GitHub 上查找当前分支对应的 PR
 gh prloop pack owner/repo#123               # 输出精简 Markdown 上下文（含评论 ID/直达链接、行内 diffHunk 与 file:line 片段）
 gh prloop pack owner/repo#123 --copy        # 一键复制纯净原始 Markdown 到系统剪贴板并提示字节/估算 token
 gh prloop pack owner/repo#123 --json        # 输出结构化 JSON 上下文包（内含原始 Markdown 字段）
@@ -127,6 +147,25 @@ gh prloop pack owner/repo#123 --anchors=false                # 关闭评论 file
 gh prloop pack owner/repo#123 --raw                          # 在交互式终端中也强制输出原始纯 Markdown
 ```
 在交互式终端（TTY）直接运行时，`pack` 与 `inbox --format md` 会自动以终端友好样式美化标题、彩色 diff 边框与状态徽章；一旦通过管道（`| claude -p -`、`| pbcopy`）或重定向文件，以及传入 `--raw` / `--no-color` / `NO_COLOR=1`，会自动回退为 100% 原始纯 Markdown。
+
+#### 打包 GitLab MR
+
+```bash
+gh prloop pack 'group/subgroup/project!123'                   # 作为作者跟进反馈
+gh prloop pack --role reviewer 'group/subgroup/project!123'   # 作为评审人准备评审
+gh prloop pack 'https://gitlab.com/group/subgroup/project/-/merge_requests/123' --json
+gh prloop pack --platform gitlab
+```
+
+传入 MR 引用，或传入来自 `gitlabHost` 或已配置别名的 HTTPS MR 链接时，`pack` 会选用 GitLab，优先于 `defaultPlatform`。显式传入的 `--platform github` 或 `--platform gitlab` 必须与引用匹配。
+
+要查找当前分支对应的开放 MR，省略引用并传入 `--platform gitlab`，也可以将 `defaultPlatform` 设为 `gitlab`。设为 `auto` 时会根据 Git 远程仓库的拉取地址选择平台。支持 `origin` 指向 fork、`upstream` 指向目标项目的工作流。若同一分支匹配到多个 MR，请传入完整的 MR 引用或链接。
+
+`--role reviewer` 默认附带 MR 描述、已有评论、未解决讨论中的双方对话和过滤后的 diff。JSON 中的 `unaddressedFeedback` 只列出等待你回复的反馈。如果 GitLab 显示有人要求修改但没有具体留言，请打开 MR 查看详情。用 `--diff=false` 省略完整 diff，用 `--file` 查看自动生成的文件。
+
+Pack 根据 Markdown 链接的目标地址定位代码，支持相对链接和引用式链接。只有链接指向源项目的当前源分支，或指向源项目、目标项目中与 MR 最新提交完全匹配的 SHA 时，才会附上代码片段。同一条讨论中，相同位置的代码片段只展示一次。
+
+GitLab 提供流水线信息时，CI 部分会显示其状态和链接。用 `--ci=false` 跳过流水线详情。如果 GitLab 省略了部分 diff，Markdown 最多列出 5 个受影响的文件，并汇总其余数量。GitLab 的 JSON 输出保留完整的 `warnings` 列表和 `pr` 字段，并带有 `"platform": "gitlab"`。
 
 ### 4. 本地标记已读与已知 CI 波动静默
 ```bash
@@ -199,11 +238,15 @@ gh prloop stats --lang auto                # 按 LC_ALL / LC_MESSAGES / LANG 自
 }
 ```
 
+- `defaultPlatform` 为 `inbox` 及省略引用的 `pack` 选择 `github`（默认）、`gitlab` 或 `auto`。`--platform` 优先于此设置。`auto` 根据 Git 远程仓库的拉取地址判断。没有匹配或同时匹配到两个平台时，请传入 `--platform github` 或 `--platform gitlab`。
+- `gitlabHost` 设置 GitLab API 主机，格式为 `host[:port]`，不带协议，默认为 `gitlab.com`。API 请求发往此主机，认证使用该主机的凭据。
+- `gitlabRemoteHosts` 指定可选的主机别名，用于识别 Git 远程仓库的拉取地址和 HTTPS MR 链接，例如 `["gitlab-mirror.example.com"]`。HTTPS 地址的主机和端口（默认 443）必须与配置匹配。SSH 可以使用不同的端口。
+
 ---
 
 ## 配合 Coding Agent 使用（内置官方 Skill）
 
-本仓库内置了官方 Agent Skill：[skills/gh-prloop/SKILL.md](skills/gh-prloop/SKILL.md)，让 Coding Agent（Claude Code / Codex / Antigravity / Cursor / OpenCode 等）自动掌握 Post-PR 跟进流程——包括分诊收件箱、避免误强推 `APPROVED_CI_FAIL` PR、诊断 CI 失败原因、导出带 `diffHunk` 的精简上下文，以及对无需修改的维护者播报执行本地 `ack`。
+[官方 Skill](skills/gh-prloop/SKILL.md) 指导编程助手查看 GitHub PR 和 GitLab MR 的待办并打包评审上下文。针对 GitHub，还提供 CI 诊断、避免误强推 `APPROVED_CI_FAIL` PR 以及用本地 `ack` 标记非阻塞留言的操作指引。
 
 使用 Agent Skills CLI 一键安装：
 ```bash
@@ -239,12 +282,12 @@ npx skills add 751836594/gh-prloop
 很多仓库开启了“推送新提交后自动作废旧 Approval”的分支保护规则。如果已获批准的 PR 只是遇到了外部 CI Flake（例如接口限流、Runner 超时、上游测试过期），盲目 rebase 或推空提交可能会冲掉来之不易的 Approval。`gh-prloop` 将这类 PR 单独放入 `APPROVED_CI_FAIL`，提醒你先运行 `gh prloop ci [PR]` 判断是 `LIKELY_EXTERNAL_OR_FLAKE` 还是 `LIKELY_PR_REGRESSION`，再决定是否推送。
 
 ### 如何把 PR 评审意见和 CI 报错喂给 Claude Code、Codex、Antigravity 或 Cursor？
-直接将 `gh prloop pack` 通过管道传给 CLI Agent 或剪贴板；省略 PR 参数时会自动检测当前 Git 分支对应的 PR：
+可以通过管道把 `gh prloop pack` 的输出传给 CLI Agent 或剪贴板。省略引用时，命令会在选定的平台上查找当前分支。
 ```bash
 gh prloop pack | claude -p -
 gh prloop pack owner/repo#123 --diff | pbcopy
 ```
-`pack` 默认会剔除 Bot 噪音、为每条未处理行内评论附带精简的 `diffHunk` 上下文，并抽取失败 CI 的核心报错行。开启 `--diff` 时会自动跳过 `go.sum`、`package-lock.json`、`*.pb.go` 等噪音文件，并通过 `--max-diff-lines` 控制长度（默认 `400`，`0` 表示不截断）。你也可以运行 `npx skills add 751836594/gh-prloop` 安装官方 Agent Skill，让 Agent 自动执行整套流程。
+`pack` 默认过滤 Bot 噪音，并为未处理的评审讨论附上可用的行内 diff 片段。对于 GitHub PR，还会提取 CI 的关键报错行。开启 `--diff` 时会跳过 `go.sum`、`package-lock.json`、`*.pb.go` 等锁文件和生成文件，并通过 `--max-diff-lines` 控制长度（默认 `400`，`0` 表示不截断）。可以运行 `npx skills add 751836594/gh-prloop` 安装官方 Agent Skill。
 
 ### `gh-prloop` 会对 GitHub 执行任何写操作吗？
 默认严格只读。`gh-prloop` 绝不会推送分支、合并或关闭 PR，也不会代发评论或 Review。唯一的 GitHub 写能力需要显式传入 `gh prloop ci --rerun-flakes` 授权，且仅重跑被分类为 `LIKELY_EXTERNAL_OR_FLAKE` 的 GitHub Actions Job（支持 `--dry-run` 预览；外部仓库无写权限返回 403 时会给出清晰提示与直达链接）。本地状态文件仅在显式使用时写入 `~/.config/gh-prloop/`（`ack` 写 `state.json`、`--cache`/`cacheTTL` 写 `inbox-cache.json`、`--changes` 写 `snapshot.json`）。

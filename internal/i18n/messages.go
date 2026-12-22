@@ -18,7 +18,7 @@ func (b Bundle) Usage() string {
   gh prloop [--lang en|zh|auto] [command] [flags]
 
 子命令:
-  inbox       按优先级分拣 Open PR 并自动过滤机器人噪音（默认）
+  inbox       按优先级分拣 GitHub PR 或 GitLab MR，并过滤机器人评论（默认）
   ci          诊断失败的 CI 检查（提取报错日志、聚类根因、可选重跑偶发波动）
   pack        导出面向 Coding Agent（Claude/Codex 等）的高信噪比 Markdown 上下文
   ack         本地确认非阻塞维护者留言，直到有新动态或到期时自动恢复提醒
@@ -32,6 +32,7 @@ func (b Bundle) Usage() string {
 
 常用示例:
   gh prloop --lang zh                              # 中文界面查看待处理 PR
+  gh prloop inbox --platform gitlab --lang zh      # 查看我发起的 GitLab MR
   gh prloop inbox --role reviewer --lang zh        # 审稿人视图：查看请求我评审的 Open PR
   gh prloop inbox --changes --format md --lang zh  # 导出可直接贴进周报的 Markdown 进展摘要
   gh prloop ci --failed --summary --lang zh        # 自动扫描所有失败 PR 并按根因聚类汇总
@@ -53,7 +54,7 @@ Usage:
   gh prloop [--lang en|zh|auto] [command] [flags]
 
 Commands:
-  inbox       Triage open PRs into actionable buckets with bot noise filtered (default)
+  inbox       Triage GitHub PRs or GitLab MRs with bot noise filtered (default)
   ci          Diagnose failing CI checks (extract errors, cluster root causes, optional flake re-run)
   pack        Export a token-efficient Markdown prompt bundle for coding agents (Claude/Codex/etc.)
   ack         Acknowledge a PR locally until new human activity or --until expiry
@@ -67,6 +68,7 @@ Commands:
 
 Examples:
   gh prloop                                        # Show actionable open PRs
+  gh prloop inbox --platform gitlab                # Show GitLab merge requests you opened
   gh prloop inbox --role reviewer                  # Reviewer mode: triage PRs requesting your review
   gh prloop inbox --changes --format md            # Export a Markdown progress report for standups
   gh prloop ci --failed --summary                  # Auto-scan all failing PRs grouped by root cause
@@ -90,39 +92,40 @@ func (b Bundle) FetchingStatus(loaded int) string {
 
 // FetchingStatusForRole returns the transient TTY status line for author or reviewer inbox paging.
 func (b Bundle) FetchingStatusForRole(role triage.Role, loaded int) string {
-	if role == triage.RoleReviewer {
-		if b.IsZH() {
-			if loaded <= 0 {
-				return "正在拉取待评审 PR..."
-			}
-			return fmt.Sprintf("正在拉取待评审 PR... 已加载 %d 个", loaded)
-		}
-		if loaded <= 0 {
-			return "Fetching review-requested PRs..."
-		}
-		return fmt.Sprintf("Fetching review-requested PRs... %d loaded", loaded)
-	}
+	item := b.inboxChangeAbbr()
 	if b.IsZH() {
-		if loaded <= 0 {
-			return "正在拉取 Open PR..."
+		status := "正在拉取 Open " + item + "..."
+		if role == triage.RoleReviewer {
+			status = "正在拉取待评审 " + item + "..."
 		}
-		return fmt.Sprintf("正在拉取 Open PR... 已加载 %d 个", loaded)
+		if loaded > 0 {
+			status += fmt.Sprintf(" 已加载 %d 个", loaded)
+		}
+		return status
 	}
-	if loaded <= 0 {
-		return "Fetching open PRs..."
+	status := "Fetching open " + item + "s..."
+	if role == triage.RoleReviewer {
+		status = "Fetching review-requested " + item + "s..."
 	}
-	return fmt.Sprintf("Fetching open PRs... %d loaded", loaded)
+	if loaded > 0 {
+		status += fmt.Sprintf(" %d loaded", loaded)
+	}
+	return status
 }
 
 // InboxTitle returns the header card title for the inbox dashboard.
 func (b Bundle) InboxTitle(role triage.Role) string {
+	title := "gh-prloop inbox"
+	if b.GitLab {
+		title += " · GitLab"
+	}
 	if role == triage.RoleReviewer {
 		if b.IsZH() {
-			return "gh-prloop inbox · 审稿视图"
+			return title + " · 审稿视图"
 		}
-		return "gh-prloop inbox (reviewer)"
+		return title + " (reviewer)"
 	}
-	return "gh-prloop inbox"
+	return title
 }
 
 // ChangesTitle returns the header card title for `inbox --changes`.
@@ -136,15 +139,23 @@ func (b Bundle) ChangesTitle(role triage.Role) string {
 	return "gh-prloop changes"
 }
 
-// OpenPRsCount formats an open PR count for headers.
+func (b Bundle) inboxChangeAbbr() string {
+	if b.GitLab {
+		return "MR"
+	}
+	return "PR"
+}
+
+// OpenPRsCount formats an open PR or MR count for headers.
 func (b Bundle) OpenPRsCount(n int) string {
+	item := b.inboxChangeAbbr()
 	if b.IsZH() {
-		return fmt.Sprintf("%d 个 Open PR", n)
+		return fmt.Sprintf("%d 个 Open %s", n, item)
 	}
-	if n == 1 {
-		return "1 open PR"
+	if n != 1 {
+		item += "s"
 	}
-	return fmt.Sprintf("%d open PRs", n)
+	return fmt.Sprintf("%d open %s", n, item)
 }
 
 // BucketShortLabel returns the compact metric-strip label for a triage bucket.
@@ -192,6 +203,14 @@ func (b Bundle) BucketHeading(bucket triage.Bucket) (title, subtitle string) {
 
 // BucketHeadingForRole returns the localized section title and subtitle tailored to author or reviewer mode.
 func (b Bundle) BucketHeadingForRole(role triage.Role, bucket triage.Bucket) (title, subtitle string) {
+	title, subtitle = b.bucketHeading(role, bucket)
+	if b.GitLab {
+		subtitle = b.gitLabBucketSubtitle(role, bucket, subtitle)
+	}
+	return title, subtitle
+}
+
+func (b Bundle) bucketHeading(role triage.Role, bucket triage.Bucket) (title, subtitle string) {
 	if role == triage.RoleReviewer {
 		return b.reviewerBucketHeading(bucket)
 	}
@@ -247,7 +266,7 @@ func (b Bundle) reviewerBucketHeading(bucket triage.Bucket) (title, subtitle str
 		case triage.BucketAwaitingReReview:
 			return "等待作者回应", "已评审，等待作者修改或回复"
 		default:
-			return "草稿 / 暂缓", "草稿 PR 或暂无需介入"
+			return "草稿 / 暂缓", "草稿 " + b.inboxChangeAbbr() + " 或暂无需介入"
 		}
 	}
 	switch bucket {
@@ -262,14 +281,70 @@ func (b Bundle) reviewerBucketHeading(bucket triage.Bucket) (title, subtitle str
 	case triage.BucketApproved:
 		return "APPROVED", "approved by you; ready to merge"
 	case triage.BucketAwaitingReReview:
-		return "AWAITING_RE_REVIEW", "waiting on PR author"
+		return "AWAITING_RE_REVIEW", "waiting on " + b.inboxChangeAbbr() + " author"
 	default:
 		return "WAITING_REVIEW", "draft or queued"
 	}
 }
 
-// InboxHiddenFooter formats the footer shown when non-actionable PRs are hidden.
+func (b Bundle) gitLabBucketSubtitle(role triage.Role, bucket triage.Bucket, fallback string) string {
+	switch bucket {
+	case triage.BucketCIFailed, triage.BucketApprovedCIFail:
+		if b.IsZH() {
+			return "在 GitLab 查看失败的流水线"
+		}
+		return "view the failed pipeline in GitLab"
+	case triage.BucketApproved:
+		return b.gitLabApprovalStatus(role)
+	case triage.BucketConflicting:
+		if b.IsZH() {
+			if role == triage.RoleReviewer {
+				return "需作者解决合并冲突"
+			}
+			return "需要解决合并冲突"
+		}
+		if role != triage.RoleReviewer {
+			return "resolve merge conflicts"
+		}
+	case triage.BucketWaitingReview:
+		if role != triage.RoleReviewer {
+			if b.IsZH() {
+				return "暂无需处理的反馈"
+			}
+			return "no feedback requiring action"
+		}
+	case triage.BucketAwaitingReReview:
+		if role != triage.RoleReviewer {
+			return ""
+		}
+	}
+	return fallback
+}
+
+func (b Bundle) gitLabApprovalStatus(role triage.Role) string {
+	if role == triage.RoleReviewer {
+		if b.IsZH() {
+			return "已记录你的审批"
+		}
+		return "approved by you"
+	}
+	if b.IsZH() {
+		return "已满足审批要求"
+	}
+	return "approval requirements met"
+}
+
+const gitLabShowAllFlags = "`--platform gitlab --all`"
+
+// InboxHiddenFooter formats the footer shown when non-actionable PRs or MRs are hidden.
 func (b Bundle) InboxHiddenFooter(hidden, acked int) string {
+	if b.GitLab {
+		count := b.OpenPRsCount(hidden)
+		if b.IsZH() {
+			return "已隐藏 " + count + " · 重新运行时使用 " + gitLabShowAllFlags + " 查看全部"
+		}
+		return count + " hidden · rerun with " + gitLabShowAllFlags + " to view all"
+	}
 	if b.IsZH() {
 		if acked > 0 {
 			return fmt.Sprintf("已隐藏 %d 个已审批 / 等待评审 PR（含 %d 个本地已确认）· 加 --all 或 --no-acks 查看", hidden, acked)
@@ -297,45 +372,56 @@ func (b Bundle) InboxEmptyMessage(filtered bool) string {
 
 // InboxEmptyMessageForRole returns a role- and queue-aware empty-state message when no PRs are rendered.
 func (b Bundle) InboxEmptyMessageForRole(role triage.Role, total int, filtered bool) string {
-	if filtered {
+	item := b.inboxChangeAbbr()
+	switch {
+	case filtered:
 		if b.IsZH() {
-			return "没有符合当前筛选条件的 PR。"
+			return "没有符合当前筛选条件的 " + item + "。"
 		}
-		return "No PRs matched the active filters."
-	}
-	if total == 0 {
-		if role == triage.RoleReviewer {
-			if b.IsZH() {
-				return "当前没有请求你评审的 Open PR。"
+		return "No " + item + "s matched the active filters."
+	case total == 0:
+		if b.IsZH() {
+			if role == triage.RoleReviewer {
+				return "当前没有请求你评审的 Open " + item + "。"
 			}
-			return "No open pull requests are currently requesting your review."
+			return "当前没有进行中的 Open " + item + "。"
 		}
-		if b.IsZH() {
-			return "当前没有进行中的 Open PR。"
+		name := "pull requests"
+		if b.GitLab {
+			name = "merge requests"
 		}
-		return "No open pull requests found."
+		if role == triage.RoleReviewer {
+			return "No open " + name + " are currently requesting your review."
+		}
+		return "No open " + name + " found."
+	case b.IsZH():
+		return "Inbox 清零！当前没有需要立即处理的 " + item + "。"
+	default:
+		return "Inbox zero! No " + item + "s require immediate action."
 	}
-	if b.IsZH() {
-		return "Inbox 清零！当前没有需要立即处理的 PR。"
-	}
-	return "Inbox zero! No PRs require immediate action."
 }
 
 // InboxEmptyTip returns the follow-up tip below the empty-state message.
 func (b Bundle) InboxEmptyTip(total, acked int, showAll, filtered bool) string {
-	if acked > 0 {
+	if !b.GitLab && acked > 0 {
 		if b.IsZH() {
 			return fmt.Sprintf("提示: 有 %d 个 PR 已在本地确认（加 --no-acks 可重新显示）。", acked)
 		}
 		return fmt.Sprintf("Tip: %d PR(s) locally acknowledged (pass --no-acks to include).", acked)
 	}
-	if !filtered && !showAll && total > 0 {
-		if b.IsZH() {
-			return "提示: 运行 `gh prloop inbox --all` 查看已审批和等待评审的 PR。"
-		}
-		return "Tip: run `gh prloop inbox --all` to view approved and waiting PRs."
+	if filtered || showAll || total <= 0 {
+		return ""
 	}
-	return ""
+	if b.GitLab {
+		if b.IsZH() {
+			return "重新运行时使用 " + gitLabShowAllFlags + " 查看全部 MR。"
+		}
+		return "Rerun with " + gitLabShowAllFlags + " to view all MRs."
+	}
+	if b.IsZH() {
+		return "提示: 运行 `gh prloop inbox --all` 查看已审批和等待评审的 PR。"
+	}
+	return "Tip: run `gh prloop inbox --all` to view approved and waiting PRs."
 }
 
 // ChangesBaselineSaved returns the message and follow-up tip after writing the first snapshot.
@@ -982,16 +1068,20 @@ func (b Bundle) Markdown() MarkdownLabels {
 
 // InboxMarkdownTitle returns the top-level heading for `inbox --format md`.
 func (b Bundle) InboxMarkdownTitle(role triage.Role, viewer string) string {
+	item := b.inboxChangeAbbr()
+	if b.GitLab {
+		item = "GitLab " + item
+	}
 	if role == triage.RoleReviewer {
 		if b.IsZH() {
-			return fmt.Sprintf("待评审 PR 摘要（@%s）", viewer)
+			return fmt.Sprintf("待评审 %s 摘要（@%s）", item, viewer)
 		}
-		return fmt.Sprintf("PR Review Queue (@%s)", viewer)
+		return fmt.Sprintf("%s Review Queue (@%s)", item, viewer)
 	}
 	if b.IsZH() {
-		return fmt.Sprintf("PR 进展摘要（@%s）", viewer)
+		return fmt.Sprintf("%s 进展摘要（@%s）", item, viewer)
 	}
-	return fmt.Sprintf("PR Status Summary (@%s)", viewer)
+	return fmt.Sprintf("%s Status Summary (@%s)", item, viewer)
 }
 
 // ChangesMarkdownTitle returns the top-level heading for `inbox --changes --format md`.

@@ -37,7 +37,9 @@ type fakeService struct {
 	err           error
 }
 
-func (f *fakeService) ListOpenPRs(_ context.Context, _ string, _ int, onProgress func(int)) (string, []github.PullRequest, error) {
+func (f *fakeService) ListOpenPRs(
+	_ context.Context, _ string, _ int, onProgress func(int),
+) (viewerLogin string, prs []github.PullRequest, err error) {
 	f.listCalls++
 	if f.err == nil && onProgress != nil {
 		onProgress(len(f.openPRs))
@@ -45,7 +47,9 @@ func (f *fakeService) ListOpenPRs(_ context.Context, _ string, _ int, onProgress
 	return f.viewer, f.openPRs, f.err
 }
 
-func (f *fakeService) ListReviewRequestedPRs(_ context.Context, _ string, _ int, onProgress func(int)) (string, []github.PullRequest, error) {
+func (f *fakeService) ListReviewRequestedPRs(
+	_ context.Context, _ string, _ int, onProgress func(int),
+) (viewerLogin string, prs []github.PullRequest, err error) {
 	f.reviewCalls++
 	if f.err == nil && onProgress != nil {
 		onProgress(len(f.reviewPRs))
@@ -53,7 +57,9 @@ func (f *fakeService) ListReviewRequestedPRs(_ context.Context, _ string, _ int,
 	return f.viewer, f.reviewPRs, f.err
 }
 
-func (f *fakeService) GetPullRequest(_ context.Context, ref github.PRRef) (string, github.PullRequest, error) {
+func (f *fakeService) GetPullRequest(
+	_ context.Context, ref github.PRRef,
+) (viewerLogin string, pr github.PullRequest, err error) {
 	key := ref.String()
 	if err, ok := f.prErrByRef[key]; ok {
 		return "", github.PullRequest{}, err

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/751836594/gh-prloop/internal/review"
 )
 
 var actionsJobRe = regexp.MustCompile(`/actions/runs/\d+/job/(\d+)`)
@@ -513,7 +515,7 @@ func (c *Client) ListOpenPRs(
 	repoFilter string,
 	limit int,
 	onProgress func(loaded int),
-) (string, []PullRequest, error) {
+) (string, []review.Change, error) {
 	repos, err := parseRepoFilters(repoFilter)
 	if err != nil {
 		return "", nil, err
@@ -535,7 +537,7 @@ func (c *Client) ListReviewRequestedPRs(
 	repoFilter string,
 	limit int,
 	onProgress func(loaded int),
-) (string, []PullRequest, error) {
+) (string, []review.Change, error) {
 	repos, err := parseRepoFilters(repoFilter)
 	if err != nil {
 		return "", nil, err
@@ -579,10 +581,10 @@ func (c *Client) listAllOpenPRs(
 	ctx context.Context,
 	limit, pageSize int,
 	onProgress func(loaded int),
-) (string, []PullRequest, error) {
+) (string, []review.Change, error) {
 	var (
 		viewerLogin string
-		prs         []PullRequest
+		prs         []review.Change
 		cursor      *string
 	)
 	for {
@@ -628,7 +630,7 @@ func (c *Client) listRepoOpenPRs(
 	repos []string,
 	limit, pageSize int,
 	onProgress func(loaded int),
-) (string, []PullRequest, error) {
+) (string, []review.Change, error) {
 	searchQuery := "is:pr is:open author:@me sort:updated-desc repo:" + strings.Join(repos, " repo:")
 	return c.listSearchOpenPRs(ctx, searchQuery, true, limit, pageSize, onProgress)
 }
@@ -639,10 +641,10 @@ func (c *Client) listSearchOpenPRs(
 	defaultViewerAsAuthor bool,
 	limit, pageSize int,
 	onProgress func(loaded int),
-) (string, []PullRequest, error) {
+) (string, []review.Change, error) {
 	var (
 		viewerLogin string
-		prs         []PullRequest
+		prs         []review.Change
 		cursor      *string
 	)
 	for {
@@ -697,7 +699,7 @@ func notifyProgress(fn func(loaded int), loaded int) {
 }
 
 // GetPullRequest fetches rich details for a single PR including changed files and threads.
-func (c *Client) GetPullRequest(ctx context.Context, ref PRRef) (string, PullRequest, error) {
+func (c *Client) GetPullRequest(ctx context.Context, ref PRRef) (string, review.Change, error) {
 	vars := map[string]any{
 		"owner": ref.Owner,
 		"repo":  ref.Repo,

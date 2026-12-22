@@ -121,7 +121,7 @@ func writeInboxMarkdownByBucket(
 		fmt.Fprintf(sb, "## %s (%d)\n\n", secTitle, len(items))
 		for _, item := range items {
 			shown++
-			writeInboxMarkdownItem(sb, role, b, item, ackState, verbose, showStars, lbl, tr)
+			writeInboxMarkdownItem(sb, role, inboxGroupByBucket, item, ackState, verbose, showStars, lbl, tr)
 		}
 		sb.WriteByte('\n')
 	}
@@ -131,16 +131,18 @@ func writeInboxMarkdownByBucket(
 func writeInboxMarkdownItem(
 	sb *strings.Builder,
 	role triage.Role,
-	b triage.Bucket,
+	groupBy inboxGroupBy,
 	item triage.TriagedPR,
 	ackState config.State,
 	verbose, showStars bool,
 	lbl i18n.MarkdownLabels,
 	tr i18n.Bundle,
 ) {
-	pr := item.PR
-	line := "- **" + formatMarkdownPRLink(pr.Repo, pr.Number, pr.URL) + "**"
-	if showStars && pr.RepoStars > 0 {
+	pr, b := &item.PR, item.Bucket
+	line := "- **" + formatMarkdownLink(pr.Ref(), pr.URL) + "**"
+	if groupBy == inboxGroupByRepo {
+		line += " · `" + string(b) + "`"
+	} else if showStars && pr.RepoStars > 0 {
 		line += " (" + formatCompactStars(pr.RepoStars) + ")"
 	}
 	if title := cleanMarkdownInline(pr.Title); title != "" {
@@ -152,7 +154,7 @@ func writeInboxMarkdownItem(
 	sb.WriteString(line)
 	sb.WriteByte('\n')
 
-	if role != triage.RoleReviewer && !item.AckedLocally && (b == triage.BucketWaitingReview || b == triage.BucketApproved) {
+	if !showInboxReason(role, &item) {
 		return
 	}
 
@@ -304,15 +306,14 @@ func formatDeltaMarkdownSummary(grouped map[triage.DeltaKind][]triage.PRDelta, t
 }
 
 func formatDeltaMarkdownItem(ch triage.PRDelta, tr i18n.Bundle) string {
-	line := "- **" + formatMarkdownPRLink(ch.Repo, ch.Number, ch.URL) + "**"
+	line := "- **" + formatMarkdownLink(fmt.Sprintf("%s#%d", ch.Repo, ch.Number), ch.URL) + "**"
 	if title := cleanMarkdownInline(ch.Title); title != "" {
 		line += " — " + title
 	}
 	return line + " · _" + cleanMarkdownInline(tr.FormatDeltaHeadline(ch)) + "_"
 }
 
-func formatMarkdownPRLink(repo string, number int, rawURL string) string {
-	ref := fmt.Sprintf("%s#%d", repo, number)
+func formatMarkdownLink(ref, rawURL string) string {
 	if strings.TrimSpace(rawURL) == "" {
 		return "`" + ref + "`"
 	}

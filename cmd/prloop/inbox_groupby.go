@@ -178,7 +178,7 @@ func (a *app) renderRepoGroupedItem(
 ) {
 	pr := item.PR
 	b := item.Bucket
-	numRef := fmt.Sprintf("#%d", pr.Number)
+	numRef := pr.NumberRef()
 	bucketTagPlain := "[" + tr.BucketShortLabel(b) + "]"
 	bucketTag := colorBucketBadge(st, b, bucketTagPlain)
 
@@ -190,37 +190,7 @@ func (a *app) renderRepoGroupedItem(
 	}
 	titleBudget := max(24, ruleWidth-6-render.DisplayWidth(numRef)-render.DisplayWidth(bucketTagPlain)-render.DisplayWidth(metaPlain))
 	a.outf("  %s  %s  %s%s\n", st.Bold(numRef), bucketTag, render.TruncateWidth(pr.Title, titleBudget), metaTag)
-
-	if role != triage.RoleReviewer && !item.AckedLocally && (b == triage.BucketWaitingReview || b == triage.BucketApproved) {
-		if pr.URL != "" {
-			a.outf("  %s %s\n", st.Dim("└─"), st.Dim(pr.URL))
-		}
-		return
-	}
-
-	reason := tr.FormatTriageReasonForRole(role, item)
-	if item.AckedLocally {
-		if note := ackState.AckNote(config.AckKey(pr.Repo, pr.Number)); note != "" {
-			reason += " · \"" + render.TruncateWidth(note, 48) + "\""
-		}
-	}
-	hasFeedback := b == triage.BucketActionRequired && len(item.UnaddressedFeedback) > 0
-	if pr.URL != "" || hasFeedback {
-		a.outf("  %s %s\n", st.Dim("├─"), colorBucketAccent(st, b, reason))
-	} else {
-		a.outf("  %s %s\n", st.Dim("└─"), colorBucketAccent(st, b, reason))
-	}
-	if hasFeedback {
-		if verbose {
-			a.renderVerboseFeedback(item.UnaddressedFeedback, st, tr)
-		} else {
-			latest := item.UnaddressedFeedback[len(item.UnaddressedFeedback)-1]
-			a.outf("  %s  %s\n", st.Dim("│"), st.Dim("\""+render.TruncateWidth(latest.Body, ruleWidth-7)+"\""))
-		}
-	}
-	if pr.URL != "" {
-		a.outf("  %s %s\n", st.Dim("└─"), st.Dim(pr.URL))
-	}
+	a.renderInboxDetails(role, &item, ackState, verbose, ruleWidth, st, tr)
 }
 
 func writeInboxMarkdownByRepo(
@@ -245,56 +215,9 @@ func writeInboxMarkdownByRepo(
 		}
 		for _, item := range g.items {
 			shown++
-			writeRepoGroupedMarkdownItem(sb, role, item, ackState, verbose, lbl, tr)
+			writeInboxMarkdownItem(sb, role, inboxGroupByRepo, item, ackState, verbose, false, lbl, tr)
 		}
 		sb.WriteByte('\n')
 	}
 	return shown
-}
-
-func writeRepoGroupedMarkdownItem(
-	sb *strings.Builder,
-	role triage.Role,
-	item triage.TriagedPR,
-	ackState config.State,
-	verbose bool,
-	lbl i18n.MarkdownLabels,
-	tr i18n.Bundle,
-) {
-	pr := item.PR
-	b := item.Bucket
-	line := "- **" + formatMarkdownPRLink(pr.Repo, pr.Number, pr.URL) + "** · `" + string(b) + "`"
-	if title := cleanMarkdownInline(pr.Title); title != "" {
-		line += " — " + title
-	}
-	if role == triage.RoleReviewer && pr.Author != "" {
-		line += " (@" + pr.Author + ")"
-	}
-	sb.WriteString(line)
-	sb.WriteByte('\n')
-
-	if role != triage.RoleReviewer && !item.AckedLocally && (b == triage.BucketWaitingReview || b == triage.BucketApproved) {
-		return
-	}
-	reason := tr.FormatTriageReasonForRole(role, item)
-	if item.AckedLocally {
-		if note := ackState.AckNote(config.AckKey(pr.Repo, pr.Number)); note != "" {
-			reason += " · \"" + cleanMarkdownInline(note) + "\""
-		}
-	}
-	fmt.Fprintf(sb, "  - %s: %s\n", lbl.Reason, cleanMarkdownInline(reason))
-	if b != triage.BucketActionRequired || len(item.UnaddressedFeedback) == 0 {
-		return
-	}
-	if verbose {
-		for i, ev := range item.UnaddressedFeedback {
-			header := tr.VerboseEventHeader(ev, i, len(item.UnaddressedFeedback))
-			lines := formatVerboseLines(ev.Body, verboseFeedbackMaxLines, verboseFeedbackMaxRunes)
-			fmt.Fprintf(sb, "  - %s %s\n", header, cleanMarkdownInline(strings.Join(lines, " ")))
-		}
-		return
-	}
-	latest := item.UnaddressedFeedback[len(item.UnaddressedFeedback)-1]
-	preview := render.TruncateWidth(cleanMarkdownInline(latest.Body), markdownFeedbackPreviewWidth)
-	fmt.Fprintf(sb, "  - %s (@%s): %q\n", lbl.LatestComment, latest.Author, preview)
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/review"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
@@ -126,6 +127,22 @@ func TestRenderMarkdown(t *testing.T) {
 	})
 }
 
+func TestRenderMarkdownWarnings(t *testing.T) {
+	const summary = "Additional files with omitted diffs"
+	files := []string{"first", "second", "third", "fourth", "fifth", "sixth", "seventh"}
+	opts := Options{FileWarnings: files[:5], Warnings: []string{"missing page"}}
+	atLimit := RenderMarkdown(triage.TriagedPR{}, opts)
+	if !strings.Contains(atLimit, "fifth") || strings.Contains(atLimit, summary) {
+		t.Fatalf("expected all five file warnings: %s", atLimit)
+	}
+	opts.FileWarnings = files
+	md := RenderMarkdown(triage.TriagedPR{}, opts)
+	if !strings.Contains(md, "fifth") || strings.Contains(md, "sixth") ||
+		!strings.Contains(md, summary+": 2") || !strings.Contains(md, "missing page") {
+		t.Fatalf("expected only file warnings to be abbreviated: %s", md)
+	}
+}
+
 func TestRenderMarkdownFileStats(t *testing.T) {
 	out := RenderMarkdown(triage.TriagedPR{
 		PR: github.PullRequest{
@@ -207,6 +224,144 @@ func TestRenderMarkdownReviewerDemotesHeadings(t *testing.T) {
 	}
 	if strings.Contains(out, "\n## Overview") {
 		t.Fatalf("embedded ## Overview should be demoted:\n%s", out)
+	}
+}
+
+func TestGitLabDiscussionSnippets(t *testing.T) {
+	const projectURL = "https://gitlab.example.test/group/project"
+	item := triage.TriagedPR{PR: review.Change{
+		Platform: review.GitLab, URL: projectURL + "/-/merge_requests/12",
+		HeadRepo: "group/project", HeadRef: "topic", ChangedFiles: []string{"main.go", "pkg/foo.go"},
+	}}
+	question := triage.HumanEvent{DiscussionID: "a", Path: "main.go", Line: 8, DiffSide: "new", Body: "Why does this differ from pkg/foo.go:8?"}
+	reply := question
+	reply.Body = "See " + projectURL + "/-/blob/topic/pkg/foo.go#L8"
+	another := question
+	another.DiscussionID, another.Body = "b", "Would pkg/foo.go:8 also time out?"
+	out := RenderMarkdown(item, Options{
+		Role:       triage.RoleReviewer,
+		Discussion: []triage.HumanEvent{question, another, reply},
+		DiffText: "diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n@@ -8 +8 @@\n-old\n+call()\n" +
+			"diff --git a/pkg/foo.go b/pkg/foo.go\n--- a/pkg/foo.go\n+++ b/pkg/foo.go\n@@ -8 +8 @@\n-old\n+retry()\n",
+	})
+	for text, want := range map[string]int{
+		question.Body: 1, reply.Body: 1, another.Body: 1, "+call()": 2, "+retry()": 2,
+	} {
+		if got := strings.Count(out, text); got != want {
+			t.Errorf("%q appears %d times, want %d", text, got, want)
+		}
+	}
+}
+
+func TestGitLabDiscussionSnippetLookupAndSides(t *testing.T) {
+	const projectURL = "https://gitlab.example.test/group/project"
+	const blobURL = projectURL + "/-/blob/topic/pkg/foo.go#L"
+	const rawDiff = "diff --git a/pkg/foo.go b/pkg/foo.go\n--- a/pkg/foo.go\n+++ b/pkg/foo.go\n@@ -8 +8 @@\n-old\n+current\n"
+	item := triage.TriagedPR{PR: review.Change{
+		Platform: review.GitLab, URL: projectURL + "/-/merge_requests/12",
+		HeadRepo: "group/project", HeadRef: "topic",
+	}}
+	for _, tt := range []struct {
+		name         string
+		first        triage.HumanEvent
+		reply        string
+		firstSnippet bool
+		replySnippet bool
+	}{
+		{
+			name:         "same new side with different path matching rules",
+			first:        triage.HumanEvent{Path: "pkg/foo.go", Line: 7, DiffSide: "new", Body: "See pkg/foo.go:8"},
+			reply:        "Compare " + blobURL + "8",
+			firstSnippet: true,
+		},
+		{
+			name:         "old and new sides at the same line",
+			first:        triage.HumanEvent{Path: "pkg/foo.go", Line: 8, DiffSide: "old", Body: "Previous code"},
+			reply:        "Compare " + blobURL + "8",
+			firstSnippet: true,
+			replySnippet: true,
+		},
+		{
+			name:         "first reference has no snippet",
+			first:        triage.HumanEvent{Body: "See " + blobURL + "7"},
+			reply:        "Check the context near pkg/foo.go:7",
+			replySnippet: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			first := tt.first
+			first.DiscussionID = "a"
+			reply := triage.HumanEvent{DiscussionID: "a", Body: tt.reply}
+			out := RenderMarkdown(item, Options{Discussion: []triage.HumanEvent{first, reply}, DiffText: rawDiff})
+			before, after, found := strings.Cut(out, tt.reply)
+			if !found || strings.Contains(before, "\n+current\n") != tt.firstSnippet || strings.Contains(after, "\n+current\n") != tt.replySnippet {
+				t.Fatalf("expected snippets before reply=%t, after reply=%t:\n%s", tt.firstSnippet, tt.replySnippet, out)
+			}
+		})
+	}
+}
+
+func TestGitLabReviewerEmptyDiff(t *testing.T) {
+	item := triage.TriagedPR{PR: review.Change{Platform: review.GitLab}}
+	out := RenderMarkdown(item, Options{Role: triage.RoleReviewer, IncludeDiff: true})
+	if !strings.Contains(out, "GitLab returned no diff") || strings.Contains(out, "--diff=false") {
+		t.Fatalf("unexpected advice for an empty diff:\n%s", out)
+	}
+}
+
+func TestRenderMarkdownGitLabReviewerDiffChecklist(t *testing.T) {
+	const rawDiff = "diff --git a/pkg/client.go b/pkg/client.go\n@@ -1 +1 @@\n-old\n+new\n"
+	const filteredStep = "Select a changed file with `--file <path>` or inspect the diff in GitLab."
+	item := triage.TriagedPR{PR: review.Change{
+		Platform: review.GitLab, Repo: "org/repo", Number: 11, ChangedFiles: []string{"pkg/client.go"},
+	}}
+	generated := map[string]bool{"pkg/client.go": true}
+	for _, tc := range []struct {
+		name     string
+		opts     Options
+		wantStep string
+		wantDiff bool
+	}{
+		{
+			name:     "all generated",
+			opts:     Options{IncludeDiff: true, GeneratedFiles: generated},
+			wantStep: filteredStep,
+		},
+		{
+			name:     "unmatched file filter",
+			opts:     Options{IncludeDiff: true, FileFilters: []string{"other.go"}},
+			wantStep: filteredStep,
+		},
+		{
+			name:     "omitted patch takes priority over filtering",
+			opts:     Options{IncludeDiff: true, GeneratedFiles: generated, FileWarnings: []string{"omitted file patch"}},
+			wantStep: "inspect missing diffs in GitLab before drawing conclusions",
+		},
+		{
+			name:     "diff disabled",
+			wantStep: "omit `--diff=false`",
+		},
+		{
+			name:     "visible diff",
+			opts:     Options{IncludeDiff: true, FileFilters: []string{"client.go"}},
+			wantStep: "in the diff above",
+			wantDiff: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := tc.opts
+			opts.Role = triage.RoleReviewer
+			opts.DiffText = rawDiff
+			out := RenderMarkdown(item, opts)
+			_, checklist, _ := strings.Cut(out, "## Review Checklist (Reviewer Perspective)\n\n")
+			firstStep, _, _ := strings.Cut(checklist, "\n")
+			if !strings.Contains(firstStep, tc.wantStep) {
+				t.Errorf("first checklist step = %q, want it to contain %q", firstStep, tc.wantStep)
+			}
+			if got := strings.Contains(out, "\n```diff\n"); got != tc.wantDiff {
+				t.Errorf("diff shown = %t, want %t:\n%s", got, tc.wantDiff, out)
+			}
+		})
 	}
 }
 

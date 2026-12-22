@@ -16,13 +16,48 @@ func (b Bundle) FormatTriageReason(item triage.TriagedPR) string {
 // FormatTriageReasonForRole renders a human-friendly reason for author or reviewer mode.
 func (b Bundle) FormatTriageReasonForRole(role triage.Role, item triage.TriagedPR) string {
 	if !b.IsZH() {
+		if b.GitLab {
+			return item.Reason
+		}
 		return formatENTriageReason(item)
 	}
-	if role == triage.RoleReviewer {
-		return formatZHReviewerReason(item)
+	if b.GitLab {
+		const failedPipeline = "当前提交的流水线失败"
+		switch item.Bucket {
+		case triage.BucketCIFailed:
+			return failedPipeline
+		case triage.BucketApprovedCIFail:
+			return b.gitLabApprovalStatus(role) + "，但" + failedPipeline
+		case triage.BucketApproved:
+			return b.gitLabApprovalReason(role, item)
+		}
 	}
+	if role == triage.RoleReviewer {
+		return b.formatZHReviewerReason(item)
+	}
+	return b.formatZHAuthorReason(item)
+}
+
+func (b Bundle) gitLabApprovalReason(role triage.Role, item triage.TriagedPR) string {
+	status := b.gitLabApprovalStatus(role)
+	switch {
+	case item.PR.ReviewDecision == "CHANGES_REQUESTED":
+		return status + "，仍有人要求修改"
+	case item.PR.ReviewDecision == "REVIEW_REQUIRED":
+		return status + "，等待其他审批"
+	case item.PR.CIState == "PENDING":
+		return status + "，等待流水线完成"
+	default:
+		return status
+	}
+}
+
+func (b Bundle) formatZHAuthorReason(item triage.TriagedPR) string {
 	switch item.Bucket {
 	case triage.BucketActionRequired:
+		if b.GitLab && len(item.UnaddressedFeedback) == 0 && item.PR.ReviewDecision == "CHANGES_REQUESTED" {
+			return "有人要求修改此 MR"
+		}
 		return formatZHActionReason(item)
 	case triage.BucketConflicting:
 		if item.PR.BaseRef != "" {
@@ -37,8 +72,14 @@ func (b Bundle) FormatTriageReasonForRole(role triage.Role, item triage.TriagedP
 		}
 		return "已获审批，随时可合并"
 	case triage.BucketAwaitingReReview:
+		if b.GitLab {
+			return "等待进一步评审"
+		}
 		return formatZHAwaitingReason(item)
 	default:
+		if b.GitLab {
+			return "等待评审"
+		}
 		return "状态干净，等待评审"
 	}
 }
@@ -66,7 +107,7 @@ func formatZHCIFailReason(checks []string) string {
 	return fmt.Sprintf("%d 项 CI 失败%s", len(checks), formatZHCheckList(checks))
 }
 
-func formatZHReviewerReason(item triage.TriagedPR) string {
+func (b Bundle) formatZHReviewerReason(item triage.TriagedPR) string {
 	author := item.PR.Author
 	if author == "" {
 		author = "作者"
@@ -82,10 +123,14 @@ func formatZHReviewerReason(item triage.TriagedPR) string {
 		}
 		return fmt.Sprintf("@%s 请求你评审", author)
 	case triage.BucketConflicting:
-		if item.PR.BaseRef != "" {
-			return fmt.Sprintf("与目标分支 %s 存在合并冲突（需作者 rebase）", item.PR.BaseRef)
+		hint := "（需作者 rebase）"
+		if b.GitLab {
+			hint = "（需作者处理）"
 		}
-		return "存在合并冲突（需作者 rebase）"
+		if item.PR.BaseRef != "" {
+			return fmt.Sprintf("与目标分支 %s 存在合并冲突%s", item.PR.BaseRef, hint)
+		}
+		return "存在合并冲突" + hint
 	case triage.BucketApprovedCIFail, triage.BucketCIFailed:
 		return formatZHCIFailReason(item.FailingChecks)
 	case triage.BucketApproved:
@@ -103,7 +148,7 @@ func formatZHReviewerReason(item triage.TriagedPR) string {
 		return fmt.Sprintf("已评审，等待 @%s 回应", author)
 	default:
 		if item.PR.IsDraft {
-			return fmt.Sprintf("@%s 的草稿 PR", author)
+			return fmt.Sprintf("@%s 的草稿 %s", author, b.inboxChangeAbbr())
 		}
 		return "暂无需介入"
 	}

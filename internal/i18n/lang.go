@@ -19,9 +19,10 @@ const (
 	LangAuto Lang = "auto"
 )
 
-// Bundle provides localized terminal copy for a resolved language.
+// Bundle provides localized terminal copy for a resolved language and inbox platform.
 type Bundle struct {
-	Lang Lang
+	Lang   Lang
+	GitLab bool
 }
 
 // For returns a Bundle for lang, defaulting to English if unrecognized.

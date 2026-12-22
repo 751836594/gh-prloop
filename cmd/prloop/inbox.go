@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/751836594/gh-prloop/internal/config"
-	"github.com/751836594/gh-prloop/internal/github"
 	"github.com/751836594/gh-prloop/internal/i18n"
 	"github.com/751836594/gh-prloop/internal/render"
+	"github.com/751836594/gh-prloop/internal/review"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
@@ -30,6 +30,7 @@ var allBucketsOrdered = []triage.Bucket{
 }
 
 type inboxOptions struct {
+	platform     string
 	repoFilter   string
 	excludeRepos []string
 	role         triage.Role
@@ -45,6 +46,7 @@ type inboxOptions struct {
 	noDraftsSet  bool
 	verbose      bool
 	changes      bool
+	changesSet   bool
 	noAcks       bool
 	cacheTTL     time.Duration
 	cacheSet     bool
@@ -58,26 +60,28 @@ type inboxOptions struct {
 func (a *app) parseInboxOptions(args []string) (opts inboxOptions, handled bool, exitCode int) {
 	fs := flag.NewFlagSet("inbox", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
-	repoFilter := fs.String("repo", "", "Filter to one or more repositories (comma-separated owner/repo)")
-	excludeRepo := fs.String("exclude-repo", "", "Exclude repositories (comma-separated owner/repo or owner/*; merged with config ignoreRepos)")
-	roleArg := fs.String("role", "author", "Triage role: author (default, your open PRs) or reviewer (review-requested:@me)")
-	sortArg := fs.String("sort", "updated", "Sort PRs within each bucket: updated (default), stars, or age")
-	groupByArg := fs.String("group-by", "bucket", "Group PRs by triage bucket (default) or repository (repo)")
-	staleArg := fs.String("stale", "", "Only show PRs untouched for at least this duration (e.g. 14d, 2w, 72h)")
-	limit := fs.Int("limit", 0, "Max open PRs to fetch (0 = all)")
-	showAll := fs.Bool("all", false, "Show all buckets (default shows actionable + approved-with-CI-fail)")
-	bucketArg := fs.String("bucket", "", "Comma-separated buckets to show (e.g. ACTION_REQUIRED,CI_FAILED)")
-	noDrafts := fs.Bool("no-drafts", false, "Exclude draft PRs from inbox results")
-	verbose := fs.Bool("verbose", false, "Show full unaddressed feedback bodies for ACTION_REQUIRED PRs")
-	changes := fs.Bool("changes", false, "Show changes since the previous --changes snapshot and update snapshot")
-	formatArg := fs.String("format", "text", "Output format: text (default), md/markdown, or json")
-	noAcks := fs.Bool("no-acks", false, "Ignore local acknowledgments saved by gh prloop ack")
-	cacheTTL := fs.Duration("cache", 0, "Reuse cached inbox snapshot newer than this duration (e.g. 60s; 0 disables)")
-	includeBots := fs.Bool("include-bots", false, "Do not filter out automated bot comments/reviews")
-	extraBots := fs.String("ignore-bots", "", "Comma-separated extra bot logins to ignore")
-	langFlag := fs.String("lang", "", "Output language (en, zh, auto)")
-	jsonOut := fs.Bool("json", false, "Output machine-readable JSON")
-	noColor := fs.Bool("no-color", false, "Disable ANSI color output")
+	var raw inboxRawFlags
+	fs.StringVar(&opts.platform, "platform", "", "Inbox platform: github (default), gitlab, or auto")
+	fs.StringVar(&opts.repoFilter, "repo", "", "Filter by repository or GitLab project path (comma-separated)")
+	fs.StringVar(&raw.excludeRepo, "exclude-repo", "", "Exclude repositories (comma-separated owner/repo or owner/*; merged with config ignoreRepos)")
+	fs.StringVar(&raw.roleArg, "role", "author", "Triage role: author (default) or reviewer")
+	fs.StringVar(&raw.sortArg, "sort", "updated", "Sort within each bucket: updated (default), stars, or age")
+	fs.StringVar(&raw.groupByArg, "group-by", "bucket", "Group by triage bucket (default) or repository (repo)")
+	fs.StringVar(&raw.staleArg, "stale", "", "Only show items untouched for at least this duration (e.g. 14d, 2w, 72h)")
+	fs.IntVar(&opts.limit, "limit", 0, "Max open PRs or MRs to fetch (0 = all)")
+	fs.BoolVar(&opts.showAll, "all", false, "Show all buckets (default shows actionable + approved-with-CI-fail)")
+	fs.StringVar(&raw.bucketArg, "bucket", "", "Comma-separated buckets to show (e.g. ACTION_REQUIRED,CI_FAILED)")
+	fs.BoolVar(&opts.noDrafts, "no-drafts", false, "Exclude drafts from inbox results")
+	fs.BoolVar(&opts.verbose, "verbose", false, "Show full unaddressed feedback bodies for ACTION_REQUIRED")
+	fs.BoolVar(&opts.changes, "changes", false, "Show changes since the previous --changes snapshot and update snapshot")
+	fs.StringVar(&raw.formatArg, "format", "text", "Output format: text (default), md/markdown, or json")
+	fs.BoolVar(&opts.noAcks, "no-acks", false, "Ignore local acknowledgments saved by gh prloop ack")
+	fs.DurationVar(&opts.cacheTTL, "cache", 0, "Reuse cached inbox snapshot newer than this duration (e.g. 60s; 0 disables)")
+	fs.BoolVar(&opts.includeBots, "include-bots", false, "Do not filter out automated bot comments/reviews")
+	fs.StringVar(&opts.extraBots, "ignore-bots", "", "Comma-separated extra bot logins to ignore")
+	fs.StringVar(&opts.langFlag, "lang", "", "Output language (en, zh, auto)")
+	fs.BoolVar(&raw.jsonOut, "json", false, "Output machine-readable JSON")
+	fs.BoolVar(&opts.noColor, "no-color", false, "Disable ANSI color output")
 	if h, code := a.parseSubcommandFlags(fs, "inbox", args, false); h {
 		return inboxOptions{}, true, code
 	}
@@ -85,118 +89,71 @@ func (a *app) parseInboxOptions(args []string) (opts inboxOptions, handled bool,
 		a.errf("unexpected argument %q (use --repo owner/repo to filter)\n", fs.Arg(0))
 		return inboxOptions{}, true, 2
 	}
-	if *cacheTTL < 0 {
-		a.errln("error: --cache must be >= 0")
-		return inboxOptions{}, true, 2
-	}
-	opts, err := buildValidatedInboxOptions(fs, inboxRawFlags{
-		repoFilter:  *repoFilter,
-		excludeRepo: *excludeRepo,
-		roleArg:     *roleArg,
-		sortArg:     *sortArg,
-		groupByArg:  *groupByArg,
-		staleArg:    *staleArg,
-		limit:       *limit,
-		showAll:     *showAll,
-		bucketArg:   *bucketArg,
-		noDrafts:    *noDrafts,
-		verbose:     *verbose,
-		changes:     *changes,
-		formatArg:   *formatArg,
-		noAcks:      *noAcks,
-		cacheTTL:    *cacheTTL,
-		includeBots: *includeBots,
-		extraBots:   *extraBots,
-		langFlag:    *langFlag,
-		jsonOut:     *jsonOut,
-		noColor:     *noColor,
-	})
-	if err != nil {
+	if err := opts.parseInboxFlags(fs, raw); err != nil {
 		a.errf("error: %v\n", err)
 		return inboxOptions{}, true, 2
 	}
 	return opts, false, 0
 }
 
+// Only flags that need conversion before use are held separately.
 type inboxRawFlags struct {
-	repoFilter  string
 	excludeRepo string
 	roleArg     string
 	sortArg     string
 	groupByArg  string
 	staleArg    string
-	limit       int
-	showAll     bool
 	bucketArg   string
-	noDrafts    bool
-	verbose     bool
-	changes     bool
 	formatArg   string
-	noAcks      bool
-	cacheTTL    time.Duration
-	includeBots bool
-	extraBots   string
-	langFlag    string
 	jsonOut     bool
-	noColor     bool
 }
 
-func buildValidatedInboxOptions(fs *flag.FlagSet, raw inboxRawFlags) (inboxOptions, error) {
-	role, err := triage.ParseRole(raw.roleArg)
+func (opts *inboxOptions) parseInboxFlags(fs *flag.FlagSet, raw inboxRawFlags) error {
+	if opts.cacheTTL < 0 {
+		return fmt.Errorf("--cache must be >= 0")
+	}
+	opts.platform = strings.TrimSpace(opts.platform)
+	if flagProvided(fs, "platform") && opts.platform == "" {
+		return fmt.Errorf("invalid --platform (expected github, gitlab, or auto)")
+	}
+	var err error
+	opts.role, err = triage.ParseRole(raw.roleArg)
 	if err != nil {
-		return inboxOptions{}, err
+		return err
 	}
-	sortBy, err := parseInboxSort(raw.sortArg)
+	opts.sortBy, err = parseInboxSort(raw.sortArg)
 	if err != nil {
-		return inboxOptions{}, err
+		return err
 	}
-	groupBy, err := parseInboxGroupBy(raw.groupByArg)
+	opts.groupBy, err = parseInboxGroupBy(raw.groupByArg)
 	if err != nil {
-		return inboxOptions{}, err
+		return err
 	}
-	if groupBy == inboxGroupByRepo && raw.changes {
-		return inboxOptions{}, fmt.Errorf("--group-by repo cannot be combined with --changes")
+	if opts.groupBy == inboxGroupByRepo && opts.changes {
+		return fmt.Errorf("--group-by repo cannot be combined with --changes")
 	}
-	staleAfter, err := config.ParseDuration(raw.staleArg)
+	opts.staleAfter, err = config.ParseDuration(raw.staleArg)
 	if err != nil {
-		return inboxOptions{}, fmt.Errorf("invalid --stale %q (use duration like 14d, 2w, 72h): %w", raw.staleArg, err)
+		return fmt.Errorf("invalid --stale %q (use duration like 14d, 2w, 72h): %w", raw.staleArg, err)
 	}
-	if staleAfter > 0 && raw.changes {
-		return inboxOptions{}, fmt.Errorf("--stale cannot be combined with --changes")
+	if opts.staleAfter > 0 && opts.changes {
+		return fmt.Errorf("--stale cannot be combined with --changes")
 	}
-	bucketFilter, err := parseBucketFilter(raw.bucketArg)
+	opts.bucketFilter, err = parseBucketFilter(raw.bucketArg)
 	if err != nil {
-		return inboxOptions{}, err
+		return err
 	}
-	format, err := parseInboxFormat(raw.formatArg, flagProvided(fs, "format"), raw.jsonOut)
+	opts.format, err = parseInboxFormat(raw.formatArg, flagProvided(fs, "format"), raw.jsonOut)
 	if err != nil {
-		return inboxOptions{}, err
+		return err
 	}
-	return inboxOptions{
-		repoFilter:   raw.repoFilter,
-		excludeRepos: splitCSV(raw.excludeRepo),
-		role:         role,
-		sortBy:       sortBy,
-		sortSet:      flagProvided(fs, "sort"),
-		groupBy:      groupBy,
-		staleAfter:   staleAfter,
-		limit:        raw.limit,
-		showAll:      raw.showAll,
-		showAllSet:   flagProvided(fs, "all"),
-		bucketFilter: bucketFilter,
-		noDrafts:     raw.noDrafts,
-		noDraftsSet:  flagProvided(fs, "no-drafts"),
-		verbose:      raw.verbose,
-		changes:      raw.changes,
-		noAcks:       raw.noAcks,
-		cacheTTL:     raw.cacheTTL,
-		cacheSet:     flagProvided(fs, "cache"),
-		includeBots:  raw.includeBots,
-		extraBots:    raw.extraBots,
-		langFlag:     raw.langFlag,
-		format:       format,
-		noColor:      raw.noColor,
-	}, nil
+	opts.excludeRepos = splitCSV(raw.excludeRepo)
+	opts.sortSet = flagProvided(fs, "sort")
+	opts.showAllSet = flagProvided(fs, "all")
+	opts.noDraftsSet = flagProvided(fs, "no-drafts")
+	opts.changesSet = flagProvided(fs, "changes")
+	opts.cacheSet = flagProvided(fs, "cache")
+	return nil
 }
 
 func (a *app) runInbox(ctx context.Context, args []string) int {
@@ -205,40 +162,48 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		return code
 	}
 
-	cfg := a.loadConfig()
+	cfg, err := a.readConfig()
+	// A broken self-managed host configuration must not send a token to gitlab.com.
+	if err != nil && opts.platform != "" && !strings.EqualFold(opts.platform, platformGitHub) {
+		a.errln("error: cannot select a platform without a readable config")
+		return 1
+	}
+	opts.platform, err = resolvePlatform(ctx, opts.platform, cfg)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 2
+	}
 	tr, langCode := a.resolveLang(opts.langFlag, cfg)
 	if langCode != 0 {
 		return langCode
 	}
+	tr.GitLab = opts.platform == review.GitLab
 
-	effectiveCacheTTL := cfg.CacheTTLDuration
-	if opts.changes {
-		effectiveCacheTTL = 0
-	}
-	if opts.cacheSet {
-		effectiveCacheTTL = opts.cacheTTL
-	}
-
-	fetched, code := a.fetchInboxPRs(ctx, opts.role, opts.repoFilter, opts.limit, effectiveCacheTTL, tr)
+	filter := triage.NewBotFilter(opts.includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(opts.extraBots)))
+	fetched, code := a.fetchInbox(ctx, opts, cfg, tr, filter)
 	if code != 0 {
 		return code
 	}
-
 	prs := a.applyInboxPRFilters(fetched.prs, cfg, opts)
 
 	var (
 		ackState config.State
 		acks     map[string]triage.AckInfo
 	)
-	if !opts.noAcks {
+	if opts.platform == platformGitHub && !opts.noAcks {
 		ackState = a.loadAckState()
 		a.pruneStaleAcks(ackState.Acks, opts.role, opts.repoFilter, opts.limit, fetched.fromCache, fetched.prs)
 		acks = activeAckInfoMap(ackState, a.now().UTC())
 	}
 
-	filter := triage.NewBotFilter(opts.includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(opts.extraBots)))
 	triaged := triage.TriageAllForRoleWithAckInfo(opts.role, prs, fetched.viewer, filter, acks)
 
+	return a.outputInbox(ctx, opts, fetched, triaged, ackState, tr)
+}
+
+func (a *app) outputInbox(
+	ctx context.Context, opts inboxOptions, fetched inboxFetchResult, triaged []triage.TriagedPR, ackState config.State, tr i18n.Bundle,
+) int {
 	effectiveSort, effectiveShowAll := resolveInboxDisplayModes(opts)
 	sortTriagedPRs(triaged, effectiveSort)
 
@@ -261,7 +226,7 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 	}
 }
 
-func (a *app) applyInboxPRFilters(prs []github.PullRequest, cfg config.Config, opts inboxOptions) []github.PullRequest {
+func (a *app) applyInboxPRFilters(prs []review.Change, cfg config.Config, opts inboxOptions) []review.Change {
 	excludeDrafts := cfg.ExcludeDrafts
 	if opts.noDraftsSet {
 		excludeDrafts = opts.noDrafts
@@ -278,11 +243,36 @@ func (a *app) applyInboxPRFilters(prs []github.PullRequest, cfg config.Config, o
 
 type inboxFetchResult struct {
 	viewer    string
-	prs       []github.PullRequest
+	prs       []review.Change
 	fromCache bool
 	cacheAge  time.Duration
 }
 
+func (a *app) fetchInbox(ctx context.Context, opts inboxOptions, cfg config.Config, tr i18n.Bundle, filter *triage.BotFilter) (res inboxFetchResult, exitCode int) {
+	if opts.platform == review.GitLab {
+		if opts.changesSet || opts.cacheSet {
+			a.errln("error: GitLab inbox does not support --cache or --changes")
+			return inboxFetchResult{}, 2
+		}
+		svc, err := a.gitlabInbox(ctx, cfg.GitLabHost, opts.sortBy == inboxSortStars, filter)
+		if err != nil {
+			a.errf("error: %v\n", err)
+			return inboxFetchResult{}, 1
+		}
+		return a.listInbox(ctx, svc, opts.role, opts.repoFilter, opts.limit, tr)
+	}
+
+	ttl := cfg.CacheTTLDuration
+	if opts.changes {
+		ttl = 0
+	}
+	if opts.cacheSet {
+		ttl = opts.cacheTTL
+	}
+	return a.fetchInboxPRs(ctx, opts.role, opts.repoFilter, opts.limit, ttl, tr)
+}
+
+// fetchInboxPRs retains GitHub cache semantics for inbox, watch, ci and ack.
 func (a *app) fetchInboxPRs(ctx context.Context, role triage.Role, repoFilter string, limit int, cacheTTL time.Duration, tr i18n.Bundle) (res inboxFetchResult, exitCode int) {
 	cacheKey := config.InboxCacheKeyForRole(string(role), repoFilter, limit)
 	if cacheTTL > 0 {
@@ -302,28 +292,33 @@ func (a *app) fetchInboxPRs(ctx context.Context, role triage.Role, repoFilter st
 		return inboxFetchResult{}, 1
 	}
 
+	fetched, code := a.listInbox(ctx, svc, role, repoFilter, limit, tr)
+	if code == 0 && cacheTTL > 0 {
+		a.saveInboxCache(cacheKey, fetched.viewer, fetched.prs)
+	}
+	return fetched, code
+}
+
+func (a *app) listInbox(
+	ctx context.Context, svc inboxReader, role triage.Role, repoFilter string, limit int, tr i18n.Bundle,
+) (res inboxFetchResult, exitCode int) {
+	list := svc.ListOpenPRs
+	if role == triage.RoleReviewer {
+		list = svc.ListReviewRequestedPRs
+	}
 	status := render.NewStatusLine(a.stderr)
 	status.Update(tr.FetchingStatusForRole(role, 0))
-	onProgress := func(loaded int) {
+	viewer, prs, err := list(ctx, repoFilter, limit, func(loaded int) {
 		status.Update(tr.FetchingStatusForRole(role, loaded))
-	}
-	var (
-		viewer string
-		prs    []github.PullRequest
-	)
-	if role == triage.RoleReviewer {
-		viewer, prs, err = svc.ListReviewRequestedPRs(ctx, repoFilter, limit, onProgress)
-	} else {
-		viewer, prs, err = svc.ListOpenPRs(ctx, repoFilter, limit, onProgress)
-	}
+	})
 	status.Clear()
 	if err != nil {
-		a.errf("error fetching open PRs: %v\n", err)
+		if tr.GitLab {
+			a.errf("error fetching open MRs: %v\n", err)
+		} else {
+			a.errf("error fetching open PRs: %v\n", err)
+		}
 		return inboxFetchResult{}, 1
-	}
-
-	if cacheTTL > 0 {
-		a.saveInboxCache(cacheKey, viewer, prs)
 	}
 	return inboxFetchResult{viewer: viewer, prs: prs}, 0
 }
@@ -339,7 +334,7 @@ func (a *app) loadInboxCache(key string, ttl time.Duration) (config.InboxCacheEn
 	return config.LoadInboxCache(dir, key, ttl, a.now().UTC())
 }
 
-func (a *app) saveInboxCache(key, viewer string, prs []github.PullRequest) {
+func (a *app) saveInboxCache(key, viewer string, prs []review.Change) {
 	if a.configDir == nil {
 		return
 	}
@@ -379,7 +374,7 @@ func (a *app) pruneStaleAcks(
 	repoFilter string,
 	limit int,
 	fromCache bool,
-	openPRs []github.PullRequest,
+	openPRs []review.Change,
 ) {
 	if len(acks) == 0 || role != triage.RoleAuthor || strings.TrimSpace(repoFilter) != "" || limit != 0 || fromCache || a.configDir == nil {
 		return
@@ -489,7 +484,7 @@ func (a *app) renderInboxByBucket(
 		compactBucket := role != triage.RoleReviewer && (b == triage.BucketWaitingReview || b == triage.BucketApproved)
 		for i, item := range items {
 			shown++
-			a.renderInboxItem(role, b, item, ackState, verbose, showStars, st, tr)
+			a.renderInboxItem(role, item, ackState, verbose, showStars, st, tr)
 			if i < len(items)-1 && !compactBucket {
 				a.outln()
 			}
@@ -499,9 +494,9 @@ func (a *app) renderInboxByBucket(
 	return shown
 }
 
-func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.TriagedPR, ackState config.State, verbose, showStars bool, st render.Style, tr i18n.Bundle) {
+func (a *app) renderInboxItem(role triage.Role, item triage.TriagedPR, ackState config.State, verbose, showStars bool, st render.Style, tr i18n.Bundle) {
 	pr := item.PR
-	ref := fmt.Sprintf("%s#%d", pr.Repo, pr.Number)
+	ref := pr.Ref()
 	metaPlain := ""
 	metaTag := ""
 	if showStars && pr.RepoStars > 0 {
@@ -515,15 +510,31 @@ func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.Tri
 	}
 	titleBudget := max(24, render.DefaultRuleWidth-4-render.DisplayWidth(ref)-render.DisplayWidth(metaPlain))
 	a.outf("  %s  %s%s\n", st.Bold(ref), render.TruncateWidth(pr.Title, titleBudget), metaTag)
+	a.renderInboxDetails(role, &item, ackState, verbose, render.DefaultRuleWidth, st, tr)
+}
 
-	if role != triage.RoleReviewer && !item.AckedLocally && (b == triage.BucketWaitingReview || b == triage.BucketApproved) {
+func showInboxReason(role triage.Role, item *triage.TriagedPR) bool {
+	if role == triage.RoleReviewer || item.AckedLocally {
+		return true
+	}
+	if item.Bucket == triage.BucketApproved {
+		return item.Platform == review.GitLab && item.PR.CIState == "PENDING"
+	}
+	return item.Bucket != triage.BucketWaitingReview
+}
+
+func (a *app) renderInboxDetails(
+	role triage.Role, item *triage.TriagedPR, ackState config.State, verbose bool, ruleWidth int, st render.Style, tr i18n.Bundle,
+) {
+	pr, b := &item.PR, item.Bucket
+	if !showInboxReason(role, item) {
 		if pr.URL != "" {
 			a.outf("  %s %s\n", st.Dim("└─"), st.Dim(pr.URL))
 		}
 		return
 	}
 
-	reason := tr.FormatTriageReasonForRole(role, item)
+	reason := tr.FormatTriageReasonForRole(role, *item)
 	if item.AckedLocally {
 		if note := ackState.AckNote(config.AckKey(pr.Repo, pr.Number)); note != "" {
 			reason += " · \"" + render.TruncateWidth(note, 48) + "\""
@@ -541,7 +552,7 @@ func (a *app) renderInboxItem(role triage.Role, b triage.Bucket, item triage.Tri
 			a.renderVerboseFeedback(item.UnaddressedFeedback, st, tr)
 		} else {
 			latest := item.UnaddressedFeedback[len(item.UnaddressedFeedback)-1]
-			a.outf("  %s  %s\n", st.Dim("│"), st.Dim("\""+render.TruncateWidth(latest.Body, render.DefaultRuleWidth-7)+"\""))
+			a.outf("  %s  %s\n", st.Dim("│"), st.Dim("\""+render.TruncateWidth(latest.Body, ruleWidth-7)+"\""))
 		}
 	}
 	if pr.URL != "" {
@@ -657,8 +668,8 @@ func parseBucketFilter(raw string) (map[triage.Bucket]struct{}, error) {
 	return out, nil
 }
 
-func filterNonDrafts(prs []github.PullRequest) []github.PullRequest {
-	out := make([]github.PullRequest, 0, len(prs))
+func filterNonDrafts(prs []review.Change) []review.Change {
+	out := make([]review.Change, 0, len(prs))
 	for _, pr := range prs {
 		if !pr.IsDraft {
 			out = append(out, pr)

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -67,12 +68,15 @@ func TestSaveConfig(t *testing.T) {
 	dir := t.TempDir()
 	maxDiff := 250
 	in := Config{
-		Lang:          "zh-CN",
-		CacheTTL:      "45s",
-		ExcludeDrafts: true,
-		MaxDiffLines:  &maxDiff,
-		IgnoreBots:    []string{" my-bot ", "MY-BOT", "ci-bot"},
-		IgnoreRepos:   []string{" org/noisy ", "other/*"},
+		Lang:              "zh-CN",
+		CacheTTL:          "45s",
+		ExcludeDrafts:     true,
+		MaxDiffLines:      &maxDiff,
+		IgnoreBots:        []string{" my-bot ", "MY-BOT", "ci-bot"},
+		IgnoreRepos:       []string{" org/noisy ", "other/*"},
+		DefaultPlatform:   " auto ",
+		GitLabHost:        " gitlab.example.test:8443 ",
+		GitLabRemoteHosts: []string{" mirror.example.test ", "MIRROR.EXAMPLE.TEST", "", " backup.example.test "},
 	}
 	if err := SaveConfig(dir, in); err != nil {
 		t.Fatalf("SaveConfig error: %v", err)
@@ -90,6 +94,10 @@ func TestSaveConfig(t *testing.T) {
 	if len(got.IgnoreBots) != 2 || len(got.IgnoreRepos) != 2 {
 		t.Fatalf("unexpected lists: bots=%v repos=%v", got.IgnoreBots, got.IgnoreRepos)
 	}
+	if got.DefaultPlatform != "auto" || got.GitLabHost != "gitlab.example.test:8443" ||
+		!slices.Equal(got.GitLabRemoteHosts, []string{"mirror.example.test", "backup.example.test"}) {
+		t.Fatalf("unexpected platform settings: %+v", got)
+	}
 
 	if err := SaveConfig("", Config{}); err == nil {
 		t.Fatal("expected error for empty dir")
@@ -100,4 +108,34 @@ func TestSaveConfig(t *testing.T) {
 	if err := SaveConfig(dir, Config{CacheTTL: "-5s"}); err == nil {
 		t.Fatal("expected error for negative cacheTTL")
 	}
+}
+
+func TestOptionalPlatformConfig(t *testing.T) {
+	t.Run("omits unset platform settings", func(t *testing.T) {
+		dir := t.TempDir()
+		cfg := Config{Lang: "en", DefaultPlatform: " ", GitLabHost: " ", GitLabRemoteHosts: []string{" "}}
+		if err := SaveConfig(dir, cfg); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, configFileName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = "{\n  \"lang\": \"en\"\n}\n"
+		if string(got) != want {
+			t.Fatalf("saved config = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("leaves platform and host validation to callers", func(t *testing.T) {
+		dir := t.TempDir()
+		raw := `{"lang":"zh","defaultPlatform":"unknown","gitlabHost":"https://gitlab.example.test"}`
+		if err := os.WriteFile(filepath.Join(dir, configFileName), []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := LoadConfig(dir)
+		if err != nil || got.Lang != "zh" || got.DefaultPlatform != "unknown" || got.GitLabHost != "https://gitlab.example.test" {
+			t.Fatalf("LoadConfig = (%+v, %v)", got, err)
+		}
+	})
 }
