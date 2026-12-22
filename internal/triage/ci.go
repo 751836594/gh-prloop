@@ -316,15 +316,15 @@ func appendContextLines(lines []string, idx int, add func(string)) {
 
 // DiagnoseJob extracts error snippets and classifies whether the failure is likely
 // caused by the PR diff or an external/flaky CI environment issue.
-func DiagnoseJob(checkName string, jobID int64, detailsURL, rawLog string, changedFiles []string) JobDiagnosis {
-	diag := diagnoseJobLog(checkName, jobID, detailsURL, rawLog, changedFiles)
+func DiagnoseJob(check review.Check, rawLog string, changedFiles []string, filesIncomplete bool) JobDiagnosis {
+	diag := diagnoseJobLog(check, rawLog, changedFiles, filesIncomplete)
 	diag.Signature = FailureSignature(diag)
 	return diag
 }
 
 // DiagnoseGitLabJob removes runner metadata and credential lines before diagnosing a job trace.
 func DiagnoseGitLabJob(check review.Check, rawLog string, changedFiles []string) JobDiagnosis {
-	diag := diagnoseJobLog(check.Name, check.JobID, check.DetailsURL, cleanGitLabLog(rawLog), changedFiles)
+	diag := diagnoseJobLog(check, cleanGitLabLog(rawLog), changedFiles, false)
 	signatureInput := diag
 	if diag.Classification != CILikelyExternalFlake {
 		for _, line := range diag.ErrorLines {
@@ -340,14 +340,17 @@ func DiagnoseGitLabJob(check review.Check, rawLog string, changedFiles []string)
 	return diag
 }
 
-func diagnoseJobLog(checkName string, jobID int64, detailsURL, rawLog string, changedFiles []string) JobDiagnosis {
+func diagnoseJobLog(check review.Check, rawLog string, changedFiles []string, filesIncomplete bool) JobDiagnosis {
 	errLines := ExtractErrorLines(rawLog, defaultMaxErrorLines)
 	joined := strings.ToLower(strings.Join(errLines, "\n"))
-	classification, reason := classifyJobFailure(joined, changedFiles)
+	classification, reason := classifyFailure(joined, nil, changedFiles, filesIncomplete)
+	if classification == CIUnknown {
+		reason = "inspect extracted failure lines"
+	}
 	return JobDiagnosis{
-		CheckName:      checkName,
-		JobID:          jobID,
-		DetailsURL:     detailsURL,
+		CheckName:      check.Name,
+		JobID:          check.JobID,
+		DetailsURL:     check.DetailsURL,
 		Classification: classification,
 		Reason:         reason,
 		ErrorLines:     errLines,
@@ -389,7 +392,10 @@ func cleanGitLabLog(rawLog string) string {
 	return cleaned.String()
 }
 
-func classifyJobFailure(joined string, changedFiles []string) (class CIClassification, reason string) {
+func classifyFailure(joined string, annotations []review.Annotation, changedFiles []string, filesIncomplete bool) (class CIClassification, reason string) {
+	if matchedPath, ok := matchAnnotationModifiedFile(annotations, changedFiles); ok {
+		return CILikelyPRRegression, "failure annotation in modified file " + matchedPath
+	}
 	if r, ok := matchModifiedFile(joined, changedFiles); ok {
 		return CILikelyPRRegression, r
 	}
@@ -399,10 +405,17 @@ func classifyJobFailure(joined string, changedFiles []string) (class CIClassific
 	if r, ok := matchModifiedDir(joined, changedFiles); ok {
 		return CILikelyPRRegression, r
 	}
-	if len(changedFiles) > 0 && looksLikeExternalTestFile(joined) {
+	// Inferring that a file is outside the PR requires a complete file list.
+	if filesIncomplete || len(changedFiles) == 0 {
+		return CIUnknown, ""
+	}
+	if slices.ContainsFunc(annotations, func(a review.Annotation) bool { return strings.TrimSpace(a.Path) != "" }) {
+		return CILikelyExternalFlake, "check annotation appears outside files modified by this PR"
+	}
+	if looksLikeExternalTestFile(joined) {
 		return CILikelyExternalFlake, "failing test/doc appears outside files modified by this PR"
 	}
-	return CIUnknown, "inspect extracted failure lines"
+	return CIUnknown, ""
 }
 
 func matchModifiedFile(joined string, changedFiles []string) (string, bool) {

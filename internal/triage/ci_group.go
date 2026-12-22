@@ -45,6 +45,7 @@ func (e CIFailureEntry) itemKey() ciFailureItemKey {
 type CIFailureItem struct {
 	PR        string `json:"pr"`
 	CheckName string `json:"checkName"`
+	JobID     int64  `json:"jobId,omitempty"`
 	Review    string `json:"review,omitempty"`
 }
 
@@ -162,6 +163,7 @@ func GroupCIDiagnoses(entries []CIFailureEntry) []CIFailureGroup {
 		grp.Items = append(grp.Items, CIFailureItem{
 			PR:        e.PR,
 			CheckName: e.Diagnosis.CheckName,
+			JobID:     e.Diagnosis.JobID,
 			Review:    e.Review,
 		})
 		grp.Count = len(grp.Items)
@@ -172,6 +174,9 @@ func GroupCIDiagnoses(entries []CIFailureEntry) []CIFailureGroup {
 		sort.Slice(grp.Items, func(i, j int) bool {
 			if grp.Items[i].PR != grp.Items[j].PR {
 				return grp.Items[i].PR < grp.Items[j].PR
+			}
+			if grp.Items[i].CheckName == grp.Items[j].CheckName {
+				return grp.Items[i].JobID < grp.Items[j].JobID
 			}
 			return grp.Items[i].CheckName < grp.Items[j].CheckName
 		})

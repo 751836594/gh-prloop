@@ -202,6 +202,10 @@ gh prloop ci --failed --summary --json --compact
 
 在 GitHub 和 GitLab 上，`ci` 与 `pack` 的 `--compact` 都要求使用 `--json`，并返回单行 JSON 对象。`schemaVersion` 为 `1`，顶层字段还包括 `platform`、`host`、`viewer`、`checkedScope`、`items` 和 `warnings`。每条诊断最多附 3 行日志。批量 CI 查询以退出码 1 结束时，先检查 `warnings` 和各条目的 `error`，再使用已返回的结果。
 
+- 每组的 `count` 统计各条变更去重后的检查数。GitHub 按检查名去重，GitLab 优先按作业 ID 去重。能取得作业 ID 时，组内成员会附带 `jobId`。
+- 出现 `changed_files_incomplete` 时，仅凭文件列表里没有某个路径，无法断定失败与本次变更无关。
+- 精简 `ci --failed` 会按当前 PR 详情重新检查 GitHub 分组。如果缓存账号和当前账号不一致，请用 `--cache=0` 重试。
+
 #### 诊断 GitLab 流水线
 
 ```bash
@@ -248,7 +252,7 @@ gh prloop pack owner/repo#123 --json --compact
 gh prloop pack 'group/project!123' --role reviewer --json --compact --file internal/server.go
 ```
 
-精简 `pack` 为作者和评审人提供状态、CI 诊断、最多 12 个变更文件路径和最近 8 条反馈摘录（每条最多 240 个字符）。查看 `feedback[].unaddressed` 可判断哪些评论仍需关注。
+精简 `pack` 为作者和评审人提供状态、CI 诊断、最多 12 个变更文件路径和最多 8 条反馈摘录（每条最多 240 个字符）。GitLab 评审人视角下，即使讨论很长，预览也会保留最新一条待处理回复。查看 `feedback[].unaddressed` 可判断哪些评论仍需关注。
 
 需要 diff 时加上 `--diff` 或 `--file`，用 `--max-diff-lines` 限制行数。需要原始 PR 或 MR 数据、原始 Markdown 或自动提取的锚点片段时，使用普通 `--json`。`--compact` 不能与 `--anchors=true` 同用。用 `--ci=false` 可跳过失败诊断，用 `--copy` 可将精简 JSON 复制到剪贴板。
 

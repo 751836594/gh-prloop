@@ -95,15 +95,25 @@ func compactPackFiles(pr *review.Change) (paths []string, total int) {
 func compactPackFeedback(t *triage.TriagedPR, opts pack.Options) (feedback []packFeedbackItem, warnings []string) {
 	events := opts.Feedback(t)
 	n := min(len(events), maxPackFeedback)
-	feedback = make([]packFeedbackItem, 0, n)
+	shown := events[len(events)-n:]
 	open := t.PR.TerminalState() == ""
+	pending := t.UnaddressedFeedback
+	// Discussion and pending replies are chronological. A displaced reply
+	// predates the preview, so it can take the oldest slot without sorting.
+	if open && opts.Discussion != nil && len(events) > n && len(pending) > 0 {
+		latest := pending[len(pending)-1]
+		if !slices.Contains(shown, latest) {
+			shown = append([]triage.HumanEvent{latest}, shown[1:]...)
+		}
+	}
+	feedback = make([]packFeedbackItem, n)
 	excerptsTruncated := false
-	for _, ev := range events[len(events)-n:] {
+	for i, ev := range shown {
 		evidence := ev.ProgressEvent()
-		feedback = append(feedback, packFeedbackItem{
+		feedback[i] = packFeedbackItem{
 			ProgressEvent: evidence,
-			Unaddressed:   open && (opts.Discussion == nil || slices.Contains(t.UnaddressedFeedback, ev)),
-		})
+			Unaddressed:   open && (opts.Discussion == nil || slices.Contains(pending, ev)),
+		}
 		excerptsTruncated = excerptsTruncated || evidence.Truncated
 	}
 	if len(events) > n {
@@ -123,9 +133,6 @@ func packSummaryWarnings(pr *review.Change, files int, opts pack.Options) []stri
 	warnings = appendCoverageWarnings(warnings, pr)
 	if files > maxPackFiles {
 		warnings = append(warnings, "changed_files_truncated")
-	}
-	if files > max(len(pr.ChangedFiles), len(pr.FileStats)) {
-		warnings = append(warnings, "changed_files_incomplete")
 	}
 	return warnings
 }

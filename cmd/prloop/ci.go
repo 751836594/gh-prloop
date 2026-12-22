@@ -35,6 +35,7 @@ type ciPRResult struct {
 	Error         string                `json:"error,omitempty"`
 	headSHA       string
 	failingChecks []string
+	pipelineURL   *string
 	viewer        string
 	compactItem   *changeSummary
 	warnings      []string
@@ -446,6 +447,7 @@ func diagnoseFailingChecks(ctx context.Context, svc githubService, ref github.PR
 		return nil, pr.CIState == "FAILURE" || pr.CIState == "ERROR"
 	}
 
+	filesIncomplete := pr.ChangedFilesIncomplete()
 	var logsUnavailable atomic.Bool
 	jobs = make([]triage.JobDiagnosis, len(failing))
 	forEachCI(len(failing), maxConcurrentLogFetches, func(i int) {
@@ -457,7 +459,7 @@ func diagnoseFailingChecks(ctx context.Context, svc githubService, ref github.PR
 			return
 		}
 		var logUnavailable bool
-		jobs[i], logUnavailable = diagnoseSingleCheck(ctx, svc, ref, pr.ChangedFiles, check)
+		jobs[i], logUnavailable = diagnoseSingleCheck(ctx, svc, ref, pr.ChangedFiles, filesIncomplete, check)
 		if logUnavailable {
 			logsUnavailable.Store(true)
 		}
@@ -465,14 +467,14 @@ func diagnoseFailingChecks(ctx context.Context, svc githubService, ref github.PR
 	return jobs, logsUnavailable.Load()
 }
 
-func diagnoseSingleCheck(ctx context.Context, svc githubService, ref github.PRRef, changedFiles []string, check github.CheckContext) (job triage.JobDiagnosis, logUnavailable bool) {
+func diagnoseSingleCheck(ctx context.Context, svc githubService, ref github.PRRef, changedFiles []string, filesIncomplete bool, check github.CheckContext) (job triage.JobDiagnosis, logUnavailable bool) {
 	if check.JobID == 0 {
-		return triage.DiagnoseExternalCheck(check, changedFiles), false
+		return triage.DiagnoseExternalCheck(check, changedFiles, filesIncomplete), false
 	}
 	rawLog, err := svc.FetchJobLog(ctx, ref.Owner, ref.Repo, check.JobID)
 	if err != nil {
 		if triage.HasExternalDetails(check) {
-			return triage.DiagnoseExternalCheck(check, changedFiles), true
+			return triage.DiagnoseExternalCheck(check, changedFiles, filesIncomplete), true
 		}
 		return triage.JobDiagnosis{
 			CheckName:      check.Name,
@@ -482,9 +484,9 @@ func diagnoseSingleCheck(ctx context.Context, svc githubService, ref github.PRRe
 			Reason:         "could not download log: " + err.Error(),
 		}, true
 	}
-	diag := triage.DiagnoseJob(check.Name, check.JobID, check.DetailsURL, rawLog, changedFiles)
+	diag := triage.DiagnoseJob(check, rawLog, changedFiles, filesIncomplete)
 	if len(diag.ErrorLines) == 0 && triage.HasExternalDetails(check) {
-		return triage.DiagnoseExternalCheck(check, changedFiles), false
+		return triage.DiagnoseExternalCheck(check, changedFiles, filesIncomplete), false
 	}
 	return diag, false
 }

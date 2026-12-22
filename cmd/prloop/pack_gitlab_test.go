@@ -336,6 +336,53 @@ func TestGitLabPackCopyAndWarnings(t *testing.T) {
 	}
 }
 
+func TestGitLabPackRefreshesPipeline(t *testing.T) {
+	const oldURL = "https://lab.test/g/team/api/-/pipelines/122"
+	const newURL = "https://lab.test/g/team/api/-/pipelines/123"
+	for _, tc := range []struct {
+		name, status, restURL, wantURL string
+	}{
+		{"failed pipeline", "failed", newURL, newURL},
+		{"recovered pipeline", "success", newURL, newURL},
+		{"missing REST link", "failed", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, svc := gitLabCIFixture(t)
+			svc.mr.PipelineURL = oldURL
+			svc.mr.Checks = []review.Check{{Name: "outdated job", Conclusion: "FAILURE"}}
+			svc.pipeline.Status, svc.pipeline.WebURL = tc.status, tc.restURL
+			ref := svc.mr.Ref()
+			out := h.followUp(t, "pack", ref, "--json", "--anchors=false")
+			var bundle packJSONBundle
+			if err := json.Unmarshal([]byte(out), &bundle); err != nil {
+				t.Fatal(err)
+			}
+			compact := runCompactPack(t, h, ref).Items[0]
+			if bundle.PR.PipelineURL != tc.wantURL || compact.PipelineURL != tc.wantURL {
+				t.Errorf("pipeline links: standard %q, compact %q, want %q", bundle.PR.PipelineURL, compact.PipelineURL, tc.wantURL)
+			}
+			if strings.Contains(bundle.Markdown, oldURL) || (tc.wantURL != "" && !strings.Contains(bundle.Markdown, tc.wantURL)) {
+				t.Errorf("Markdown did not reflect pipeline link %q", tc.wantURL)
+			}
+			wantChecks := []string{svc.jobs[0].Name}
+			if tc.status == "success" {
+				wantChecks = nil
+			}
+			wantState := svc.pipeline.CIState()
+			if bundle.PR.CIState != wantState || compact.CIState != wantState ||
+				!reflect.DeepEqual(bundle.FailingChecks, wantChecks) || !reflect.DeepEqual(compact.FailingChecks, wantChecks) ||
+				!reflect.DeepEqual(triage.FailingCheckNames(bundle.PR.Checks), wantChecks) {
+				t.Errorf("standard CI %s %v (%v in PR), compact CI %s %v, want %s %v",
+					bundle.PR.CIState, bundle.FailingChecks, bundle.PR.Checks, compact.CIState, compact.FailingChecks, wantState, wantChecks)
+			}
+			wantJobCalls := 2 * len(wantChecks)
+			if svc.pipelineCalls != 2 || svc.jobCalls != wantJobCalls || svc.traceCalls != wantJobCalls {
+				t.Errorf("unexpected requests: %d pipelines, %d job lists, %d traces", svc.pipelineCalls, svc.jobCalls, svc.traceCalls)
+			}
+		})
+	}
+}
+
 func TestGitLabPackMissingFeedbackAndDiff(t *testing.T) {
 	s := &fakeGitLabPack{mr: review.Change{
 		Platform: review.GitLab, Repo: "g/p", Number: 2, ReviewDecision: "CHANGES_REQUESTED",

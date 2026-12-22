@@ -163,6 +163,11 @@ type Change struct {
 	ReviewThreads    []Thread      `json:"reviewThreads,omitempty"`
 }
 
+// ChangedFilesIncomplete reports whether the source returned fewer files than its total.
+func (c *Change) ChangedFilesIncomplete() bool {
+	return c.ChangedFilesTotal > max(len(c.ChangedFiles), len(c.FileStats))
+}
+
 // TerminalState returns the final lifecycle state, or "" for an open or unknown change.
 func (c *Change) TerminalState() string {
 	switch state := strings.ToUpper(strings.TrimSpace(c.State)); state {

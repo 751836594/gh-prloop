@@ -20,7 +20,7 @@ func TestDiagnoseExternalCheck(t *testing.T) {
 				{Path: "pkg/auth.go", Line: 42, Level: "FAILURE", Title: "SQL injection", Message: "unsanitized query input"},
 			},
 		}
-		diag := DiagnoseExternalCheck(check, []string{"pkg/auth.go"})
+		diag := DiagnoseExternalCheck(check, []string{"pkg/auth.go"}, false)
 		if diag.Classification != CILikelyPRRegression {
 			t.Fatalf("got %s (%s), want %s", diag.Classification, diag.Reason, CILikelyPRRegression)
 		}
@@ -39,7 +39,7 @@ func TestDiagnoseExternalCheck(t *testing.T) {
 			DetailsURL:  "https://codecov.io/gh/org/repo/pull/1",
 			Description: "50.00% of diff hit (target 80.00%)",
 		}
-		diag := DiagnoseExternalCheck(check, []string{"pkg/auth.go"})
+		diag := DiagnoseExternalCheck(check, []string{"pkg/auth.go"}, false)
 		if diag.Classification != CIUnknown {
 			t.Fatalf("got %s, want UNKNOWN", diag.Classification)
 		}
@@ -58,7 +58,7 @@ func TestDiagnoseExternalCheck(t *testing.T) {
 			Title:      "Deployment failed",
 			Summary:    "<p>Build failed: <b>503 Service Unavailable</b> while fetching registry</p>\n![badge](https://img.shields.io/badge/x)\n---",
 		}
-		diag := DiagnoseExternalCheck(check, []string{"src/app.tsx"})
+		diag := DiagnoseExternalCheck(check, []string{"src/app.tsx"}, false)
 		if diag.Classification != CILikelyExternalFlake {
 			t.Fatalf("got %s (%s), want %s", diag.Classification, diag.Reason, CILikelyExternalFlake)
 		}
@@ -76,7 +76,7 @@ func TestDiagnoseExternalCheck(t *testing.T) {
 				{Path: "legacy/unrelated.go", Line: 88, Level: "FAILURE", Message: "duplicate block"},
 			},
 		}
-		diag := DiagnoseExternalCheck(check, []string{"internal/new.go"})
+		diag := DiagnoseExternalCheck(check, []string{"internal/new.go"}, false)
 		if diag.Classification != CILikelyExternalFlake {
 			t.Fatalf("got %s (%s), want %s", diag.Classification, diag.Reason, CILikelyExternalFlake)
 		}
@@ -87,9 +87,55 @@ func TestDiagnoseExternalCheck(t *testing.T) {
 		if HasExternalDetails(check) {
 			t.Fatal("expected HasExternalDetails=false")
 		}
-		diag := DiagnoseExternalCheck(check, nil)
+		diag := DiagnoseExternalCheck(check, nil, false)
 		if diag.Classification != CIUnknown || !strings.Contains(diag.Reason, "external status check") || diag.Signature != "cla/linuxfoundation" {
 			t.Fatalf("unexpected fallback diagnosis: %+v", diag)
 		}
 	})
+}
+
+func TestDiagnoseExternalCheckWithIncompleteChangedFiles(t *testing.T) {
+	changedFiles := []string{"src/billing/total.go"}
+	for _, tc := range []struct {
+		name  string
+		check github.CheckContext
+		want  CIClassification
+	}{
+		{
+			name: "unlisted annotation path",
+			check: github.CheckContext{Annotations: []github.CheckAnnotation{
+				{Path: "legacy/cart.go", Level: "FAILURE", Message: "unexpected result"},
+			}},
+			want: CIUnknown,
+		},
+		{
+			name:  "unlisted test path in summary",
+			check: github.CheckContext{Summary: "legacy/cart_test.go:42: unexpected result"},
+			want:  CIUnknown,
+		},
+		{
+			name: "annotation in modified file",
+			check: github.CheckContext{Annotations: []github.CheckAnnotation{
+				{Path: "src/billing/total.go", Level: "FAILURE", Message: "unexpected result"},
+			}},
+			want: CILikelyPRRegression,
+		},
+		{
+			name: "timeout on unlisted annotation path",
+			check: github.CheckContext{Annotations: []github.CheckAnnotation{
+				{Path: "legacy/cart.go", Level: "FAILURE", Message: "context deadline exceeded"},
+			}},
+			want: CILikelyExternalFlake,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			diag := DiagnoseExternalCheck(tc.check, changedFiles, true)
+			if diag.Classification != tc.want {
+				t.Fatalf("got %s (%s), want %s", diag.Classification, diag.Reason, tc.want)
+			}
+			if len(diag.ErrorLines) == 0 {
+				t.Fatal("missing check details")
+			}
+		})
+	}
 }

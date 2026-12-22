@@ -63,7 +63,7 @@ func (f *packFlags) loadMRDiagnoses(ctx context.Context, svc gitlabCIReader, vie
 		return
 	}
 	res := diagnoseGitLabMR(ctx, svc, *item, true, triage.AckInfo{}, nil)
-	if res.updateGitLabCI(item, f.compact) {
+	if res.updateGitLabCI(item) {
 		*item = f.classifyForPack(item.PR, viewer)
 	}
 	if res.Error != "" {

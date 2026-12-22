@@ -119,6 +119,45 @@ func TestGitHubChangeRequestWithoutDetails(t *testing.T) {
 	}
 }
 
+func TestClassifyInlineCommandKeepsFormalReview(t *testing.T) {
+	at := time.Unix(100, 0).UTC()
+	reviewer := &review.Author{Login: "dev"}
+	pr := review.Change{
+		Author: "alice", ReviewDecision: "CHANGES_REQUESTED",
+		Reviews: []review.Review{{Author: reviewer, State: "CHANGES_REQUESTED", Body: "/retest", SubmittedAt: at}},
+		ReviewThreads: []review.Thread{{Comments: []review.Comment{
+			{Author: reviewer, Body: "/retest", CreatedAt: at.Add(time.Minute)},
+		}}},
+	}
+	got := Classify(pr, pr.Author, nil)
+	pending := got.UnaddressedFeedback
+	if got.Bucket != BucketActionRequired || got.ChangesRequestedAt != at || len(pending) != 1 || pending[0].Kind != "review:CHANGES_REQUESTED" {
+		t.Fatalf("expected only the formal change request, got %s at %v with feedback %+v", got.Bucket, got.ChangesRequestedAt, pending)
+	}
+	if got.LastHumanAt == nil || *got.LastHumanAt != at {
+		t.Errorf("last feedback time = %v, want %v", got.LastHumanAt, at)
+	}
+}
+
+func TestClassifyOwnInlineCommandKeepsActivity(t *testing.T) {
+	at := time.Unix(100, 0).UTC()
+	commandAt := at.Add(time.Minute)
+	mr := review.Change{
+		Platform: review.GitLab, Author: "alice",
+		ReviewThreads: []review.Thread{{Comments: []review.Comment{
+			{Author: &review.Author{Login: "alice"}, Body: "Updated the example.", CreatedAt: at},
+			{Author: &review.Author{Login: "dev"}, Body: "/retest", CreatedAt: commandAt},
+		}}},
+	}
+	got, discussion := ClassifyReviewerWithDiscussion(mr, "dev", nil)
+	if got.LastSelfActionAt != commandAt || got.Bucket != BucketAwaitingReReview || len(got.UnaddressedFeedback) != 0 {
+		t.Fatalf("own command should advance activity: %s at %v with feedback %+v", got.Bucket, got.LastSelfActionAt, got.UnaddressedFeedback)
+	}
+	if len(discussion) != 1 || discussion[0].Author != mr.Author {
+		t.Errorf("unexpected discussion context: %+v", discussion)
+	}
+}
+
 func TestClassifyTimelineAndBuckets(t *testing.T) {
 	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 	t1 := t0.Add(1 * time.Hour)

@@ -3,6 +3,7 @@ package prloop
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/751836594/gh-prloop/internal/config"
@@ -89,13 +90,34 @@ func (a *app) runCIFailed(ctx context.Context, cfg config.Config, opts ciOptions
 		}
 	}
 	if opts.compact {
-		scope := summarizeScope(inboxOptions{
-			role: triage.RoleAuthor, bucketFilter: buckets, noAcks: true,
-			repoFilter: opts.repoFilter, limit: opts.limit, noDrafts: cfg.ExcludeDrafts, customBots: len(botFilter.ExtraBots) > 0,
-		}, fetched, false)
-		return a.writeCompactCI(newSummarySource(platformGitHub, "", fetched.viewer), scope, results, opts.warnings...)
+		return a.writeGitHubFailures(fetched, results, inboxOptions{
+			role: triage.RoleAuthor, bucketFilter: buckets, noAcks: true, customBots: len(botFilter.ExtraBots) > 0,
+			repoFilter: opts.repoFilter, limit: opts.limit, noDrafts: cfg.ExcludeDrafts,
+		}, opts.warnings)
 	}
 	return a.renderCIFailedOutput(results, buildCIGroups(results), reruns, untouched, opts, tr)
+}
+
+func (a *app) writeGitHubFailures(fetched inboxFetchResult, results []ciPRResult, opts inboxOptions, warnings []string) int {
+	if fetched.fromCache && slices.ContainsFunc(results, func(r ciPRResult) bool {
+		return r.viewer != "" && !strings.EqualFold(r.viewer, fetched.viewer)
+	}) {
+		a.errln("error: GitHub account differs from the cached inbox. Retry with --cache=0")
+		return 1
+	}
+
+	// The inbox selects candidates. Recheck the current bucket before grouping.
+	// Failed lookups have no summary and must still be reported.
+	results = slices.DeleteFunc(results, func(r ciPRResult) bool {
+		item := r.compactItem
+		if item == nil {
+			return false
+		}
+		_, selected := opts.bucketFilter[item.Bucket]
+		return !selected || (opts.noDrafts && item.IsDraft)
+	})
+	source := newSummarySource(platformGitHub, "", fetched.viewer)
+	return a.writeCompactCI(source, summarizeScope(opts, fetched, false), results, warnings...)
 }
 
 func (a *app) renderCIFailedEmpty(opts ciOptions, tr i18n.Bundle) int {
@@ -126,6 +148,12 @@ func (a *app) renderCIFailedOutput(
 ) int {
 	hasErr := hasBatchCIErrors(results) || hasRerunErrors(reruns)
 	if opts.jsonOut {
+		// Only compact JSON exposes job IDs on group members.
+		for _, group := range groups {
+			for i := range group.Items {
+				group.Items[i].JobID = 0
+			}
+		}
 		rep := ciFailedReport{TotalPRs: len(results), Results: results, Groups: groups}
 		if tr.GitLab {
 			rep.Platform = review.GitLab

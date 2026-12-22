@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -169,6 +170,8 @@ func diagnoseGitLabMR(ctx context.Context, svc gitlabCIReader, item triage.Triag
 	if err != nil {
 		return gitlabCIError(result.PR, err)
 	}
+	pipelineURL := refreshedGitLabPipelineURL(p, mr.PipelineURL)
+	result.pipelineURL = &pipelineURL
 	if len(checks) == 0 {
 		result.CIState = p.CIState()
 		if result.CIState == "FAILURE" || result.CIState == "UNKNOWN" {
@@ -195,29 +198,47 @@ func diagnoseGitLabMR(ctx context.Context, svc gitlabCIReader, item triage.Triag
 	return result
 }
 
+func refreshedGitLabPipelineURL(p gitlab.Pipeline, previous string) string {
+	if p.WebURL != "" {
+		return p.WebURL
+	}
+	link, err := url.Parse(previous)
+	if err != nil {
+		return ""
+	}
+	pipelinePath := fmt.Sprintf("/-/pipelines/%d", p.ID)
+	if strings.HasSuffix(strings.TrimSuffix(link.Path, "/"), pipelinePath) {
+		return previous
+	}
+	return ""
+}
+
 func (r *ciPRResult) setGitLabCompactItem(viewer string, item triage.TriagedPR, filter *triage.BotFilter) {
-	if r.updateGitLabCI(&item, true) {
+	if r.updateGitLabCI(&item) {
 		item = triage.Classify(item.PR, item.PR.Author, filter)
 	}
 	r.setCompactItem(viewer, &item)
 }
 
-// A retried pipeline can supersede the MR's checks on the same commit.
-// Return true if the new pipeline state calls for reclassifying the change.
-func (r *ciPRResult) updateGitLabCI(item *triage.TriagedPR, compact bool) bool {
-	if r.CIState != "" && r.CIState != item.PR.CIState {
-		item.PR.CIState = r.CIState
-		if compact {
-			item.PR.Checks, item.PR.ChecksTruncated = nil, false
+// A confirmed pipeline replaces the original link and jobs together. Only
+// reclassify if the state or checks used by the classifier have changed.
+func (r *ciPRResult) updateGitLabCI(item *triage.TriagedPR) bool {
+	if r.pipelineURL == nil {
+		return false
+	}
+	pr := &item.PR
+	pr.PipelineURL, pr.ChecksTruncated = *r.pipelineURL, false
+	if pr.CIState != r.CIState || len(pr.Checks) > 0 {
+		pr.CIState, pr.Checks = r.CIState, nil
+		for _, job := range r.Diagnoses {
+			pr.Checks = append(pr.Checks, review.Check{Name: job.CheckName, Conclusion: "FAILURE"})
 		}
 		return true
 	}
-	if compact && len(r.Diagnoses) > 0 {
-		item.PR.ChecksTruncated = false
-		item.FailingChecks = make([]string, 0, len(r.Diagnoses))
-	}
-	for _, job := range r.Diagnoses {
-		item.FailingChecks = append(item.FailingChecks, job.CheckName)
+	// The MR detail query omits jobs. Keep raw JSON separate from diagnostics.
+	item.FailingChecks = make([]string, len(r.Diagnoses))
+	for i, job := range r.Diagnoses {
+		item.FailingChecks[i] = job.CheckName
 	}
 	return false
 }

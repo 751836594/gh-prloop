@@ -52,12 +52,12 @@ func TestDiagnoseJobKeepsGitHubActionsBehavior(t *testing.T) {
 	log := "2026-12-21T00:00:00Z \x1b[31m##[error]" + root + "\x1b[0m\n" +
 		"2026-12-21T00:00:01Z " + footer
 
-	got := DiagnoseJob("build", 42, "", log, nil)
+	got := DiagnoseJob(review.Check{Name: "build", JobID: 42}, log, nil, false)
 	if got.Signature != root || !slices.Equal(got.ErrorLines, []string{"##[error]" + root, footer}) {
 		t.Fatalf("expected the existing Actions signature and evidence, got %+v", got)
 	}
 
-	got = DiagnoseJob("build", 42, "", "Error: "+root, []string{"src/auth.go"})
+	got = DiagnoseJob(review.Check{Name: "build", JobID: 42}, "Error: "+root, []string{"src/auth.go"}, false)
 	const reason = "failure references modified file src/auth.go"
 	if got.Classification != CILikelyPRRegression || got.Reason != reason || got.Signature != reason {
 		t.Fatalf("expected the classification reason as the fallback Actions signature, got %+v", got)

@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/751836594/gh-prloop/internal/config"
 	"github.com/751836594/gh-prloop/internal/github"
 	"github.com/751836594/gh-prloop/internal/gitlab"
 	"github.com/751836594/gh-prloop/internal/review"
@@ -207,7 +209,8 @@ func checkCompactGitHubFailureGroups(t *testing.T, r ciCompactReport) {
 		!slices.Equal(scope.Buckets, []triage.Bucket{triage.BucketApprovedCIFail}) || r.Viewer != "me" || len(r.Items) != 2 || len(r.Warnings) != 0 {
 		t.Fatalf("wrong GitHub failed scan: %+v", r)
 	}
-	first, second := []triage.CIFailureItem{{PR: "org/app#1", CheckName: "unit"}}, []triage.CIFailureItem{{PR: "org/app#2", CheckName: "unit"}}
+	first := []triage.CIFailureItem{{PR: "org/app#1", CheckName: "unit", JobID: 11}}
+	second := []triage.CIFailureItem{{PR: "org/app#2", CheckName: "unit", JobID: 12}}
 	if len(r.Groups) != 2 || r.Groups[0].Signature != "TestConfig" || r.Groups[1].Signature != "TestRetry" ||
 		!slices.Equal(r.Groups[0].Items, first) || !slices.Equal(r.Groups[1].Items, second) {
 		t.Fatalf("lost root-cause grouping or membership: %+v", r.Groups)
@@ -221,12 +224,83 @@ func checkCompactCIEmptyCacheScan(t *testing.T, r ciCompactReport) {
 	}
 }
 
+func TestCICompactRechecksGitHubCandidates(t *testing.T) {
+	pr := compactPackFixture(platformGitHub)
+	pr.Author, pr.CIState = "me", "FAILURE"
+	pr.Checks = []review.Check{{Name: "unit", JobID: 7, Conclusion: "FAILURE"}}
+	svc := &countedGitHubCI{fakeService: &fakeService{
+		viewer: "me", openPRs: []review.Change{pr}, pr: pr, jobLogs: map[int64]string{7: "--- FAIL: TestBuild"},
+	}}
+	h := newTestHarness(svc, nil)
+	dir := t.TempDir()
+	if err := config.SaveConfig(dir, config.Config{ExcludeDrafts: true}); err != nil {
+		t.Fatal(err)
+	}
+	h.app.configDir = func() (string, error) { return dir, nil }
+	args := []string{"--failed", "--cache=1h", "--bucket=CI_FAILED"}
+	if r := h.compactCI(t, 0, args...); len(r.Items) != 1 || len(r.Groups) != 1 || r.CheckedScope.FromCache {
+		t.Fatalf("initial failure missing: %+v", r)
+	}
+	for _, tc := range []struct {
+		name   string
+		update func(*review.Change)
+	}{
+		{"recovered", func(p *review.Change) { p.CIState, p.Checks = "SUCCESS", nil }},
+		{"merged", func(p *review.Change) { p.State = "MERGED" }},
+		{"closed", func(p *review.Change) { p.State = "CLOSED" }},
+		{"conflict", func(p *review.Change) { p.Mergeable = "CONFLICTING" }},
+		{"approved", func(p *review.Change) { p.ReviewDecision = "APPROVED" }},
+		{"draft", func(p *review.Change) { p.IsDraft = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc.pr = pr
+			tc.update(&svc.pr)
+			r := h.compactCI(t, 0, args...)
+			if !r.CheckedScope.FromCache || r.CheckedScope.Returned != 0 || len(r.Items)+len(r.Groups) != 0 {
+				t.Fatalf("stale failure: %+v", r)
+			}
+		})
+	}
+	svc.pr = pr
+	svc.viewer = "other"
+	h.stdout.Reset()
+	code := h.app.run(context.Background(), append([]string{"ci", "--json", "--compact"}, args...))
+	if code != 1 || h.stdout.Len() != 0 || !strings.Contains(h.stderr.String(), "--cache=0") || svc.listCalls != 1 {
+		t.Fatalf("mixed accounts: code=%d, stdout=%q, stderr=%q", code, h.stdout, h.stderr)
+	}
+}
+
+func TestCompactPartialGitHubFiles(t *testing.T) {
+	pr := compactPackFixture(platformGitHub)
+	pr.CIState, pr.ChangedFilesTotal = "FAILURE", 101
+	for i := 1; i < 100; i++ {
+		pr.ChangedFiles = append(pr.ChangedFiles, fmt.Sprintf("src/file%d.go", i))
+	}
+	pr.Checks = []review.Check{
+		{Name: "unit", JobID: 7, Conclusion: "FAILURE"},
+		{Name: "lint", Conclusion: "FAILURE", Annotations: []review.Annotation{{Path: "b/widget_test.go", Message: "invalid return"}}},
+	}
+	h, svc := compactGitHubPackHarness(pr)
+	svc.jobLogs = map[int64]string{7: "--- FAIL: TestWidget\nb/widget_test.go:8: expected nil"}
+	ci := h.compactCI(t, 0, pr.Ref())
+	pack := runCompactPack(t, h, pr.Ref())
+	if !slices.Equal(ci.Warnings, []string{"changed_files_incomplete"}) || len(pack.Warnings) != 2 ||
+		!slices.Contains(pack.Warnings, "changed_files_incomplete") || !slices.Contains(pack.Warnings, "changed_files_truncated") {
+		t.Fatalf("file coverage: CI %v, Pack %v", ci.Warnings, pack.Warnings)
+	}
+	for _, jobs := range [][]triage.JobDiagnosis{ci.Items[0].Diagnoses, pack.Items[0].Diagnoses} {
+		if len(jobs) != 2 || jobs[0].Classification != triage.CIUnknown || jobs[1].Classification != triage.CIUnknown {
+			t.Fatalf("incomplete list interpreted as proof of an external failure: %+v", jobs)
+		}
+	}
+}
+
 func TestCICompactGitLabChanges(t *testing.T) {
 	h, s := gitLabCIFixture(t)
 	addCIReviewProgress(&s.mr)
 	s.mr.ChecksTruncated = true
 	r := h.compactCI(t, 0, "g/team/api!2", "g/team/api!3", "--summary")
-	members := []triage.CIFailureItem{{PR: "g/team/api!2", CheckName: "unit tests"}, {PR: "g/team/api!3", CheckName: "unit tests"}}
+	members := []triage.CIFailureItem{{PR: "g/team/api!2", CheckName: "unit tests", JobID: 17}, {PR: "g/team/api!3", CheckName: "unit tests", JobID: 17}}
 	if r.Platform != review.GitLab || r.Host != "lab.test" || r.CheckedScope.Source != "change" || len(r.Items) != 2 ||
 		len(r.Groups) != 1 || r.Groups[0].Count != 2 || !slices.Equal(r.Groups[0].Items, members) ||
 		!slices.Equal(r.Items[0].FailingChecks, []string{"unit tests"}) || len(r.Warnings) != 0 || h.stdout.Len() > 8<<10 {
@@ -234,6 +308,42 @@ func TestCICompactGitLabChanges(t *testing.T) {
 	}
 	checkCIReviewProgress(t, r, "g/team/api!2")
 	checkCICompactGitLabRequests(t, s, []int{2, 2, 2, 0, 0, 0, 0})
+}
+
+func TestCompactGroupJobIDs(t *testing.T) {
+	h, s := gitLabCIFixture(t)
+	second := s.jobs[0]
+	second.JobID = 21
+	s.jobs = []review.Check{second, s.jobs[0]}
+	s.traces[21] = s.traces[17]
+	r := h.compactCI(t, 0, "--failed")
+	if len(r.Groups) != 1 || r.Groups[0].Count != 2 || len(r.Groups[0].Items) != 2 {
+		t.Fatalf("same-name jobs should share one root cause: %+v", r.Groups)
+	}
+	jobs := r.Groups[0].Items
+	if jobs[0].JobID != 17 || jobs[1].JobID != 21 || jobs[0].CheckName != jobs[1].CheckName {
+		t.Fatalf("lost job identity: %+v", jobs)
+	}
+	var legacy ciFailedReport
+	out := h.followUp(t, "ci", "--failed", "--json")
+	if err := json.Unmarshal([]byte(out), &legacy); err != nil || len(legacy.Groups) != 1 ||
+		len(legacy.Groups[0].Items) != 2 || legacy.Groups[0].Items[0].JobID != 0 || legacy.Results[0].Diagnoses[0].JobID != 21 {
+		t.Fatalf("changed plain JSON: %s", out)
+	}
+}
+
+func TestCompactGroupsKeepRedactedCausesDistinct(t *testing.T) {
+	groups := compactCIGroups([]ciPRResult{{
+		PR: "org/app#1",
+		Diagnoses: []triage.JobDiagnosis{
+			{CheckName: "unit", JobID: 7, Classification: triage.CIUnknown, Signature: "first token=fixture"},
+			{CheckName: "unit", JobID: 8, Classification: triage.CIUnknown, Signature: "second token=fixture"},
+		},
+	}})
+	if len(groups) != 2 || groups[0].Signature != "[redacted credential]" || groups[1].Signature != groups[0].Signature ||
+		groups[0].Items[0].JobID != 7 || groups[1].Items[0].JobID != 8 {
+		t.Fatalf("lost job identity after redaction: %+v", groups)
+	}
 }
 
 func TestCICompactGitLabRetry(t *testing.T) {

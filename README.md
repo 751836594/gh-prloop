@@ -202,6 +202,10 @@ Use `--json --compact` to get review progress, failure diagnoses, and root-cause
 
 On GitHub and GitLab, compact `ci` and `pack` require `--json` and return a single-line JSON object. `schemaVersion` is `1`, and the top-level fields include `platform`, `host`, `viewer`, `checkedScope`, `items`, and `warnings`. Each diagnosis includes up to three log lines. If a CI batch exits with code 1, check `warnings` and each item's `error` before using partial results.
 
+- Each group's `count` counts distinct checks per change, by name on GitHub and by job ID when available on GitLab. Members include `jobId` when known.
+- With `changed_files_incomplete`, a missing path alone cannot establish that a failure is unrelated to the change.
+- Compact `ci --failed` rechecks GitHub buckets against current PR details. If the cached and live accounts differ, retry with `--cache=0`.
+
 #### Diagnose GitLab pipelines
 
 ```bash
@@ -248,7 +252,7 @@ gh prloop pack owner/repo#123 --json --compact
 gh prloop pack 'group/project!123' --role reviewer --json --compact --file internal/server.go
 ```
 
-Compact `pack` gives authors and reviewers status, CI diagnoses, up to 12 changed file paths, and the latest eight feedback excerpts (up to 240 characters each). Check `feedback[].unaddressed` to see which comments still need attention.
+Compact `pack` gives authors and reviewers status, CI diagnoses, up to 12 changed file paths, and up to eight feedback excerpts (240 characters each at most). The GitLab reviewer preview keeps the latest pending reply even in long discussions. Check `feedback[].unaddressed` to see which comments still need attention.
 
 Add `--diff` or `--file` to include a diff and use `--max-diff-lines` to cap it. Use plain `--json` for the raw PR or MR data, canonical Markdown, and automatic anchor snippets. `--anchors=true` is incompatible with `--compact`. Use `--ci=false` to skip failure diagnoses or `--copy` to copy the compact JSON to the clipboard.
 

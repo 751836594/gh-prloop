@@ -130,9 +130,11 @@ gh prloop ci --failed --summary --json --compact
 
 Both commands require `--json` with `--compact`. On GitHub and GitLab, they return a single-line JSON object with `schemaVersion` set to `1`. Read `platform`, `host`, `viewer`, `checkedScope`, `items`, and `warnings`.
 
-Compact `pack` includes status, CI diagnoses, up to 12 paths, and the latest eight feedback excerpts (up to 240 characters each). Check `feedback[].unaddressed` before treating discussion as pending work. Add `--diff` or `--file` for a diff and cap it with `--max-diff-lines`. Use plain `--json` for Markdown, raw PR or MR data, or automatic anchor snippets. `--anchors=true` is incompatible with `--compact`. Use `--ci=false` to skip diagnoses or `--copy` to copy the JSON.
+Compact `pack` includes status, CI diagnoses, up to 12 paths, and up to eight feedback excerpts (240 characters each at most). GitLab reviewer previews retain the latest pending reply. Check `feedback[].unaddressed` before treating discussion as pending work. Add `--diff` or `--file` for a diff and cap it with `--max-diff-lines`. Use plain `--json` for Markdown, raw PR or MR data, or automatic anchor snippets. `--anchors=true` is incompatible with `--compact`. Use `--ci=false` to skip diagnoses or `--copy` to copy the JSON.
 
 Compact `ci` includes review progress, diagnoses, and root-cause `groups` even with `--summary`. Each diagnosis includes up to three log lines. If a batch exits with code 1, inspect `warnings` and each item's `error`. `--failed` scans your open changes in `CI_FAILED` and `APPROVED_CI_FAIL`. Pass a reference to check other buckets. `--rerun-flakes` is incompatible with `--compact`.
+
+Use `jobId` when available to match group members to diagnoses. With `changed_files_incomplete`, a missing path alone cannot establish a flake. If GitHub reports a cached account mismatch, retry with `--cache=0`.
 
 Check `state` before using `bucket` in `pack` JSON. If `state` is `MERGED` or `CLOSED`, report that state and treat comments as context. Apply the bucket instructions to open items and check the overall review decision (`pr.reviewDecision` in plain `--json`).
 

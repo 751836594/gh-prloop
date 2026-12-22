@@ -152,6 +152,7 @@ func TestCompactPackGitLabDiscussion(t *testing.T) {
 		{Path: "server.go", Line: &line, DiffSide: "old", DiscussionID: "open", Comments: []review.Comment{
 			{Author: &review.Author{Login: "me"}, CreatedAt: time.Unix(101, 0).UTC(), Body: "Can we add a case?"},
 			{Author: &review.Author{Login: mr.Author}, CreatedAt: time.Unix(102, 0).UTC(), Body: "Added another case"},
+			{Author: &review.Author{Login: mr.Author}, CreatedAt: time.Unix(102, 500_000_000).UTC(), Body: "@coderabbitai review"},
 			{Author: &review.Author{Login: "dev"}, CreatedAt: time.Unix(103, 0).UTC(), Body: "One more case to consider"},
 		}},
 		{IsResolved: true, Comments: []review.Comment{
@@ -181,6 +182,88 @@ func TestCompactPackGitLabDiscussion(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCompactPackGitLabDiscussionTruncation(t *testing.T) {
+	mr := compactPackFixture(review.GitLab)
+	author := &review.Author{Login: mr.Author}
+	at := time.Unix(101, 0).UTC()
+	comments := []review.Comment{
+		{Author: &review.Author{Login: "me"}, CreatedAt: at, Body: "Can we cover the error case?"},
+		{Author: author, CreatedAt: at.Add(time.Second), Body: "I'll add a test."},
+		{Author: author, CreatedAt: at.Add(2 * time.Second), Body: "The new test is ready."},
+	}
+	peer := &review.Author{Login: "dev"}
+	for i := range maxPackFeedback {
+		comments = append(comments, review.Comment{
+			Author: peer, CreatedAt: at.Add(time.Duration(i+3) * time.Second), Body: fmt.Sprintf("Context note %d", i),
+		})
+	}
+	for _, tc := range []struct {
+		name, state               string
+		keepOlder, replyInPreview bool
+		pending                   int
+	}{
+		{"displaced reply", "OPEN", true, false, 2},
+		{"visible reply", "OPEN", false, true, 3},
+		{"merged", "MERGED", false, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			notes := slices.Clone(comments)
+			if tc.replyInPreview {
+				notes[len(notes)-1].Author = author
+			}
+			change := mr
+			change.State = tc.state
+			change.ReviewThreads = []review.Thread{{Path: "server.go", Comments: notes}}
+			h := gitLabPackHarness(&fakeGitLabPack{mr: change})
+			got := runCompactPack(t, h, change.Ref(), "--role=reviewer")
+			item := got.Items[0]
+			if len(item.Feedback) != maxPackFeedback || item.FeedbackCount != tc.pending || !slices.Contains(got.Warnings, "feedback_truncated") {
+				t.Fatalf("unexpected feedback count or warning: %+v / %v", item, got.Warnings)
+			}
+			for i, ev := range item.Feedback {
+				want := notes[len(notes)-maxPackFeedback+i]
+				if i == 0 && tc.keepOlder {
+					want = notes[2]
+				}
+				if ev.Excerpt != want.Body || !ev.At.Equal(want.CreatedAt) || ev.Unaddressed != (tc.state == "OPEN" && want.Author == author) {
+					t.Errorf("feedback[%d] = %+v, want note %q at %v", i, ev, want.Body, want.CreatedAt)
+				}
+			}
+			if tc.keepOlder {
+				markdown := h.followUp(t, "pack", change.Ref(), "--role=reviewer", "--raw", "--anchors=false")
+				assertContainsAll(t, markdown, notes[1].Body, notes[2].Body, notes[3].Body)
+			}
+		})
+	}
+}
+
+func TestCompactPackInlineCommandFeedback(t *testing.T) {
+	pr := compactPackFixture(platformGitHub)
+	pr.Author, pr.HeadCommitAuthor = "me", "me"
+	dev := &review.Author{Login: "dev"}
+	const mixed = "/retest\nPlease cover the error case."
+	pr.ReviewThreads = []review.Thread{{Path: "server.go", Comments: []review.Comment{
+		{Author: dev, CreatedAt: time.Unix(101, 0).UTC(), Body: mixed},
+		{Author: dev, CreatedAt: time.Unix(102, 0).UTC(), Body: " /retest "},
+		{Author: dev, CreatedAt: time.Unix(103, 0).UTC(), Body: "@CodeRabbitAI review"},
+	}}}
+	h, svc := compactGitHubPackHarness(pr)
+	svc.openPRs = []review.Change{pr}
+	item := runCompactPack(t, h, pr.Ref()).Items[0]
+	if item.FeedbackCount != 1 || len(item.Feedback) != 1 || !item.Feedback[0].Unaddressed || item.Feedback[0].Excerpt != mixed {
+		t.Fatalf("pack feedback = %+v", item)
+	}
+	ci, inbox := h.compactCI(t, 0, pr.Ref()), h.compactInbox(t)
+	if len(ci.Items) != 1 || len(inbox.Items) != 1 {
+		t.Fatalf("expected one CI and inbox item, got %d and %d", len(ci.Items), len(inbox.Items))
+	}
+	for _, summary := range []changeSummary{ci.Items[0].changeSummary, inbox.Items[0]} {
+		if summary.FeedbackCount != 1 || !reflect.DeepEqual(summary.LatestFeedback, &item.Feedback[0].ProgressEvent) {
+			t.Errorf("feedback differs from pack: %+v", summary)
+		}
 	}
 }
 

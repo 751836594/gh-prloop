@@ -195,5 +195,8 @@ func appendCoverageWarnings(warnings []string, pr *review.Change) []string {
 	if pr.ChecksTruncated {
 		warnings = append(warnings, "checks_incomplete")
 	}
+	if pr.ChangedFilesIncomplete() {
+		warnings = append(warnings, "changed_files_incomplete")
+	}
 	return warnings
 }

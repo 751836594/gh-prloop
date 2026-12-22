@@ -440,7 +440,11 @@ func collectThreadEvents(tl *prTimeline, threads []review.Thread, selfLogin stri
 			if th.IsResolved || (self && !gitLabReviewer) || isBot(c.Author) {
 				continue
 			}
-			tl.allHumans = append(tl.allHumans, makeThreadEvent(th, c))
+			ev := makeThreadEvent(th, c)
+			if isBotCommandComment(ev.Body) {
+				continue
+			}
+			tl.allHumans = append(tl.allHumans, ev)
 		}
 		if gitLabReviewer && cutoff.IsZero() {
 			// Overview comments and initial acks only start follow-up in new discussions.
