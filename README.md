@@ -20,7 +20,7 @@
 - **Approval-safe CI alerts** — separates `APPROVED_CI_FAIL` from `CI_FAILED` so you don't accidentally force-push over an approved PR/MR because of a flaky CI job.
 - **Agent-ready prompt packer** — bundle bot-filtered review threads, smart `file:line` & blob diff snippets, CI context, and optional diffs for Claude Code, Codex, and other coding agents.
 
-![Triage GitHub PRs, diagnose CI failures, and pack a GitLab MR for review](docs/demo.svg)
+![Triage GitHub PRs and GitLab MRs, cluster CI flakes, and pack MR review context](docs/demo.svg)
 
 ### Platform Support
 
