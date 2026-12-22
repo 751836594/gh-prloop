@@ -140,6 +140,43 @@ func TestGitHubReviewJSONCompatibility(t *testing.T) {
 	}
 }
 
+func TestPackLatestChangeRequestForBothRoles(t *testing.T) {
+	at := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	pr := github.PullRequest{
+		Repo: "org/project", Number: 42, Author: "alice", State: "OPEN", ReviewDecision: "CHANGES_REQUESTED",
+		Reviews: []github.Review{
+			{Author: &github.Author{Login: "dev"}, State: "CHANGES_REQUESTED", SubmittedAt: at},
+			{Author: &github.Author{Login: "me"}, State: "CHANGES_REQUESTED", SubmittedAt: at.Add(2 * time.Hour)},
+		},
+		Comments: []github.Comment{{
+			Author: &github.Author{Login: "alice"}, CreatedAt: at.Add(time.Hour), Body: "I'll update the tests.",
+		}},
+	}
+	for _, role := range []string{"author", "reviewer"} {
+		t.Run(role, func(t *testing.T) {
+			h := newTestHarness(&fakeService{viewer: "me", pr: pr}, nil)
+			args := []string{"pack", pr.Ref(), "--json", "--ci=false", "--diff=false"}
+			if role == "reviewer" {
+				args = append(args, "--role", "reviewer")
+			}
+			if code := h.app.run(context.Background(), args); code != 0 {
+				t.Fatalf("pack exit %d: %s", code, h.stderr)
+			}
+			var got packJSONBundle
+			if err := json.Unmarshal(h.stdout.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.State != "OPEN" || string(got.Role) != role || got.EffectiveReview != "CHANGES_REQUESTED" {
+				t.Errorf("state/role/effectiveReview = %s/%s/%s, want OPEN/%s/CHANGES_REQUESTED", got.State, got.Role, got.EffectiveReview, role)
+			}
+			if strings.Contains(got.Markdown, "**Author comment after request**:") {
+				t.Error("pack treated the earlier 11:00 author comment as a reply to the latest change request")
+			}
+			assertContainsAll(t, got.Markdown, "**Changes requested**: 2026-12-21 12:00 UTC")
+		})
+	}
+}
+
 func TestPackTerminalJSON(t *testing.T) {
 	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	platforms := []struct{ name, url, commentAnchor string }{

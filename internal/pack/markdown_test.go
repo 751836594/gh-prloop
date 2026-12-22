@@ -132,26 +132,42 @@ func TestRenderMarkdown(t *testing.T) {
 
 func TestRenderMarkdownChangeRequest(t *testing.T) {
 	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
-	pr := review.Change{
-		Repo: "o/r", Number: 42, State: "OPEN", Author: "alice", ReviewDecision: "CHANGES_REQUESTED",
+	base := review.Change{
+		Repo: "o/r", Number: 42, State: "OPEN", Author: "alice",
 		Reviews:  []review.Review{{Author: &review.Author{Login: "dev"}, State: "CHANGES_REQUESTED", SubmittedAt: at}},
-		Comments: []review.Comment{{Author: &review.Author{Login: "alice"}, Body: "Updated.", CreatedAt: at.Add(time.Hour)}},
+		Comments: []review.Comment{{Author: &review.Author{Login: "alice"}, Body: "I'll be offline tomorrow.", CreatedAt: at.Add(time.Hour)}},
 	}
-	for _, ci := range []string{"SUCCESS", "FAILURE"} {
-		pr.CIState = ci
-		out := RenderMarkdown(triage.Classify(pr, "alice", nil), Options{})
-		for _, want := range []string{
-			"review=`CHANGES_REQUESTED`, ci=`" + ci + "`",
-			"**Changes requested**: 2026-12-20 10:00 UTC",
-			"**Author reply**: 2026-12-20 11:00 UTC (changes still requested)",
-		} {
-			if !strings.Contains(out, want) {
-				t.Errorf("missing %q in %s", want, out)
+	for _, tc := range []struct {
+		name, ci, decision, effectiveReview, guidance string
+	}{
+		{"platform change request", "SUCCESS", "CHANGES_REQUESTED", "CHANGES_REQUESTED", "Changes are still requested."},
+		{"platform change request with failed CI", "FAILURE", "CHANGES_REQUESTED", "CHANGES_REQUESTED", "Run `gh prloop ci o/r#42`"},
+		{"individual request without a platform decision", "SUCCESS", "", "NONE", "Check the recorded change request and verify the merge requirements."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := base
+			pr.CIState, pr.ReviewDecision = tc.ci, tc.decision
+			out := RenderMarkdown(triage.Classify(pr, "alice", nil), Options{})
+			for _, want := range []string{
+				"review=`" + tc.effectiveReview + "`, ci=`" + tc.ci + "`",
+				"**Changes requested**: 2026-12-20 10:00 UTC",
+				"**Author comment after request**: 2026-12-20 11:00 UTC",
+				tc.guidance,
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("missing %q in:\n%s", want, out)
+				}
 			}
-		}
-		if strings.Contains(out, "No immediate blocking action") {
-			t.Errorf("pending change request described as unblocked: %s", out)
-		}
+			unwanted := []string{"Author reply", "replied/pushed", "(changes still requested)", "No immediate blocking action"}
+			if tc.decision == "" {
+				unwanted = append(unwanted, "Changes are still requested")
+			}
+			for _, s := range unwanted {
+				if strings.Contains(out, s) {
+					t.Errorf("unexpected %q in:\n%s", s, out)
+				}
+			}
+		})
 	}
 }
 
@@ -440,6 +456,8 @@ func TestRenderMarkdownMergedPR(t *testing.T) {
 			Body: "Thanks! for future PRs include repro notes.",
 		}},
 	}, "alice", nil)
+	item.ChangesRequestedAt = time.Unix(800, 0)
+	item.AuthorCommentAt = time.Unix(900, 0)
 	merged := RenderMarkdown(item, Options{})
 	for _, want := range []string{
 		"- **Status**: `MERGED` (review=`NONE`, ci=`SUCCESS`)",
@@ -455,7 +473,7 @@ func TestRenderMarkdownMergedPR(t *testing.T) {
 	}
 	for _, unwanted := range []string{
 		"ACTION_REQUIRED", "mergeable=", "Unaddressed Human Feedback", "Recommended Next Steps\n\n1.",
-		"post-merge", "post-commit", "0001-01-01",
+		"post-merge", "post-commit", "0001-01-01", "**Changes requested**:", "**Author comment after request**:",
 	} {
 		if strings.Contains(merged, unwanted) {
 			t.Errorf("merged pack should not contain %q:\n%s", unwanted, merged)

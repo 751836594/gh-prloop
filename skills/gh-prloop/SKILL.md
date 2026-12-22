@@ -103,7 +103,9 @@ The GitLab CI section includes pipeline status and a link when available and dia
 
 ### Step B — Act by Triage Bucket
 
-Check `state` before acting on a `pack --json` bucket. For `MERGED` or `CLOSED`, treat comments as context and skip open-item instructions. An author reply alone does not clear `CHANGES_REQUESTED`.
+Check `state` before using `bucket` in `pack --json`. If `state` is `MERGED` or `CLOSED`, report that state and treat comments as context. Apply the bucket instructions to open items and check the overall review decision (`pr.reviewDecision` in JSON).
+
+The `Author comment after request` timestamp establishes timing only. Check the discussion and current review for a reply, resolution, or approval. If GitHub omits the overall decision, report individual change requests as review feedback and check the PR's merge requirements.
 
 #### GitHub PRs
 
@@ -129,7 +131,7 @@ Check `state` before acting on a `pack --json` bucket. For `MERGED` or `CLOSED`,
        Local acknowledgments live in `~/.config/gh-prloop/state.json` and automatically resurface the PR when newer feedback arrives or when an optional `--until` deadline (e.g. `3d`, `12h`, `1w`, `YYYY-MM-DD`) expires. Pass `--ci` to snooze confirmed external CI flakes (`CI_FAILED` / `APPROVED_CI_FAIL`) bound to the current `headSHA` and failing check names (auto-wakes on any new commit, new failing check, or new comment), or use `ack --ci --all-flakes [--dry-run]` to batch-snooze PRs whose failing checks are all classified `LIKELY_EXTERNAL_OR_FLAKE` (automatically skipping regressions and unknown failures).
 
 2. **`APPROVED_CI_FAIL` (approval-safe CI alert)**
-   - **Never push or force-push blindly** — this PR is already approved, and pushing commits may dismiss existing approvals.
+   - **Never push or force-push blindly**. Pushing may dismiss existing approvals.
    - Check the failing check name already shown in `inbox` (useful for spotting shared matrix flakes across multiple PRs), and diagnose the failing job before touching the branch:
      ```bash
      gh prloop ci owner/repo#123
@@ -153,7 +155,8 @@ Check `state` before acting on a `pack --json` bucket. For `MERGED` or `CLOSED`,
    - Rebase cleanly onto the latest base branch without dropping upstream commits, re-run tests/linters, and confirm with the user before `git push --force-with-lease`.
 
 5. **`APPROVED` / `AWAITING_RE_REVIEW` / `WAITING_REVIEW`**
-   - No blocking action required; report status briefly.
+   - If the overall decision is `CHANGES_REQUESTED`, report that changes are still requested and check the latest review.
+   - Report the bucket and its reason. `AWAITING_RE_REVIEW` can reflect a local `ack`. Before reporting a PR as ready to merge, verify the overall decision and merge requirements, including when you have personally approved it.
 
 #### Diagnose GitLab CI failures
 

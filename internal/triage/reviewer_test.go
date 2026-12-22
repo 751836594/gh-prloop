@@ -141,7 +141,7 @@ func TestClassifyGitLabReviewerFollowUp(t *testing.T) {
 		{"new author commit", "alice", "", requested, BucketActionRequired, "@alice pushed updates after your review"},
 		{"unknown commit author", "", "", requested, BucketAwaitingReReview, waiting},
 		{"third-party activity", "bob", "bob", requested, BucketAwaitingReReview, waiting},
-		{"new author comment", "", "alice", requested, BucketActionRequired, "@alice replied after your review"},
+		{"new author comment", "", "alice", requested, BucketActionRequired, "new comment from @alice after your review"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mr := review.Change{
@@ -156,6 +156,28 @@ func TestClassifyGitLabReviewerFollowUp(t *testing.T) {
 				t.Fatalf("got %s (%q), want %s (%q)", got.Bucket, got.Reason, tc.bucket, tc.reason)
 			}
 		})
+	}
+}
+
+func TestReviewerCommandOnlyComments(t *testing.T) {
+	at := time.Unix(60, 0)
+	author := &review.Author{Login: "alice"}
+	pr := review.Change{
+		Author: author.Login, ReviewDecision: "CHANGES_REQUESTED",
+		Reviews: []review.Review{{Author: &review.Author{Login: "dev"}, State: "CHANGES_REQUESTED", SubmittedAt: at}},
+	}
+	for _, platform := range []string{"", review.GitLab} {
+		pr.Platform = platform
+		pr.Comments = []review.Comment{{Author: author, CreatedAt: at.Add(time.Minute), Body: "/RETEST\n\n /hold"}}
+		got := ClassifyReviewer(pr, "dev", nil)
+		if got.Bucket != BucketAwaitingReReview || !got.AuthorCommentAt.IsZero() || len(got.UnaddressedFeedback) != 0 {
+			t.Errorf("%s: commands triggered a follow-up: %s", platform, got.Reason)
+		}
+		pr.Comments[0].Body += "\nI am out next week."
+		got = ClassifyReviewer(pr, "dev", nil)
+		if got.Bucket != BucketActionRequired || got.AuthorCommentAt != pr.Comments[0].CreatedAt || got.Reason != "new comment from @alice after your review" {
+			t.Errorf("%s: expected a new comment, got %s (%s)", platform, got.Bucket, got.Reason)
+		}
 	}
 }
 
@@ -178,7 +200,7 @@ func TestClassifyGitLabReviewerOverviewFollowUp(t *testing.T) {
 				},
 			}
 			got := ClassifyReviewer(mr, reviewer.Login, nil)
-			if got.Bucket != BucketActionRequired || got.Reason != "@alice replied after your review" {
+			if got.Bucket != BucketActionRequired || got.Reason != "new comment from @alice after your review" {
 				t.Errorf("got %s (%q), want action for the author's overview comment", got.Bucket, got.Reason)
 			}
 			if pending := got.UnaddressedFeedback; len(pending) != 1 || pending[0].ID != 1 {
@@ -234,6 +256,7 @@ func TestClassifyGitLabInitialReviewAck(t *testing.T) {
 	oldNote := review.Comment{DatabaseID: 2, Author: author, CreatedAt: at.Add(-time.Minute)}
 	const (
 		waiting = "acknowledged locally; waiting for @alice"
+		comment = "new comment from @alice after your review"
 		replied = "@alice replied after your review"
 		pushed  = "@alice pushed updates after your review"
 	)
@@ -244,12 +267,12 @@ func TestClassifyGitLabInitialReviewAck(t *testing.T) {
 		pending                  int
 	}{
 		{name: "initial request", reason: waiting, commitAt: at},
-		{name: "new overview comment", reason: replied, overview: []review.Comment{newNote}, pending: 1},
+		{name: "new overview comment", reason: comment, overview: []review.Comment{newNote}, pending: 1},
 		{name: "new inline discussion", reason: replied, thread: []review.Comment{newNote}, pending: 1},
 		{name: "untouched old discussion", reason: waiting, thread: []review.Comment{oldNote, newNote}},
 		{name: "new author commit", reason: pushed, commitAt: at.Add(time.Minute)},
 		{name: "unrelated discussion after inline review", reason: waiting, thread: []review.Comment{newNote}, inlineReviewAt: at.Add(-time.Minute)},
-		{name: "new overview before unrelated inline reply", reason: replied, overview: []review.Comment{newNote}, inlineReviewAt: at.Add(2 * time.Minute), pending: 1},
+		{name: "new overview before unrelated inline reply", reason: comment, overview: []review.Comment{newNote}, inlineReviewAt: at.Add(2 * time.Minute), pending: 1},
 		{name: "new discussion before unrelated inline reply", reason: replied, thread: []review.Comment{newNote}, inlineReviewAt: at.Add(2 * time.Minute), pending: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -302,6 +325,29 @@ func TestClassifyGitLabReviewerAckPreservesFormalReview(t *testing.T) {
 	}
 }
 
+func TestGitHubPersonalApprovalWithPendingReviews(t *testing.T) {
+	now := time.Unix(60, 0)
+	reviews := []review.Review{
+		{Author: &review.Author{Login: "me"}, State: "APPROVED", SubmittedAt: now},
+		{Author: &review.Author{Login: "dev"}, State: "CHANGES_REQUESTED", SubmittedAt: now.Add(time.Minute)},
+	}
+	for _, tc := range []struct {
+		decision string
+		reviews  []review.Review
+		want     string
+	}{
+		{"CHANGES_REQUESTED", reviews, "changes requested"},
+		{"", reviews, "changes requested"},
+		{"REVIEW_REQUIRED", reviews[:1], "waiting for remaining approvals"},
+	} {
+		pr := review.Change{Author: "alice", CIState: "SUCCESS", Mergeable: "MERGEABLE", ReviewDecision: tc.decision, Reviews: tc.reviews}
+		got := ClassifyReviewer(pr, "me", nil)
+		if got.Bucket != BucketApproved || !strings.Contains(got.Reason, tc.want) || strings.Contains(got.Reason, "ready to merge") {
+			t.Errorf("%q: personal approval = %s (%s)", tc.decision, got.Bucket, got.Reason)
+		}
+	}
+}
+
 func TestClassifyReviewerApprovedWithConflicts(t *testing.T) {
 	reviewedAt := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
 	ackAt := reviewedAt.Add(2 * time.Minute)
@@ -317,7 +363,7 @@ func TestClassifyReviewerApprovedWithConflicts(t *testing.T) {
 	}{
 		{"GitLab before ack", review.GitLab, time.Time{}, BucketConflicting, 1, conflictReason},
 		{"GitLab after ack", review.GitLab, ackAt, BucketConflicting, 0, conflictReason},
-		{"GitHub after ack", "", ackAt, BucketApproved, 0, "approved by you; ready to merge"},
+		{"GitHub after ack", "", ackAt, BucketApproved, 0, "approved by you"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pr := review.Change{

@@ -236,7 +236,7 @@ func (b Bundle) bucketHeading(role triage.Role, bucket triage.Bucket) (title, su
 		case triage.BucketAwaitingReReview:
 			return "等待复审", "等待评审方进一步反馈"
 		default:
-			return "等待评审", "状态干净，静候维护者评审"
+			return "等待评审", ""
 		}
 	}
 	switch bucket {
@@ -253,7 +253,7 @@ func (b Bundle) bucketHeading(role triage.Role, bucket triage.Bucket) (title, su
 	case triage.BucketAwaitingReReview:
 		return "AWAITING_RE_REVIEW", "waiting for further review"
 	default:
-		return "WAITING_REVIEW", "clean queue"
+		return "WAITING_REVIEW", ""
 	}
 }
 
@@ -269,7 +269,7 @@ func (b Bundle) reviewerBucketHeading(bucket triage.Bucket) (title, subtitle str
 		case triage.BucketApprovedCIFail:
 			return "你已审批但 CI 失败", "已批准但存在失败的检查项"
 		case triage.BucketApproved:
-			return "你已审批", "随时可合并"
+			return "你已审批", ""
 		case triage.BucketAwaitingReReview:
 			return "等待作者回应", "已评审，等待作者修改或回复"
 		default:
@@ -286,7 +286,7 @@ func (b Bundle) reviewerBucketHeading(bucket triage.Bucket) (title, subtitle str
 	case triage.BucketApprovedCIFail:
 		return "APPROVED_CI_FAIL", "approved by you with failing CI"
 	case triage.BucketApproved:
-		return "APPROVED", "approved by you; ready to merge"
+		return "APPROVED", "approved by you"
 	case triage.BucketAwaitingReReview:
 		return "AWAITING_RE_REVIEW", "waiting on " + b.inboxChangeAbbr() + " author"
 	default:
@@ -302,7 +302,7 @@ func (b Bundle) gitLabBucketSubtitle(role triage.Role, bucket triage.Bucket, fal
 		}
 		return "view the failed pipeline in GitLab"
 	case triage.BucketApproved:
-		return b.gitLabApprovalStatus(role)
+		return b.approvalStatus(role)
 	case triage.BucketConflicting:
 		if b.IsZH() {
 			if role == triage.RoleReviewer {
@@ -328,7 +328,7 @@ func (b Bundle) gitLabBucketSubtitle(role triage.Role, bucket triage.Bucket, fal
 	return fallback
 }
 
-func (b Bundle) gitLabApprovalStatus(role triage.Role) string {
+func (b Bundle) approvalStatus(role triage.Role) string {
 	if role == triage.RoleReviewer {
 		if b.IsZH() {
 			return "已记录你的审批"

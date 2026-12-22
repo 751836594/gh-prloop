@@ -16,7 +16,7 @@
 - **GitHub PRs & GitLab MRs in one CLI** — triage author & reviewer queues and pack review context for GitHub.com, GitLab.com, and self-managed GitLab (`--platform github|gitlab|auto`).
 - **Zero external dependencies in core CLI** — pure Go standard library, fast single binary.
 - **Safe-by-default (read-only)** — never force-pushes, closes PRs/MRs, or posts comments behind your back.
-- **Timeline-aware triage** — distinguishes truly unaddressed human comments from stale `CHANGES_REQUESTED` reviews you already pushed fixes for, and tracks GitLab overview vs. discussion replies separately.
+- **Timeline-aware triage** — uses commits, comments, and local acknowledgments to identify feedback that needs attention. Tracks GitLab overview feedback and individual discussions separately.
 - **Approval-safe CI alerts** — separates `APPROVED_CI_FAIL` from `CI_FAILED` so you don't accidentally force-push over an approved PR/MR because of a flaky CI job.
 - **Agent-ready prompt packer** — bundle bot-filtered review threads, smart `file:line` & blob diff snippets, CI context, and optional diffs for Claude Code, Codex, and other coding agents.
 
@@ -113,9 +113,9 @@ Buckets:
 - `CONFLICTING` — Merge conflicts against the base branch
 - `CI_FAILED` — Failing CI checks on an unapproved PR
 - `APPROVED_CI_FAIL` — Already approved, but CI failed (inspect before pushing so you don't dismiss approvals)
-- `APPROVED` — Approved and green; waiting for merge
-- `AWAITING_RE_REVIEW` — Maintainer left feedback, and you already pushed a newer commit or replied
-- `WAITING_REVIEW` — Clean, mergeable, waiting for initial review
+- `APPROVED` — Approval recorded (yours in reviewer mode). Check the overall review decision and merge requirements.
+- `AWAITING_RE_REVIEW` — Waiting for further review or a response, for example after a new commit, an author comment, or a local `ack`.
+- `WAITING_REVIEW` — Waiting for review. Check the reason for any outstanding change request.
 
 #### GitLab merge requests
 
@@ -189,7 +189,9 @@ gh prloop pack owner/repo#123 --raw                          # Force raw Markdow
 ```
 In an interactive terminal, `pack` (and `inbox --format md`) automatically renders styled headings, framed color diffs, and badges for human reading while keeping piped/redirected output (`| claude -p -`, `| pbcopy`) 100% pure canonical Markdown (pass `--raw` or `--no-color` to force raw output in a TTY).
 
-In `pack --json`, check `state` first. Use `bucket` for open items only. Merged and closed items keep their original bucket for compatibility. An author reply after a change request does not clear the review decision.
+In `pack --json`, check `state` first. `MERGED` and `CLOSED` take precedence over `bucket`, which is kept for compatibility. For open items, use `bucket` to triage and `pr.reviewDecision` to check the overall review decision.
+
+An overall `CHANGES_REQUESTED` means the request is still active. The `Author comment after request` timestamp establishes timing only. Read the discussion and the current review to check for a reply, resolution, or approval. If GitHub omits the overall decision, individual change requests are review feedback. Check the PR's merge requirements to determine whether they block merging.
 
 #### Pack a GitLab MR
 
@@ -355,7 +357,7 @@ Or copy [skills/gh-prloop/SKILL.md](skills/gh-prloop/SKILL.md) manually into you
 | --- | --- | --- | --- |
 | Primary workflow | Post-PR follow-up triage, CI diagnosis & agent handoff | Interactive TUI dashboard for PRs & issues | Quick built-in status summary for current repo |
 | Automated bot noise filtering | Built-in (`__typename`, bot suffixes, known bots, `--ignore-bots`) | Manual query filters | None |
-| Timeline-aware `ACTION_REQUIRED` vs `AWAITING_RE_REVIEW` | Yes (compares latest commit/reply vs human feedback) | No | No |
+| Timeline-aware `ACTION_REQUIRED` vs `AWAITING_RE_REVIEW` | Yes (uses commit, comment, and local `ack` timing) | No | No |
 | `APPROVED_CI_FAIL` protection | Yes (separated from `CI_FAILED`) | Shows status columns | Shows review & checks separately |
 | CI log error extraction & flake vs regression diagnosis | Yes (`gh prloop ci`) | Opens/views check status | `gh pr checks` / `gh run view --log-failed` |
 | Coding-agent Markdown packer (`diffHunk` + filtered `--diff`) | Yes (`gh prloop pack`) + official Agent Skill | No | No |

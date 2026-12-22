@@ -127,8 +127,8 @@ func writeHeader(b *strings.Builder, item triage.TriagedPR, role triage.Role, ki
 		if !item.ChangesRequestedAt.IsZero() {
 			fmt.Fprintf(b, "- **Changes requested**: %s\n", item.ChangesRequestedAt.UTC().Format(timeLayout))
 		}
-		if !item.AuthorReplyAt.IsZero() {
-			fmt.Fprintf(b, "- **Author reply**: %s (changes still requested)\n", item.AuthorReplyAt.UTC().Format(timeLayout))
+		if !item.AuthorCommentAt.IsZero() {
+			fmt.Fprintf(b, "- **Author comment after request**: %s\n", item.AuthorCommentAt.UTC().Format(timeLayout))
 		}
 	}
 	if pr.PipelineURL != "" {
@@ -463,10 +463,17 @@ func writeNextSteps(b *strings.Builder, item triage.TriagedPR, opts Options, kin
 		}
 		b.WriteString("2. If it is a PR regression, fix and verify locally; if it is a transient external flake, note or re-trigger CI.\n")
 	default:
-		if item.EffectiveReview == "CHANGES_REQUESTED" {
-			b.WriteString("- Changes are still requested. Check the latest review before deciding what remains to do.\n")
-			return
-		}
+		writeReviewNextSteps(b, &item)
+	}
+}
+
+func writeReviewNextSteps(b *strings.Builder, item *triage.TriagedPR) {
+	switch {
+	case item.PR.ReviewDecision == "CHANGES_REQUESTED":
+		b.WriteString("- Changes are still requested. Check the latest review before deciding what remains to do.\n")
+	case item.HasChangeRequest():
+		b.WriteString("- Check the recorded change request and verify the merge requirements.\n")
+	default:
 		b.WriteString("- No immediate blocking action detected; monitor for maintainer review or merge.\n")
 	}
 }

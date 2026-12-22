@@ -585,7 +585,7 @@ func (a *app) renderInboxItem(role triage.Role, item triage.TriagedPR, ackState 
 }
 
 func showInboxReason(role triage.Role, item *triage.TriagedPR) bool {
-	if role == triage.RoleReviewer || item.AckedLocally {
+	if role == triage.RoleReviewer || item.AckedLocally || item.HasChangeRequest() {
 		return true
 	}
 	if item.Bucket == triage.BucketApproved {

@@ -16,7 +16,7 @@
 - **双平台统一跟进（GitHub PR + GitLab MR）**：支持作者与审稿人双视角收件箱和评审上下文打包，兼容 GitHub.com、GitLab.com 与企业自建 GitLab（`--platform github|gitlab|auto`）。
 - **核心零外部依赖**：纯 Go 标准库实现，编译极快、单二进制分发。
 - **默认只读安全（Safe-by-Default）**：绝不在后台替你强推分支、关闭 PR/MR 或代发评论。
-- **时间线感知分诊**：自动比对最新提交/回复时间与维护者留言时间，区分“真正待处理”与“已修复回复、正在等复审的旧 `CHANGES_REQUESTED`”；在 GitLab 上独立追踪 MR 首页反馈与各行内讨论。
+- **时间线感知分诊**：结合提交、留言和本地已读时间，判断哪些反馈需要跟进。在 GitLab 上分别追踪 MR 首页反馈和各行内讨论。
 - **防误伤 Approved PR/MR**：单独拆分 `APPROVED_CI_FAIL` 分组，防止因为一个外部 Flake 盲目强推冲掉已有 Approval。
 - **Agent 上下文打包**：支持 GitHub PR 和 GitLab MR，可提取过滤 Bot 噪音后的评审讨论、`file:line` / blob 锚点代码片段、CI 信息和可选 diff，一键喂给 Claude Code / Codex。
 
@@ -113,9 +113,9 @@ gh prloop inbox --ignore-bots custom-ci-bot --json
 - `CONFLICTING`：与目标分支存在合并冲突，需要 Rebase
 - `CI_FAILED`：未批准 PR 存在失败的 CI 任务
 - `APPROVED_CI_FAIL`：已获批准但有 CI 标红（先排查原因再决定是否推送，避免冲掉 Approval）
-- `APPROVED`：已批准且 CI 正常，坐等合并
-- `AWAITING_RE_REVIEW`：维护者此前留过意见，但你已经推送过新提交或已回复，等待对方复审
-- `WAITING_REVIEW`：状态干净、无冲突，等待初次 Review
+- `APPROVED`：已有批准记录，评审人视角下指你自己的批准。能否合并还要看整体评审决定和合并条件。
+- `AWAITING_RE_REVIEW`：等待后续评审或答复，例如在新提交、作者留言或本地 `ack` 之后。
+- `WAITING_REVIEW`：等待评审。查看分类原因，确认是否仍有修改要求。
 
 #### GitLab 合并请求（MR）
 
@@ -189,7 +189,9 @@ gh prloop pack owner/repo#123 --raw                          # 在交互式终�
 ```
 在交互式终端（TTY）直接运行时，`pack` 与 `inbox --format md` 会自动以终端友好样式美化标题、彩色 diff 边框与状态徽章；一旦通过管道（`| claude -p -`、`| pbcopy`）或重定向文件，以及传入 `--raw` / `--no-color` / `NO_COLOR=1`，会自动回退为 100% 原始纯 Markdown。
 
-读取 `pack --json` 时先看 `state`，只有开放的改动才用 `bucket` 判断待办。已合并或已关闭的改动保留原有分类以兼容旧脚本。作者回复修改要求后，正式评审状态仍需评审人更新。
+读取 `pack --json` 时先看 `state`。`MERGED` 和 `CLOSED` 优先于为兼容保留的 `bucket`。开放的 PR 或 MR 用 `bucket` 判断待办，用 `pr.reviewDecision` 查看整体评审决定。
+
+整体评审决定为 `CHANGES_REQUESTED` 时，修改要求仍然有效。`Author comment after request` 的时间只说明作者在这之后留过言。有没有针对性回复、问题是否解决、评审是否批准，要看讨论内容和当前评审结果。GitHub 未提供整体评审决定时，单个评审人要求修改的记录属于评审反馈，是否阻塞合并还要查看 PR 的合并条件。
 
 #### 打包 GitLab MR
 
@@ -355,7 +357,7 @@ npx skills add 751836594/gh-prloop
 | --- | --- | --- | --- |
 | 核心场景 | Post-PR 跟进分诊、CI 诊断与 Agent 上下文打包 | 交互式 TUI 浏览与管理 PR / Issue | 当前仓库 PR 状态的快速概览 |
 | 自动过滤 Bot 噪音 | 内置（`__typename`、Bot 后缀、常见 Bot 名单、`--ignore-bots`） | 手动编写筛选查询 | 无 |
-| 时间线感知 `ACTION_REQUIRED` vs `AWAITING_RE_REVIEW` | 支持（比对最新提交/回复与真人反馈时间） | 不支持 | 不支持 |
+| 时间线感知 `ACTION_REQUIRED` vs `AWAITING_RE_REVIEW` | 支持（参考提交、留言和本地 `ack` 的时间） | 不支持 | 不支持 |
 | `APPROVED_CI_FAIL` 防误伤分组 | 支持（与 `CI_FAILED` 独立拆分） | 展示状态列 | 分别展示 Review 与 Checks |
 | CI 日志抽取与 Flake / 回归判断 | 支持（`gh prloop ci`） | 查看/打开检查状态 | `gh pr checks` / `gh run view --log-failed` |
 | Coding Agent 上下文打包（`diffHunk` + 过滤 `--diff`） | 支持（`gh prloop pack`）+ 官方 Agent Skill | 不支持 | 不支持 |

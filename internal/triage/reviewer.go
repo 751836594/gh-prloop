@@ -90,7 +90,7 @@ func (tl prTimeline) classifyReviewer(pr review.Change, reviewerLogin string, ac
 	hasReviewed := !tl.lastSelf.IsZero() || (pr.Platform == review.GitLab && selfReview.state != "")
 	reviewStatus := effectiveReviewStatus(pr.ReviewDecision, selfApproved)
 	if pr.Platform == review.GitLab && pr.ReviewDecision == "APPROVED" {
-		reviewStatus, _ = tl.effectiveReview(&pr)
+		reviewStatus, _ = tl.effectiveReview(&pr, reviewerLogin)
 	}
 	ackedLocally := !ack.At.IsZero() && ack.At.After(tl.lastSelf)
 	if !ack.At.IsZero() {
@@ -126,7 +126,7 @@ func (tl prTimeline) classifyReviewer(pr review.Change, reviewerLogin string, ac
 	if pr.Platform == review.GitLab && (authorUpdated || len(unaddressed) > 0) {
 		selfApproved = false
 	}
-	res.Bucket, res.Reason = decideReviewerBucket(pr, selfApproved, hasReviewed, ackedLocally, authorUpdated, ciFailed, ciAcked, unaddressed, failing)
+	res.Bucket, res.Reason = res.decideReviewerBucket(selfApproved, hasReviewed, ackedLocally, authorUpdated, ciFailed, ciAcked)
 	res.finalize(ackedLocally, ciAcked)
 	return res
 }
@@ -152,12 +152,9 @@ func hasAuthorCommitAfter(pr review.Change, reviewerLogin string, cutoff time.Ti
 	return pr.HeadCommitDate.After(cutoff)
 }
 
-func decideReviewerBucket(
-	pr review.Change,
-	selfApproved, hasReviewed, ackedLocally, authorUpdated, ciFailed, ciAcked bool,
-	unaddressed []HumanEvent,
-	failing []string,
-) (bucket Bucket, reason string) {
+func (t *TriagedPR) decideReviewerBucket(selfApproved, hasReviewed, ackedLocally, authorUpdated, ciFailed, ciAcked bool) (bucket Bucket, reason string) {
+	pr := &t.PR
+	unaddressed := t.UnaddressedFeedback
 	effectiveCIFailed := ciFailed && !ciAcked
 	author := cmp.Or(pr.Author, "author")
 
@@ -171,26 +168,22 @@ func decideReviewerBucket(
 		return BucketConflicting, fmt.Sprintf("merge conflicts against %s (author needs to resolve)", pr.BaseRef)
 	case selfApproved:
 		if effectiveCIFailed {
-			return failedCIBucket(pr.Platform, true, RoleReviewer, failing)
+			return failedCIBucket(pr.Platform, true, RoleReviewer, t.FailingChecks)
 		}
 		if ciAcked {
 			return BucketApproved, "approved by you; known CI flake acknowledged locally"
 		}
-		return BucketApproved, approvalReason(&pr, RoleReviewer)
+		return BucketApproved, t.approvalReason(RoleReviewer)
 	case pr.Mergeable == "CONFLICTING":
 		return BucketConflicting, fmt.Sprintf("merge conflicts against %s (author needs to rebase)", pr.BaseRef)
 	case effectiveCIFailed:
-		return failedCIBucket(pr.Platform, false, RoleReviewer, failing)
+		return failedCIBucket(pr.Platform, false, RoleReviewer, t.FailingChecks)
 	case !hasReviewed && !ackedLocally:
 		return BucketActionRequired, fmt.Sprintf("initial review requested by @%s", author)
 	case authorUpdated:
 		return BucketActionRequired, fmt.Sprintf("@%s pushed updates after your review", author)
 	case len(unaddressed) > 0:
-		latest := unaddressed[len(unaddressed)-1]
-		if pr.Platform == review.GitLab {
-			return BucketActionRequired, fmt.Sprintf("@%s replied after your review", latest.Author)
-		}
-		return BucketActionRequired, fmt.Sprintf("new %s from @%s after your review", latest.Kind, latest.Author)
+		return BucketActionRequired, reviewerFeedbackReason(pr.Platform, unaddressed[len(unaddressed)-1])
 	case ciAcked:
 		return BucketAwaitingReReview, fmt.Sprintf("known CI flake acknowledged locally; waiting for @%s", author)
 	case ackedLocally:
@@ -198,4 +191,11 @@ func decideReviewerBucket(
 	default:
 		return BucketAwaitingReReview, fmt.Sprintf("waiting for @%s to respond to your review", author)
 	}
+}
+
+func reviewerFeedbackReason(platform string, latest HumanEvent) string {
+	if platform == review.GitLab && latest.Kind == "thread" {
+		return fmt.Sprintf("@%s replied after your review", latest.Author)
+	}
+	return fmt.Sprintf("new %s from @%s after your review", latest.Kind, latest.Author)
 }
