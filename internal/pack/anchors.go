@@ -22,23 +22,28 @@ const (
 	oldDiffSide           = "old"
 	newDiffSide           = "new"
 
-	markdownLinkLabel  = `\[((?:[^][\r\n]|\[[^][\r\n]*\])*)\]`
+	gitLabBlobLineRange = `L(\d+)(?:-L?(\d+))?`
+	// Labels can span lines and contain escaped brackets or a simple nested label.
+	markdownLabelChar  = `(?:[^][\\]|\\[\s\S])`
+	markdownLinkLabel  = `\[((?:` + markdownLabelChar + `|\[` + markdownLabelChar + `*\])*)\]`
 	markdownLinkTitle  = `(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^()\r\n]*\))`
 	markdownLinkTarget = `(<[^<>\r\n]*>|(?:[^\s()<>]|\([^\s()<>]*\))+)(?:\s+` + markdownLinkTitle + `)?`
 )
 
 var (
 	blobAnchorRe       = regexp.MustCompile(`https?://github\.com/[^/\s]+/[^/\s]+/blob/[^/\s]+/([^\s#?]+)#L(\d+)(?:-L?(\d+))?`)
-	gitLabBlobAnchorRe = regexp.MustCompile(`(?i:https?)://[^/\s?#]+/[^?#\s]+?/-/blob/[^#\s]*#L(\d+)(?:-L?(\d+))?`)
+	gitLabBlobAnchorRe = regexp.MustCompile(`(?i:https?)://[^/\s?#]+/[^?#\s]+?/-/blob/[^#\s]*#` + gitLabBlobLineRange)
+	gitLabBlobLinesRe  = regexp.MustCompile(`^` + gitLabBlobLineRange + `$`)
 	inlineAnchorRe     = regexp.MustCompile(`([\w./-]+\.\w+)(?::L?|#L)(\d+)(?:-L?(\d+))?`)
 	hunkHeaderRe       = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
 
 	// Match inline links, references, and finally unreadable inline destinations.
 	// A link label must never become an independent file:line anchor.
 	markdownLinkRe = regexp.MustCompile(markdownLinkLabel +
-		`(?:\(\s*` + markdownLinkTarget + `\s*\)|(\[[^][\r\n]*\])|\([^)\r\n]*\))?`)
+		`(?:\(\s*` + markdownLinkTarget + `\s*\)|\[(` + markdownLabelChar + `*)\]|\([^)\r\n]*\))?`)
 	markdownLinkDefinitionRe = regexp.MustCompile(`(?m)^ {0,3}` + markdownLinkLabel +
 		`:[ \t]*(?:\r?\n[ \t]*)?` + markdownLinkTarget + `[ \t]*\r?$`)
+	markdownBlankLineRe = regexp.MustCompile(`\n[ \t]*\r?\n`)
 )
 
 var anchorCodeExts = map[string]struct{}{
@@ -118,14 +123,9 @@ func ExtractEventAnchors(ev triage.HumanEvent, pr *review.Change) []CodeAnchor {
 
 	stripped := ev.Body
 	if pr.Platform == review.GitLab {
-		stripped = gitLabMarkdownAnchorText(stripped, pr.URL)
-		for _, m := range gitLabBlobAnchorRe.FindAllStringSubmatch(stripped, -1) {
-			if file := gitLabBlobPath(m[0], pr); file != "" {
-				add(file, m[1], m[2], newDiffSide, pr.ChangedFiles)
-			}
-		}
-		// Never reinterpret a rejected link as a plain file:line reference.
-		stripped = gitLabBlobAnchorRe.ReplaceAllString(stripped, " ")
+		stripped = extractGitLabLinkAnchors(stripped, pr, func(file, start, end string) {
+			add(file, start, end, newDiffSide, pr.ChangedFiles)
+		})
 	} else {
 		for _, m := range blobAnchorRe.FindAllStringSubmatch(stripped, -1) {
 			add(m[1], m[2], m[3], "", bodyFiles)
@@ -147,75 +147,109 @@ func ExtractEventAnchors(ev triage.HumanEvent, pr *review.Change) []CodeAnchor {
 	return out
 }
 
-// gitLabMarkdownAnchorText replaces links with blob URL candidates before scanning for anchors.
-func gitLabMarkdownAnchorText(body, pageURL string) string {
-	if !strings.Contains(body, "[") {
+// extractGitLabLinkAnchors visits links in comment order and leaves only prose
+// for the file:line scanner. A rejected link must not turn its label into code.
+func extractGitLabLinkAnchors(body string, pr *review.Change, add func(file, start, end string)) string {
+	hasLabels := strings.Contains(body, "[")
+	if !hasLabels && !strings.Contains(body, "/-/blob/") {
 		return body
 	}
-	page, err := url.Parse(pageURL)
-	if err != nil {
-		page = nil
-	}
-	references := make(map[string]string)
-	body = markdownLinkDefinitionRe.ReplaceAllStringFunc(body, func(definition string) string {
-		match := markdownLinkDefinitionRe.FindStringSubmatch(definition)
-		key := markdownReferenceKey(match[1])
-		if _, found := references[key]; !found {
-			references[key] = gitLabMarkdownBlobURL(match[2], page)
-		}
-		return ""
-	})
-	return markdownLinkRe.ReplaceAllStringFunc(body, func(link string) string {
-		match := markdownLinkRe.FindStringSubmatch(link)
-		if strings.HasSuffix(link, ")") {
-			return gitLabMarkdownBlobURL(match[2], page)
-		}
-		label, reference := match[1], match[3]
-		if len(reference) > len("[]") {
-			label = reference[1 : len(reference)-1]
-		}
-		if target, found := references[markdownReferenceKey(label)]; found {
-			return target
-		}
-		if reference != "" {
+	page, pageErr := url.Parse(pr.URL)
+	visit := func(target string) string {
+		if pageErr != nil || target == "" {
 			return " "
 		}
-		return link
-	})
+		link, err := page.Parse(strings.Trim(target, "<>"))
+		if err != nil {
+			return " "
+		}
+		lines := gitLabBlobLinesRe.FindStringSubmatch(link.EscapedFragment())
+		if lines == nil {
+			return " "
+		}
+		if file := gitLabBlobPath(link, page, pr); file != "" {
+			add(file, lines[1], lines[2])
+		}
+		return " "
+	}
+	if !hasLabels {
+		return gitLabBlobAnchorRe.ReplaceAllStringFunc(body, visit)
+	}
+
+	body, references := stripMarkdownLinkDefinitions(body)
+	var prose strings.Builder
+	end := 0
+	for _, match := range markdownLinkRe.FindAllStringSubmatchIndex(body, -1) {
+		target, isLink := markdownLinkDestination(body, match, references)
+		if !isLink {
+			continue
+		}
+		prose.WriteString(gitLabBlobAnchorRe.ReplaceAllStringFunc(body[end:match[0]], visit))
+		prose.WriteString(visit(target))
+		end = match[1]
+	}
+	prose.WriteString(gitLabBlobAnchorRe.ReplaceAllStringFunc(body[end:], visit))
+	return prose.String()
+}
+
+func stripMarkdownLinkDefinitions(body string) (text string, references map[string]string) {
+	matches := markdownLinkDefinitionRe.FindAllStringSubmatchIndex(body, -1)
+	if len(matches) == 0 {
+		return body, nil
+	}
+	references = make(map[string]string, len(matches))
+	var prose strings.Builder
+	end := 0
+	for _, match := range matches {
+		if markdownBlankLineRe.MatchString(body[match[0]:match[1]]) {
+			continue
+		}
+		key := markdownReferenceKey(body[match[2]:match[3]])
+		if _, found := references[key]; !found {
+			references[key] = body[match[4]:match[5]]
+		}
+		prose.WriteString(body[end:match[0]])
+		end = match[1]
+	}
+	prose.WriteString(body[end:])
+	return prose.String(), references
+}
+
+// The captures are the label, inline destination, and explicit reference label.
+func markdownLinkDestination(body string, match []int, references map[string]string) (string, bool) {
+	if markdownBlankLineRe.MatchString(body[match[0]:match[1]]) {
+		return "", false
+	}
+	if match[4] >= 0 {
+		return body[match[4]:match[5]], true
+	}
+	if body[match[1]-1] == ')' {
+		return "", true // Unreadable inline destination.
+	}
+	label := body[match[2]:match[3]]
+	explicit := match[6] >= 0
+	if explicit && match[6] != match[7] {
+		label = body[match[6]:match[7]]
+	}
+	target, found := references[markdownReferenceKey(label)]
+	return target, found || explicit
 }
 
 func markdownReferenceKey(label string) string {
 	return strings.ToLower(strings.Join(strings.Fields(label), " "))
 }
 
-func gitLabMarkdownBlobURL(target string, page *url.URL) string {
-	if target == "" || page == nil {
-		return " "
-	}
-	link, err := page.Parse(strings.Trim(target, "<>"))
-	if err != nil {
-		return " "
-	}
-	resolved := link.String()
-	if gitLabBlobAnchorRe.FindString(resolved) != resolved {
-		return " "
-	}
-	return " " + resolved + " "
-}
-
 // gitLabBlobPath resolves a blob link only if it refers to the MR's new side.
-func gitLabBlobPath(raw string, pr *review.Change) string {
-	link, err := url.Parse(raw)
-	if err != nil || link.User != nil {
-		return ""
-	}
-	mrURL, err := url.Parse(pr.URL)
-	if err != nil || link.Scheme != mrURL.Scheme || !strings.EqualFold(link.Host, mrURL.Host) {
+func gitLabBlobPath(link, mrURL *url.URL, pr *review.Change) string {
+	if link.User != nil || !review.SameWebOrigin(link, mrURL) {
 		return ""
 	}
 
+	_, refPath, found := strings.Cut(link.EscapedPath(), "/-/blob/")
+	if !found {
+		return ""
+	}
 	project, _, _ := strings.Cut(strings.TrimPrefix(link.Path, "/"), "/-/blob/")
-	_, refPath, _ := strings.Cut(link.EscapedPath(), "/-/blob/")
 	refType := link.Query().Get("ref_type")
 	fromSource := strings.EqualFold(project, pr.HeadRepo)
 	if !fromSource && !strings.EqualFold(project, pr.Repo) {

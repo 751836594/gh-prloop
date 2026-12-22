@@ -2,7 +2,10 @@
 package review
 
 import (
+	"cmp"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -118,4 +121,19 @@ func (c *Change) NumberRef() string {
 // Ref includes the full project path for use outside a project group.
 func (c *Change) Ref() string {
 	return c.Repo + c.NumberRef()
+}
+
+// SameWebOrigin matches review and blob URLs, including an explicit HTTPS port 443.
+func SameWebOrigin(a, b *url.URL) bool {
+	if a.Scheme != b.Scheme || a.Host == "" {
+		return false
+	}
+	if a.Scheme == "https" {
+		return strings.EqualFold(a.Hostname(), b.Hostname()) && httpsPort(a) == httpsPort(b)
+	}
+	return a.Scheme == "http" && strings.EqualFold(a.Host, b.Host)
+}
+
+func httpsPort(u *url.URL) string {
+	return strings.TrimLeft(cmp.Or(u.Port(), "443"), "0")
 }

@@ -111,7 +111,9 @@ For a self-managed instance, set the API host in `config.json` first, for exampl
 
 Merge requests appear as `group/subgroup/project!123`. The same filters, sorting, grouping, and language options apply. Use `--format md` for Markdown or `--json` for an array whose entries include `"platform": "gitlab"` and a `pr` field.
 
-Reviewer mode checks for new commits after you approve or request changes. Comments do not renew that review. The MR overview and each discussion track replies separately. If GitLab omits the review time, check the latest commit yourself.
+Reviewer mode checks for new commits after you approve or request changes. Comments do not renew that review. If GitLab omits the review time, check the latest commit yourself.
+
+As an author, replying in a discussion leaves feedback on the MR overview pending. As a reviewer, if you've only commented on the overview, replies in discussions that started before your first comment stay in the reviewer pack without triggering a reminder.
 
 For GitLab, `gh-prloop` filters bots by account type, bot suffixes (`[bot]`, `-bot`, `_bot`), and your `--ignore-bots` or `ignoreBots` list. Use `--include-bots` to include their comments and approvals. GitLab's review requirements still apply.
 

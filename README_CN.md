@@ -111,7 +111,9 @@ gh-prloop inbox --platform gitlab --role reviewer --repo group/subgroup/project
 
 合并请求显示为 `group/subgroup/project!123`。GitLab 收件箱沿用筛选、排序、分组和中英文输出。使用 `--format md` 导出 Markdown，或使用 `--json` 输出数组，每个元素都包含 `"platform": "gitlab"` 和 `pr` 字段。
 
-评审人视角会检查作者在你批准或要求修改后是否提交了新代码。留言不会更新正式评审时间。MR 首页和各条讨论分别跟踪待处理的回复。如果 GitLab 没有提供评审时间，请自行核对最新提交。
+评审人视角会检查作者在你批准或要求修改后是否提交了新代码。留言不会更新正式评审时间。如果 GitLab 没有提供评审时间，请自行核对最新提交。
+
+作者在行内讨论里回复后，MR 首页的反馈仍会保留在待办中。评审人如果只在首页留过言，早于首次留言的讨论仍会显示在评审包里，但其中的后续回复不会触发提醒。
 
 工具根据 GitLab 账户类型、机器人后缀（`[bot]`、`-bot`、`_bot`）以及 `--ignore-bots` 或 `ignoreBots` 指定的名单过滤机器人，审批记录也适用。用 `--include-bots` 可以包含这些账号。GitLab 的审批要求仍然有效。
 

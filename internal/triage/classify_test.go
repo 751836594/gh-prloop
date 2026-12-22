@@ -655,6 +655,50 @@ func TestClassifyGitLabDiscussions(t *testing.T) {
 	}
 }
 
+func TestClassifyGitLabAuthorOverviewFeedback(t *testing.T) {
+	committedAt := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	feedbackAt := committedAt.Add(time.Hour)
+	replyAt := feedbackAt.Add(time.Hour)
+	author := &review.Author{Login: "alice"}
+	reviewer := &review.Author{Login: "dev"}
+	for _, tc := range []struct {
+		name          string
+		commitAt      time.Time
+		resolved      bool
+		overviewReply bool
+		want          Bucket
+		pending       int
+	}{
+		{name: "inline reply", commitAt: committedAt, want: BucketActionRequired, pending: 1},
+		{name: "resolved discussion", commitAt: committedAt, resolved: true, want: BucketActionRequired, pending: 1},
+		{name: "overview reply", commitAt: committedAt, overviewReply: true, want: BucketAwaitingReReview},
+		{name: "new commit", commitAt: feedbackAt.Add(time.Minute), want: BucketAwaitingReReview},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reply := review.Comment{Author: author, CreatedAt: replyAt, Body: "Renamed it."}
+			mr := review.Change{
+				Platform: review.GitLab, Author: author.Login, HeadCommitAuthor: author.Login, HeadCommitDate: tc.commitAt,
+				Comments: []review.Comment{{DatabaseID: 1, Author: reviewer, CreatedAt: feedbackAt, Body: "Please add a test."}},
+				ReviewThreads: []review.Thread{{Path: "retry.go", IsResolved: tc.resolved, Comments: []review.Comment{
+					{Author: reviewer, CreatedAt: committedAt, Body: "Please rename this."},
+					reply,
+				}}},
+			}
+			if tc.overviewReply {
+				mr.Comments = append(mr.Comments, review.Comment{Author: author, CreatedAt: replyAt, Body: "I added a test."})
+			}
+			got := Classify(mr, author.Login, nil)
+			pending := got.UnaddressedFeedback
+			if got.Bucket != tc.want || len(pending) != tc.pending || (len(pending) != 0 && pending[0].ID != 1) {
+				t.Fatalf("got %s with feedback %+v, want %s with %d overview comments", got.Bucket, pending, tc.want, tc.pending)
+			}
+			if !tc.resolved && !got.LastSelfActionAt.Equal(replyAt) {
+				t.Errorf("last action = %s, want %s", got.LastSelfActionAt, replyAt)
+			}
+		})
+	}
+}
+
 func TestClassifyGitLabCommitOwnership(t *testing.T) {
 	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
 	mr := review.Change{

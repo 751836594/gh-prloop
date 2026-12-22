@@ -75,7 +75,9 @@ For a self-managed instance, set the API host in `config.json` first, for exampl
 
 Use the inbox filters, sorting, grouping, and English or Chinese output. `--format md` exports Markdown. `--json` returns an array whose entries include `"platform": "gitlab"` and a `pr` field. Report MRs using `group/subgroup/project!123` and their GitLab links.
 
-Reviewer mode checks for commits after an approval or change request. Comments do not renew that review. The MR overview and each discussion track replies separately. If GitLab omits the review time, verify the latest commit yourself. GitLab bot filters use account type, bot suffixes, and the configured ignore list. They apply to approvals without overriding GitLab's review requirements.
+Reviewer mode checks for commits after an approval or change request. Comments do not renew that review. If GitLab omits the review time, verify the latest commit yourself. GitLab bot filters use account type, bot suffixes, and the configured ignore list. They apply to approvals without overriding GitLab's review requirements.
+
+Track the MR overview and each discussion separately. An author's inline reply leaves overview feedback pending. If the reviewer only commented on the overview, treat replies in discussions that predate their first comment as context.
 
 GitLab inbox bypasses GitHub's local state files and runs with implicit `--no-acks`. It ignores `cacheTTL` and returns an error for explicit `--cache` or `--changes`. Keep `ack`, `watch`, `ci`, `stats`, `doctor`, and follow-up with `gh pr` or `gh api` scoped to GitHub PRs.
 

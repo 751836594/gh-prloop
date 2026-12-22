@@ -319,8 +319,9 @@ func formatEventID(ev triage.HumanEvent) string {
 }
 
 type discussionAnchor struct {
-	id     string
-	anchor CodeAnchor
+	id, path   string
+	start, end int
+	oldSide    bool
 }
 
 func writeEventAnchorSnippets(b *strings.Builder, ev triage.HumanEvent, pr *review.Change, anchorDiff []diffSection, seen map[discussionAnchor]bool) {
@@ -328,18 +329,19 @@ func writeEventAnchorSnippets(b *strings.Builder, ev triage.HumanEvent, pr *revi
 		return
 	}
 	for _, anchor := range ExtractEventAnchors(ev, pr) {
-		if ev.DiscussionID != "" {
-			key := discussionAnchor{ev.DiscussionID, anchor}
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
+		// Plain file references and blob links both use new-side coordinates.
+		key := discussionAnchor{ev.DiscussionID, anchor.Path, anchor.StartLine, anchor.EndLine, anchor.diffSide == oldDiffSide}
+		if key.id != "" && seen[key] {
+			continue
 		}
 		snippet := anchorSnippet(anchorDiff, anchor)
 		if snippet == "" {
 			continue
 		}
 		fmt.Fprintf(b, "> Referenced diff context (`%s`):\n\n```diff\n%s\n```\n\n", anchor.Label(), snippet)
+		if key.id != "" {
+			seen[key] = true
+		}
 	}
 }
 

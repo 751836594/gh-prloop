@@ -251,6 +251,51 @@ func TestClassifyGitLabReviewerThreadReplyAfterOverviewComment(t *testing.T) {
 	}
 }
 
+func TestClassifyGitLabReviewerOldDiscussionAfterOverviewComment(t *testing.T) {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	author := &review.Author{Login: "alice"}
+	reviewer := &review.Author{Login: "dev"}
+	bob := &review.Author{Login: "bob"}
+	for _, tc := range []struct {
+		name        string
+		reviews     []review.Review
+		participate bool
+		want        Bucket
+	}{
+		{name: "untouched discussion", want: BucketAwaitingReReview},
+		{name: "participated in the discussion", participate: true, want: BucketActionRequired},
+		{name: "dated review", reviews: []review.Review{{Author: reviewer, State: "CHANGES_REQUESTED", SubmittedAt: at}}, want: BucketActionRequired},
+		{name: "undated review", reviews: []review.Review{{Author: reviewer, State: "CHANGES_REQUESTED"}}, want: BucketActionRequired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			thread := review.Thread{Path: "retry.go", Comments: []review.Comment{
+				{DatabaseID: 2, Author: author, CreatedAt: at.Add(time.Hour), Body: "Updated it, @dev."},
+				{DatabaseID: 1, Author: bob, CreatedAt: at.Add(-time.Hour), Body: "Please rename this."},
+			}}
+			if tc.participate {
+				thread.Comments = append(thread.Comments, review.Comment{Author: reviewer, CreatedAt: at, Body: "I agree."})
+			}
+			mr := review.Change{
+				Platform: review.GitLab, Author: author.Login, Reviews: tc.reviews,
+				Comments:      []review.Comment{{Author: reviewer, CreatedAt: at, Body: "Please add a test."}},
+				ReviewThreads: []review.Thread{thread},
+			}
+			got, discussion := ClassifyReviewerWithDiscussion(mr, reviewer.Login, nil)
+			if got.Bucket != tc.want {
+				t.Errorf("got %s (%q), want %s", got.Bucket, got.Reason, tc.want)
+			}
+			pending := got.UnaddressedFeedback
+			if tc.want == BucketAwaitingReReview && len(pending) != 0 ||
+				tc.want == BucketActionRequired && (len(pending) != 1 || pending[0].ID != 2) {
+				t.Errorf("unexpected pending feedback %+v", pending)
+			}
+			if len(discussion) < 2 || discussion[0].ID != 1 || discussion[len(discussion)-1].ID != 2 {
+				t.Errorf("discussion context = %+v, want the opening comment and author reply", discussion)
+			}
+		})
+	}
+}
+
 func TestClassifyGitLabReviewerDiscussions(t *testing.T) {
 	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
 	author := &review.Author{Login: "alice"}

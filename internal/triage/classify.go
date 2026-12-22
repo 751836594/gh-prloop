@@ -119,9 +119,14 @@ func (tl *prTimeline) bumpSelf(t time.Time) {
 	if !t.IsZero() && (tl.firstSelf.IsZero() || t.Before(tl.firstSelf)) {
 		tl.firstSelf = t
 	}
-	if t.After(tl.lastSelf) {
-		tl.lastSelf = t
+	tl.lastSelf = later(tl.lastSelf, t)
+}
+
+func later(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
 	}
+	return a
 }
 
 func (tl *prTimeline) recordDecision(login, state string, at time.Time) {
@@ -216,10 +221,10 @@ func ClassifyWithAckInfo(pr review.Change, selfLogin string, filter *BotFilter, 
 	reviewStatus, lastApproval := tl.effectiveReview(&pr)
 	approved := reviewStatus == "APPROVED"
 	cutoff := tl.lastSelf
-	if approved && !lastApproval.IsZero() && pr.Platform != review.GitLab {
-		if grace := lastApproval.Add(approvalGraceWindow); grace.After(cutoff) {
-			cutoff = grace
-		}
+	if pr.Platform == review.GitLab {
+		cutoff = later(tl.lastSelfOverview, ack.At)
+	} else if approved && !lastApproval.IsZero() {
+		cutoff = later(cutoff, lastApproval.Add(approvalGraceWindow))
 	}
 	unaddressed := tl.unaddressed(&pr, RoleAuthor, cutoff)
 	failing := FailingCheckNames(pr.Checks)
@@ -253,6 +258,8 @@ func collectTimeline(pr review.Change, selfLogin string, filter *BotFilter, role
 	}
 	collectCommentEvents(&tl, pr.Comments, selfLogin, isBot)
 	collectReviewEvents(&tl, &pr, selfLogin, isBot, role)
+	// Inline replies count as activity, but do not answer feedback on the MR overview.
+	tl.lastSelfOverview = tl.lastSelf
 	collectThreadEvents(&tl, pr.ReviewThreads, selfLogin, isBot, pr.Platform == review.GitLab && role == RoleReviewer)
 
 	sort.Slice(tl.allHumans, func(i, j int) bool { return tl.allHumans[i].Time.Before(tl.allHumans[j].Time) })
@@ -339,24 +346,25 @@ func collectReviewEvents(tl *prTimeline, pr *review.Change, selfLogin string, is
 }
 
 func collectThreadEvents(tl *prTimeline, threads []review.Thread, selfLogin string, isBot func(*review.Author) bool, gitLabReviewer bool) {
-	var reviewedAt, firstOverview time.Time
+	firstOverview := tl.firstSelf
+	var decision reviewerDecision
 	if gitLabReviewer {
-		// Snapshot MR-wide activity before individual discussions update the timeline.
-		firstOverview, tl.lastSelfOverview = tl.firstSelf, tl.lastSelf
-		reviewedAt = tl.decisionFor(selfLogin).at
+		decision = tl.decisionFor(selfLogin)
 	}
 	for _, th := range threads {
 		if th.IsResolved && !gitLabReviewer {
 			continue
 		}
-		threadSelfAt := reviewedAt
+		cutoff := decision.at
+		predatesOverview := false
 		start := len(tl.allHumans)
 		for _, c := range th.Comments {
+			if gitLabReviewer && !c.CreatedAt.After(firstOverview) {
+				predatesOverview = true
+			}
 			self := isSameUser(c.Author, selfLogin)
 			if self {
-				if c.CreatedAt.After(threadSelfAt) {
-					threadSelfAt = c.CreatedAt
-				}
+				cutoff = later(cutoff, c.CreatedAt)
 				tl.bumpSelf(c.CreatedAt)
 			}
 			if th.IsResolved || (self && !gitLabReviewer) || isBot(c.Author) {
@@ -364,18 +372,22 @@ func collectThreadEvents(tl *prTimeline, threads []review.Thread, selfLogin stri
 			}
 			tl.allHumans = append(tl.allHumans, makeThreadEvent(th, c))
 		}
-		if gitLabReviewer && threadSelfAt.IsZero() {
-			// The first overview comment starts follow-up in untouched discussions.
-			threadSelfAt = firstOverview
-			if threadSelfAt.IsZero() {
+		if gitLabReviewer && cutoff.IsZero() {
+			// An overview comment starts follow-up only in new discussions.
+			if firstOverview.IsZero() || (decision.state == "" && predatesOverview) {
 				continue
 			}
+			cutoff = firstOverview
 		}
-		// The reviewer's own questions give context, but cannot be later than their last reply.
-		for _, ev := range tl.allHumans[start:] {
-			if ev.Time.After(threadSelfAt) {
-				tl.actionable = append(tl.actionable, ev)
-			}
+		tl.addThreadReplies(tl.allHumans[start:], cutoff)
+	}
+}
+
+// Keep the whole discussion for Pack, but only later replies need attention.
+func (tl *prTimeline) addThreadReplies(events []HumanEvent, cutoff time.Time) {
+	for _, ev := range events {
+		if ev.Time.After(cutoff) {
+			tl.actionable = append(tl.actionable, ev)
 		}
 	}
 }

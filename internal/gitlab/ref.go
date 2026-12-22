@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/751836594/gh-prloop/internal/review"
 )
 
 // MRRef identifies a GitLab merge request by its full project path and project-scoped IID.
@@ -61,14 +63,12 @@ func MatchesHost(remote *url.URL, host string, aliases []string) bool {
 		if err != nil || u.Host != authority || u.Hostname() == "" {
 			return false
 		}
-		return strings.EqualFold(remote.Hostname(), u.Hostname()) &&
-			(remote.Scheme != "https" || httpsPort(remote) == httpsPort(u))
+		if remote.Scheme == "https" {
+			return review.SameWebOrigin(remote, u)
+		}
+		return strings.EqualFold(remote.Hostname(), u.Hostname())
 	}
 	return matches(cmp.Or(host, DefaultHost)) || slices.ContainsFunc(aliases, matches)
-}
-
-func httpsPort(u *url.URL) string {
-	return strings.TrimLeft(cmp.Or(u.Port(), "443"), "0")
 }
 
 func newMRRef(project, iid string) (MRRef, error) {

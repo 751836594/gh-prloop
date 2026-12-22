@@ -171,6 +171,31 @@ func TestExtractGitLabBlobAnchors(t *testing.T) {
 	}
 }
 
+func TestGitLabBlobOrigin(t *testing.T) {
+	const origin = "https://gitlab.example.test"
+	const httpOrigin = "http://gitlab.example.test"
+	for _, tt := range []struct {
+		page, blob string
+		want       bool
+	}{
+		{origin, origin + ":443", true},
+		{origin + ":443", origin, true},
+		{origin, origin + ":8443", false},
+		{origin, httpOrigin, false},
+		{httpOrigin, httpOrigin, true},
+		{httpOrigin, httpOrigin + ":443", false},
+	} {
+		mr := &review.Change{
+			Platform: review.GitLab, URL: tt.page + "/group/project/-/merge_requests/12",
+			HeadRepo: "group/project", HeadRef: "topic", ChangedFiles: []string{"pkg/foo.go"},
+		}
+		ev := triage.HumanEvent{Body: tt.blob + "/group/project/-/blob/topic/pkg/foo.go#L8"}
+		if got := HasCommentAnchors([]triage.HumanEvent{ev}, mr); got != tt.want {
+			t.Errorf("page %s, blob %s: HasCommentAnchors = %t, want %t", tt.page, tt.blob, got, tt.want)
+		}
+	}
+}
+
 func TestExtractGitLabMarkdownBlobAnchors(t *testing.T) {
 	const (
 		origin       = "https://gitlab.example.test"
@@ -231,8 +256,47 @@ func TestExtractGitLabMarkdownBlobAnchors(t *testing.T) {
 	}
 }
 
+func TestExtractGitLabMarkdownAnchorsWithComplexLabels(t *testing.T) {
+	const (
+		foreign   = "https://gitlab.example.test/other/project/-/blob/main/pkg/foo.go#L8"
+		current   = "/group/project/-/blob/topic/pkg/foo.go#L12-L13"
+		multiline = "[old example at\npkg/foo.go:8]"
+		escaped   = `[pkg/foo.go:8 \] code]`
+		nested    = "[old [pkg/foo.go:8] example]"
+	)
+	mr := &review.Change{
+		Platform: review.GitLab, URL: "https://gitlab.example.test/group/project/-/merge_requests/12",
+		Repo: "group/project", HeadRepo: "group/project", HeadRef: "topic", ChangedFiles: []string{"pkg/foo.go"},
+	}
+	fromLink := CodeAnchor{Path: "pkg/foo.go", StartLine: 12, EndLine: 13, diffSide: newDiffSide, matchExactPath: true}
+	fromProse := CodeAnchor{Path: "pkg/foo.go", StartLine: 9, EndLine: 9, matchExactPath: true}
+	for _, tt := range []struct {
+		name, body string
+		want       []CodeAnchor
+	}{
+		{name: "multiline label on a foreign link", body: multiline + "(" + foreign + ")"},
+		{name: "escaped bracket in a foreign link label", body: escaped + "(" + foreign + ")"},
+		{name: "nested label on a foreign link", body: nested + "(" + foreign + ")"},
+		{name: "escaped label beside prose", body: escaped + "(" + current + ") and pkg/foo.go:9", want: []CodeAnchor{fromLink, fromProse}},
+		{name: "multiline label with a reference", body: multiline + "[src]\n\n[SRC]: " + current, want: []CodeAnchor{fromLink}},
+		{name: "paragraph break leaves plain anchors visible", body: "[old example\n \npkg/foo.go:9](" + foreign + ")", want: []CodeAnchor{fromProse}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ev := triage.HumanEvent{Body: tt.body}
+			if got := ExtractEventAnchors(ev, mr); !slices.Equal(got, tt.want) {
+				t.Fatalf("anchors = %+v, want %+v", got, tt.want)
+			}
+			if got := HasCommentAnchors([]triage.HumanEvent{ev}, mr); got != (len(tt.want) > 0) {
+				t.Fatalf("HasCommentAnchors = %t", got)
+			}
+		})
+	}
+}
+
 func TestRenderMarkdownKeepsRejectedGitLabLinks(t *testing.T) {
 	const body = "[pkg/foo.go:8](/other/project/-/blob/main/pkg/foo.go#L8)\n\n" +
+		"[old example at\npkg/foo.go:8](https://gitlab.example.test/other/project/-/blob/main/pkg/foo.go#L8)\n\n" +
+		`[pkg/foo.go:8 \] code](https://gitlab.example.test/other/project/-/blob/main/pkg/foo.go#L8)` + "\n\n" +
 		"[pkg/foo.go:8][src]\n\n[src]: https://gitlab.example.test/other/project/-/blob/main/pkg/foo.go#L8"
 	const diff = "diff --git a/pkg/foo.go b/pkg/foo.go\n--- a/pkg/foo.go\n+++ b/pkg/foo.go\n@@ -8 +8 @@\n-old\n+current\n"
 	item := triage.TriagedPR{
