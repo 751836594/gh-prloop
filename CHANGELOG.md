@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Acknowledge GitLab MR feedback locally with `ack` and monitor changes to the author or reviewer queue with `watch`. Select the platform with `--platform` or `defaultPlatform`.
+- Compare GitLab inbox snapshots with `--changes` and opt in to caching with `--cache`. GitLab acknowledgments, caches, and snapshots are isolated by API host and account.
+
 ## [0.9.0] - 2026-12-22
 
 ### Added
