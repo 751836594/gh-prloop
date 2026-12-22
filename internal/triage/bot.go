@@ -3,7 +3,7 @@ package triage
 import (
 	"strings"
 
-	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/review"
 )
 
 var defaultBotSubstrings = []string{
@@ -63,7 +63,7 @@ func NewBotFilter(includeBots bool, extraLogins []string) *BotFilter {
 	return &BotFilter{IncludeBots: includeBots, ExtraBots: extra}
 }
 
-func (f *BotFilter) IsBot(a *github.Author) bool {
+func (f *BotFilter) IsBot(a *review.Author) bool {
 	if a == nil {
 		return true
 	}

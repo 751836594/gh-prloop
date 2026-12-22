@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/review"
 )
 
 const (
@@ -23,7 +23,7 @@ var (
 
 // HasExternalDetails reports whether a CheckContext carries CheckRun output
 // metadata (title, summary, annotations) or a StatusContext description.
-func HasExternalDetails(check github.CheckContext) bool {
+func HasExternalDetails(check review.Check) bool {
 	return strings.TrimSpace(check.Title) != "" ||
 		strings.TrimSpace(check.Summary) != "" ||
 		strings.TrimSpace(check.Description) != "" ||
@@ -33,7 +33,7 @@ func HasExternalDetails(check github.CheckContext) bool {
 // DiagnoseExternalCheck extracts structured diagnostics from CheckRun output
 // (title, summary, annotations) and StatusContext descriptions when a GitHub
 // Actions job log is unavailable or empty.
-func DiagnoseExternalCheck(check github.CheckContext, changedFiles []string) JobDiagnosis {
+func DiagnoseExternalCheck(check review.Check, changedFiles []string) JobDiagnosis {
 	lines := extractExternalLines(check)
 	diag := JobDiagnosis{
 		CheckName:      check.Name,
@@ -53,7 +53,7 @@ func DiagnoseExternalCheck(check github.CheckContext, changedFiles []string) Job
 	return diag
 }
 
-func extractExternalLines(check github.CheckContext) []string {
+func extractExternalLines(check review.Check) []string {
 	var hits []string
 	seen := make(map[string]struct{})
 	add := func(raw string) {
@@ -87,11 +87,11 @@ func extractExternalLines(check github.CheckContext) []string {
 	return hits
 }
 
-func prioritizeAnnotations(annotations []github.CheckAnnotation) []github.CheckAnnotation {
+func prioritizeAnnotations(annotations []review.Annotation) []review.Annotation {
 	if len(annotations) <= 1 {
 		return annotations
 	}
-	var failures, warnings, others []github.CheckAnnotation
+	var failures, warnings, others []review.Annotation
 	for _, a := range annotations {
 		switch strings.ToUpper(strings.TrimSpace(a.Level)) {
 		case "FAILURE":
@@ -102,14 +102,14 @@ func prioritizeAnnotations(annotations []github.CheckAnnotation) []github.CheckA
 			others = append(others, a)
 		}
 	}
-	out := make([]github.CheckAnnotation, 0, len(annotations))
+	out := make([]review.Annotation, 0, len(annotations))
 	out = append(out, failures...)
 	out = append(out, warnings...)
 	out = append(out, others...)
 	return out
 }
 
-func formatAnnotationLine(a github.CheckAnnotation) string {
+func formatAnnotationLine(a review.Annotation) string {
 	body := collapseSpaces(a.Message)
 	title := collapseSpaces(a.Title)
 	if title != "" && !strings.Contains(strings.ToLower(body), strings.ToLower(title)) {
@@ -173,7 +173,7 @@ func collapseSpaces(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-func classifyExternalCheck(check github.CheckContext, lines, changedFiles []string) (class CIClassification, reason string) {
+func classifyExternalCheck(check review.Check, lines, changedFiles []string) (class CIClassification, reason string) {
 	if matchedPath, ok := matchAnnotationModifiedFile(check.Annotations, changedFiles); ok {
 		return CILikelyPRRegression, "failure annotation in modified file " + matchedPath
 	}
@@ -198,7 +198,7 @@ func classifyExternalCheck(check github.CheckContext, lines, changedFiles []stri
 	return CIUnknown, externalFallbackReason(check, lines)
 }
 
-func matchAnnotationModifiedFile(annotations []github.CheckAnnotation, changedFiles []string) (matchedPath string, ok bool) {
+func matchAnnotationModifiedFile(annotations []review.Annotation, changedFiles []string) (matchedPath string, ok bool) {
 	if len(annotations) == 0 || len(changedFiles) == 0 {
 		return "", false
 	}
@@ -230,7 +230,7 @@ func matchAnnotationModifiedFile(annotations []github.CheckAnnotation, changedFi
 	return "", false
 }
 
-func hasOnlyOutsideAnnotationPaths(annotations []github.CheckAnnotation, changedFiles []string) bool {
+func hasOnlyOutsideAnnotationPaths(annotations []review.Annotation, changedFiles []string) bool {
 	hasPath := false
 	for _, a := range annotations {
 		if strings.TrimSpace(a.Path) != "" {
@@ -245,7 +245,7 @@ func hasOnlyOutsideAnnotationPaths(annotations []github.CheckAnnotation, changed
 	return !matched
 }
 
-func externalFallbackReason(check github.CheckContext, lines []string) string {
+func externalFallbackReason(check review.Check, lines []string) string {
 	if desc := collapseSpaces(check.Description); desc != "" {
 		return clipRunes(desc, maxExternalReasonRunes)
 	}

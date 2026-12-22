@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/review"
 )
 
 // Role identifies the perspective used to fetch and triage open PRs.
@@ -32,12 +32,12 @@ func ParseRole(raw string) (Role, error) {
 }
 
 // TriageAllForRole classifies and sorts PRs using either author or reviewer semantics.
-func TriageAllForRole(role Role, prs []github.PullRequest, viewerLogin string, filter *BotFilter, acks map[string]time.Time) []TriagedPR {
+func TriageAllForRole(role Role, prs []review.Change, viewerLogin string, filter *BotFilter, acks map[string]time.Time) []TriagedPR {
 	return TriageAllForRoleWithAckInfo(role, prs, viewerLogin, filter, ackTimesToInfo(acks))
 }
 
 // TriageAllForRoleWithAckInfo classifies and sorts PRs using author or reviewer semantics with full AckInfo.
-func TriageAllForRoleWithAckInfo(role Role, prs []github.PullRequest, viewerLogin string, filter *BotFilter, acks map[string]AckInfo) []TriagedPR {
+func TriageAllForRoleWithAckInfo(role Role, prs []review.Change, viewerLogin string, filter *BotFilter, acks map[string]AckInfo) []TriagedPR {
 	if role != RoleReviewer {
 		return TriageAllWithAckInfo(prs, viewerLogin, filter, acks)
 	}
@@ -56,17 +56,17 @@ func TriageAllForRoleWithAckInfo(role Role, prs []github.PullRequest, viewerLogi
 }
 
 // ClassifyReviewer classifies a PR from a requested reviewer's perspective.
-func ClassifyReviewer(pr github.PullRequest, reviewerLogin string, filter *BotFilter) TriagedPR {
+func ClassifyReviewer(pr review.Change, reviewerLogin string, filter *BotFilter) TriagedPR {
 	return ClassifyReviewerWithAckInfo(pr, reviewerLogin, filter, AckInfo{})
 }
 
 // ClassifyReviewerWithAck classifies a review-requested PR while honoring an optional local ack timestamp.
-func ClassifyReviewerWithAck(pr github.PullRequest, reviewerLogin string, filter *BotFilter, ackAt time.Time) TriagedPR {
+func ClassifyReviewerWithAck(pr review.Change, reviewerLogin string, filter *BotFilter, ackAt time.Time) TriagedPR {
 	return ClassifyReviewerWithAckInfo(pr, reviewerLogin, filter, AckInfo{At: ackAt})
 }
 
 // ClassifyReviewerWithAckInfo classifies a review-requested PR while honoring timestamp and CI flake acks.
-func ClassifyReviewerWithAckInfo(pr github.PullRequest, reviewerLogin string, filter *BotFilter, ack AckInfo) TriagedPR {
+func ClassifyReviewerWithAckInfo(pr review.Change, reviewerLogin string, filter *BotFilter, ack AckInfo) TriagedPR {
 	if filter == nil {
 		filter = NewBotFilter(false, nil)
 	}
@@ -104,7 +104,7 @@ func ClassifyReviewerWithAckInfo(pr github.PullRequest, reviewerLogin string, fi
 	return res
 }
 
-func collectReviewerTimeline(pr github.PullRequest, reviewerLogin string, filter *BotFilter) (tl prTimeline, selfApproved bool) {
+func collectReviewerTimeline(pr review.Change, reviewerLogin string, filter *BotFilter) (tl prTimeline, selfApproved bool) {
 	collectCommentEvents(&tl, pr.Comments, reviewerLogin, filter)
 	collectReviewEvents(&tl, pr.Reviews, reviewerLogin, filter)
 	collectThreadEvents(&tl, pr.ReviewThreads, reviewerLogin, filter)
@@ -128,7 +128,7 @@ func collectReviewerTimeline(pr github.PullRequest, reviewerLogin string, filter
 	return tl, selfApproved
 }
 
-func hasAuthorCommitAfter(pr github.PullRequest, reviewerLogin string, cutoff time.Time) bool {
+func hasAuthorCommitAfter(pr review.Change, reviewerLogin string, cutoff time.Time) bool {
 	if cutoff.IsZero() {
 		return false
 	}
@@ -147,7 +147,7 @@ func hasAuthorCommitAfter(pr github.PullRequest, reviewerLogin string, cutoff ti
 }
 
 func decideReviewerBucket(
-	pr github.PullRequest,
+	pr review.Change,
 	selfApproved, hasReviewed, ackedLocally, authorUpdated, ciFailed, ciAcked bool,
 	unaddressed []HumanEvent,
 	failing []string,

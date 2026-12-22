@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/751836594/gh-prloop/internal/github"
 	"github.com/751836594/gh-prloop/internal/render"
+	"github.com/751836594/gh-prloop/internal/review"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
@@ -44,7 +44,7 @@ func RenderMarkdown(item triage.TriagedPR, opts Options) string {
 	return b.String()
 }
 
-func buildFileStatsMap(prStats []github.ChangedFile, diffText string, hasDiff bool) map[string]diffFileStats {
+func buildFileStatsMap(prStats []review.ChangedFile, diffText string, hasDiff bool) map[string]diffFileStats {
 	stats := make(map[string]diffFileStats, len(prStats))
 	for _, f := range prStats {
 		if f.Path != "" {
@@ -75,16 +75,16 @@ func writeHeader(b *strings.Builder, item triage.TriagedPR, role triage.Role) {
 	fmt.Fprintf(b, "- **Title**: %s\n", pr.Title)
 	fmt.Fprintf(b, "- **URL**: %s\n", pr.URL)
 	fmt.Fprintf(b, "- **Branches**: `%s:%s` -> `%s`\n", pr.HeadRepo, pr.HeadRef, pr.BaseRef)
-	review := item.EffectiveReview
-	if review == "" {
-		review = render.Fallback(pr.ReviewDecision, "NONE")
+	decision := item.EffectiveReview
+	if decision == "" {
+		decision = render.Fallback(pr.ReviewDecision, "NONE")
 	}
 	closedState := closedPRState(pr.State)
 	if closedState != "" {
-		fmt.Fprintf(b, "- **Status**: `%s` (review=`%s`, ci=`%s`)\n", closedState, review, pr.CIState)
+		fmt.Fprintf(b, "- **Status**: `%s` (review=`%s`, ci=`%s`)\n", closedState, decision, pr.CIState)
 	} else {
 		fmt.Fprintf(b, "- **Status**: `%s` (mergeable=`%s`, review=`%s`, ci=`%s`)\n",
-			item.Bucket, pr.Mergeable, review, pr.CIState)
+			item.Bucket, pr.Mergeable, decision, pr.CIState)
 	}
 	if pr.HeadSHA != "" {
 		short := pr.HeadSHA

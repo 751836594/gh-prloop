@@ -1,6 +1,7 @@
 package prloop
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -97,5 +98,43 @@ func TestPackCopyAndJSONBundle(t *testing.T) {
 	h.stderr.Reset()
 	if code := h.app.run(context.Background(), []string{"pack", "wader/fq#1492", "--copy", "--ci=false"}); code != 1 {
 		t.Fatalf("expected exit 1 on clipboard failure, got %d", code)
+	}
+}
+
+func TestGitHubReviewJSONCompatibility(t *testing.T) {
+	// Use the wire format directly so a renamed JSON tag can't change both sides of the test.
+	const threads = `[{"isResolved":false,"isOutdated":false,"path":"file.go","line":7,"comments":[` +
+		`{"databaseId":5000322897,"author":{"login":"reviewer","__typename":"User"},` +
+		`"createdAt":"2026-12-20T11:00:00Z","body":"Please rename","diffHunk":"@@ -7 +7 @@"},` +
+		`{"databaseId":98,"author":{"login":"checker","__typename":"Bot"},` +
+		`"createdAt":"2026-12-20T12:00:00Z","body":"Automated feedback"}]}]`
+	const feedback = `[{"id":5000322897,"time":"2026-12-20T11:00:00Z","author":"reviewer",` +
+		`"kind":"thread","path":"file.go","line":7,"body":"Please rename","diffHunk":"@@ -7 +7 @@"}]`
+
+	pr := github.PullRequest{Repo: "org/project", Number: 42, Author: "me", State: "OPEN"}
+	if err := json.Unmarshal([]byte(threads), &pr.ReviewThreads); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"inbox", "--json"},
+		{"pack", "org/project#42", "--json"},
+	} {
+		t.Run(args[0], func(t *testing.T) {
+			h := newTestHarness(&fakeService{viewer: "me", openPRs: []github.PullRequest{pr}, pr: pr}, nil)
+			if code := h.app.run(context.Background(), args); code != 0 {
+				t.Fatalf("exit code %d: %s", code, h.stderr.String())
+			}
+
+			var out bytes.Buffer
+			if err := json.Compact(&out, h.stdout.Bytes()); err != nil {
+				t.Fatal(err)
+			}
+			assertContainsAll(t, out.String(),
+				`"pr":{"repo":"org/project","repoStars":0,"number":42,`,
+				`"reviewThreads":`+threads,
+				`"bucket":"ACTION_REQUIRED"`,
+				`"unaddressedFeedback":`+feedback,
+			)
+		})
 	}
 }
