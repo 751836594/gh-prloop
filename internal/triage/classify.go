@@ -3,7 +3,6 @@ package triage
 import (
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -199,7 +198,7 @@ func Classify(pr review.Change, selfLogin string, filter *BotFilter) TriagedPR {
 }
 
 // ClassifyWithAck classifies a PR while optionally applying a local acknowledgment timestamp.
-// Human comments/reviews at or before ackAt are treated as acknowledged until newer activity arrives.
+// Ordinary feedback at or before ackAt is treated as acknowledged.
 func ClassifyWithAck(pr review.Change, selfLogin string, filter *BotFilter, ackAt time.Time) TriagedPR {
 	return ClassifyWithAckInfo(pr, selfLogin, filter, AckInfo{At: ackAt})
 }
@@ -213,20 +212,18 @@ func ClassifyWithAckInfo(pr review.Change, selfLogin string, filter *BotFilter, 
 		selfLogin = pr.Author
 	}
 
-	tl := collectTimeline(pr, selfLogin, filter, RoleAuthor)
+	tl := collectTimeline(pr, selfLogin, filter, RoleAuthor, time.Time{})
 	ackedLocally := !ack.At.IsZero() && ack.At.After(tl.lastSelf)
-	if !ack.At.IsZero() {
-		tl.bumpSelf(ack.At)
-	}
+	lastSelf := later(tl.lastSelf, ack.At)
 	reviewStatus, lastApproval := tl.effectiveReview(&pr)
 	approved := reviewStatus == "APPROVED"
-	cutoff := tl.lastSelf
+	cutoff := lastSelf
 	if pr.Platform == review.GitLab {
-		cutoff = later(tl.lastSelfOverview, ack.At)
+		cutoff = tl.lastSelfOverview
 	} else if approved && !lastApproval.IsZero() {
 		cutoff = later(cutoff, lastApproval.Add(approvalGraceWindow))
 	}
-	unaddressed := tl.unaddressed(&pr, RoleAuthor, cutoff)
+	unaddressed := tl.unaddressed(&pr, RoleAuthor, cutoff, ack.At)
 	failing := FailingCheckNames(pr.Checks)
 	ciFailed := isCIFailed(pr, failing)
 	ciAcked := ciFailed && matchesCIAck(pr, failing, ack)
@@ -237,7 +234,7 @@ func ClassifyWithAckInfo(pr review.Change, selfLogin string, filter *BotFilter, 
 		EffectiveReview:     reviewStatus,
 		UnaddressedFeedback: unaddressed,
 		FailingChecks:       failing,
-		LastSelfActionAt:    tl.lastSelf,
+		LastSelfActionAt:    lastSelf,
 	}
 	res.setLastHuman(tl.allHumans, selfLogin)
 
@@ -247,7 +244,7 @@ func ClassifyWithAckInfo(pr review.Change, selfLogin string, filter *BotFilter, 
 	return res
 }
 
-func collectTimeline(pr review.Change, selfLogin string, filter *BotFilter, role Role) prTimeline {
+func collectTimeline(pr review.Change, selfLogin string, filter *BotFilter, role Role, ackAt time.Time) prTimeline {
 	var tl prTimeline
 	if role == RoleAuthor {
 		tl.lastSelf = lastSelfCommitDate(pr, selfLogin)
@@ -260,7 +257,7 @@ func collectTimeline(pr review.Change, selfLogin string, filter *BotFilter, role
 	collectReviewEvents(&tl, &pr, selfLogin, isBot, role)
 	// Inline replies count as activity, but do not answer feedback on the MR overview.
 	tl.lastSelfOverview = tl.lastSelf
-	collectThreadEvents(&tl, pr.ReviewThreads, selfLogin, isBot, pr.Platform == review.GitLab && role == RoleReviewer)
+	collectThreadEvents(&tl, pr.ReviewThreads, selfLogin, isBot, pr.Platform == review.GitLab && role == RoleReviewer, ackAt)
 
 	sort.Slice(tl.allHumans, func(i, j int) bool { return tl.allHumans[i].Time.Before(tl.allHumans[j].Time) })
 	sort.Slice(tl.actionable, func(i, j int) bool { return tl.actionable[i].Time.Before(tl.actionable[j].Time) })
@@ -345,22 +342,18 @@ func collectReviewEvents(tl *prTimeline, pr *review.Change, selfLogin string, is
 	}
 }
 
-func collectThreadEvents(tl *prTimeline, threads []review.Thread, selfLogin string, isBot func(*review.Author) bool, gitLabReviewer bool) {
-	firstOverview := tl.firstSelf
-	var decision reviewerDecision
-	if gitLabReviewer {
-		decision = tl.decisionFor(selfLogin)
-	}
+func collectThreadEvents(tl *prTimeline, threads []review.Thread, selfLogin string, isBot func(*review.Author) bool, gitLabReviewer bool, ackAt time.Time) {
+	followUpAt, decision := tl.discussionFollowUpStart(threads, selfLogin, gitLabReviewer, ackAt)
 	for _, th := range threads {
 		if th.IsResolved && !gitLabReviewer {
 			continue
 		}
 		cutoff := decision.at
-		predatesOverview := false
+		predatesFollowUp := false
 		start := len(tl.allHumans)
 		for _, c := range th.Comments {
-			if gitLabReviewer && !c.CreatedAt.After(firstOverview) {
-				predatesOverview = true
+			if gitLabReviewer && !c.CreatedAt.After(followUpAt) {
+				predatesFollowUp = true
 			}
 			self := isSameUser(c.Author, selfLogin)
 			if self {
@@ -373,14 +366,34 @@ func collectThreadEvents(tl *prTimeline, threads []review.Thread, selfLogin stri
 			tl.allHumans = append(tl.allHumans, makeThreadEvent(th, c))
 		}
 		if gitLabReviewer && cutoff.IsZero() {
-			// An overview comment starts follow-up only in new discussions.
-			if firstOverview.IsZero() || (decision.state == "" && predatesOverview) {
+			// Overview comments and initial acks only start follow-up in new discussions.
+			if followUpAt.IsZero() || (decision.state == "" && predatesFollowUp) {
 				continue
 			}
-			cutoff = firstOverview
+			cutoff = followUpAt
 		}
 		tl.addThreadReplies(tl.allHumans[start:], cutoff)
 	}
+}
+
+func (tl prTimeline) discussionFollowUpStart(threads []review.Thread, selfLogin string, gitLabReviewer bool, ackAt time.Time) (time.Time, reviewerDecision) {
+	if !gitLabReviewer {
+		return time.Time{}, reviewerDecision{}
+	}
+	decision := tl.decisionFor(selfLogin)
+	followUpAt := tl.firstSelf
+	if ackAt.IsZero() || decision.state != "" || (!followUpAt.IsZero() && !followUpAt.After(ackAt)) {
+		return followUpAt, decision
+	}
+	// An initial ACK can start follow-up if it came before the reviewer participated.
+	for _, th := range threads {
+		for _, c := range th.Comments {
+			if isSameUser(c.Author, selfLogin) && !c.CreatedAt.IsZero() && !c.CreatedAt.After(ackAt) {
+				return followUpAt, decision
+			}
+		}
+	}
+	return ackAt, decision
 }
 
 // Keep the whole discussion for Pack, but only later replies need attention.
@@ -413,11 +426,14 @@ func makeThreadEvent(th review.Thread, c review.Comment) HumanEvent {
 	}
 }
 
-func (tl *prTimeline) unaddressed(pr *review.Change, role Role, cutoff time.Time) []HumanEvent {
+func (tl *prTimeline) unaddressed(pr *review.Change, role Role, cutoff, ackAt time.Time) []HumanEvent {
 	var out []HumanEvent
 	for _, ev := range tl.actionable {
 		if pr.Platform == review.GitLab {
 			if role == RoleReviewer && !strings.EqualFold(ev.Author, pr.Author) {
+				continue
+			}
+			if !ackAt.IsZero() && ev.Kind != "review:CHANGES_REQUESTED" && !ev.Time.After(ackAt) {
 				continue
 			}
 			// Each discussion already has its own reply cutoff.
@@ -637,7 +653,7 @@ func TriageAll(prs []review.Change, selfLogin string, filter *BotFilter) []Triag
 	return TriageAllWithAcks(prs, selfLogin, filter, nil)
 }
 
-// TriageAllWithAcks classifies and sorts PRs while applying local ack timestamps keyed by "owner/repo#number".
+// TriageAllWithAcks classifies and sorts changes with local ack timestamps keyed by their refs.
 func TriageAllWithAcks(prs []review.Change, selfLogin string, filter *BotFilter, acks map[string]time.Time) []TriagedPR {
 	return TriageAllWithAckInfo(prs, selfLogin, filter, ackTimesToInfo(acks))
 }
@@ -673,9 +689,8 @@ func lookupAckInfo(acks map[string]AckInfo, pr review.Change) AckInfo {
 	if len(acks) == 0 {
 		return AckInfo{}
 	}
-	key := strings.ToLower(pr.Repo) + "#" + strconv.Itoa(pr.Number)
-	if info, ok := acks[key]; ok {
+	if info, ok := acks[pr.Key()]; ok || pr.Platform == review.GitLab {
 		return info
 	}
-	return acks[pr.Repo+"#"+strconv.Itoa(pr.Number)]
+	return acks[pr.Ref()]
 }

@@ -188,6 +188,120 @@ func TestClassifyGitLabReviewerOverviewFollowUp(t *testing.T) {
 	}
 }
 
+func TestClassifyGitLabReviewerAckReplies(t *testing.T) {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	reviewedAt := at.Add(-2 * time.Minute)
+	newAt := at.Add(time.Minute)
+	author := &review.Author{Login: "alice"}
+	reviewer := &review.Author{Login: "dev"}
+	for _, tc := range []struct {
+		name                string
+		overviewAt, replyAt time.Time
+		pending             int64
+	}{
+		{"feedback at cutoff", at, at, 0},
+		{"new reply on the overview", newAt, at, 1},
+		{"new reply in an existing discussion", at, newAt, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mr := review.Change{
+				Platform: review.GitLab, Author: author.Login, ReviewDecision: "REVIEW_REQUIRED",
+				Comments: []review.Comment{
+					{Author: reviewer, CreatedAt: reviewedAt},
+					{DatabaseID: 1, Author: author, CreatedAt: tc.overviewAt},
+				},
+				ReviewThreads: []review.Thread{
+					{Path: "old.go", Comments: []review.Comment{
+						{DatabaseID: 2, Author: author, CreatedAt: reviewedAt.Add(-time.Minute)},
+						{DatabaseID: 3, Author: author, CreatedAt: at.Add(2 * time.Minute)},
+					}},
+					{Path: "retry.go", Comments: []review.Comment{
+						{DatabaseID: 4, Author: author, CreatedAt: at.Add(-time.Minute)},
+						{DatabaseID: 5, Author: author, CreatedAt: tc.replyAt},
+					}},
+				},
+			}
+			got := ClassifyReviewerWithAck(mr, reviewer.Login, nil, at)
+			assertGitLabAckFeedback(t, got, tc.pending, tc.pending == 0)
+		})
+	}
+}
+
+func TestClassifyGitLabInitialReviewAck(t *testing.T) {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	author := &review.Author{Login: "alice"}
+	newNote := review.Comment{DatabaseID: 1, Author: author, CreatedAt: at.Add(time.Minute)}
+	oldNote := review.Comment{DatabaseID: 2, Author: author, CreatedAt: at.Add(-time.Minute)}
+	const (
+		waiting = "acknowledged locally; waiting for @alice"
+		replied = "@alice replied after your review"
+		pushed  = "@alice pushed updates after your review"
+	)
+	for _, tc := range []struct {
+		name, reason             string
+		overview, thread         []review.Comment
+		commitAt, inlineReviewAt time.Time
+		pending                  int
+	}{
+		{name: "initial request", reason: waiting, commitAt: at},
+		{name: "new overview comment", reason: replied, overview: []review.Comment{newNote}, pending: 1},
+		{name: "new inline discussion", reason: replied, thread: []review.Comment{newNote}, pending: 1},
+		{name: "untouched old discussion", reason: waiting, thread: []review.Comment{oldNote, newNote}},
+		{name: "new author commit", reason: pushed, commitAt: at.Add(time.Minute)},
+		{name: "unrelated discussion after inline review", reason: waiting, thread: []review.Comment{newNote}, inlineReviewAt: at.Add(-time.Minute)},
+		{name: "new overview before unrelated inline reply", reason: replied, overview: []review.Comment{newNote}, inlineReviewAt: at.Add(2 * time.Minute), pending: 1},
+		{name: "new discussion before unrelated inline reply", reason: replied, thread: []review.Comment{newNote}, inlineReviewAt: at.Add(2 * time.Minute), pending: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mr := review.Change{
+				Platform: review.GitLab, Author: author.Login, ReviewDecision: "REVIEW_REQUIRED",
+				HeadCommitAuthor: author.Login, HeadCommitDate: tc.commitAt, Comments: tc.overview,
+				ReviewThreads: []review.Thread{{Path: "retry.go", Comments: tc.thread}},
+			}
+			if !tc.inlineReviewAt.IsZero() {
+				mr.ReviewThreads = append(mr.ReviewThreads, review.Thread{Path: "other.go", Comments: []review.Comment{
+					{Author: &review.Author{Login: "dev"}, CreatedAt: tc.inlineReviewAt},
+				}})
+			}
+			got := ClassifyReviewerWithAck(mr, "dev", nil, at)
+			want := BucketActionRequired
+			if tc.reason == waiting {
+				want = BucketAwaitingReReview
+			}
+			if got.Bucket != want || got.Reason != tc.reason || got.AckedLocally != (want == BucketAwaitingReReview) ||
+				got.EffectiveReview != "REVIEW_REQUIRED" || len(got.UnaddressedFeedback) != tc.pending {
+				t.Fatalf("got %s (%q), ack=%v, review=%s, feedback=%+v, want %s (%q) with %d pending",
+					got.Bucket, got.Reason, got.AckedLocally, got.EffectiveReview, got.UnaddressedFeedback, want, tc.reason, tc.pending)
+			}
+		})
+	}
+}
+
+func TestClassifyGitLabReviewerAckPreservesFormalReview(t *testing.T) {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		state, name string
+		reviewedAt  time.Time
+		commitAt    time.Time
+		want        Bucket
+	}{
+		{"APPROVED", "push after approval before ack", at.Add(-2 * time.Minute), at.Add(-time.Minute), BucketActionRequired},
+		{"CHANGES_REQUESTED", "push after change request before ack", at.Add(-2 * time.Minute), at.Add(-time.Minute), BucketActionRequired},
+		{"APPROVED", "undated approval", time.Time{}, at.Add(time.Minute), BucketApproved},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mr := review.Change{
+				Platform: review.GitLab, Author: "alice", ReviewDecision: tc.state, HeadCommitAuthor: "alice", HeadCommitDate: tc.commitAt,
+				Reviews: []review.Review{{Author: &review.Author{Login: "dev"}, State: tc.state, SubmittedAt: tc.reviewedAt}},
+			}
+			got := ClassifyReviewerWithAck(mr, "dev", nil, at)
+			if got.Bucket != tc.want || got.EffectiveReview != tc.state || got.AckedLocally {
+				t.Fatalf("got %s (%q), review=%s, ack=%v, want %s with review=%s", got.Bucket, got.Reason, got.EffectiveReview, got.AckedLocally, tc.want, tc.state)
+			}
+		})
+	}
+}
+
 func TestGitLabReviewerFollowUpWithoutDecision(t *testing.T) {
 	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
 	author := &review.Author{Login: "alice"}

@@ -699,6 +699,106 @@ func TestClassifyGitLabAuthorOverviewFeedback(t *testing.T) {
 	}
 }
 
+func TestClassifyGitLabAuthorAck(t *testing.T) {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	author := &review.Author{Login: "alice"}
+	reviewer := &review.Author{Login: "dev"}
+	for _, tc := range []struct {
+		name                          string
+		overviewAt, inlineAt, replyAt time.Time
+		pending                       int64
+		acked                         bool
+	}{
+		{"feedback at cutoff", at, at, time.Time{}, 0, true},
+		{"new overview feedback", at.Add(time.Minute), at, time.Time{}, 1, false},
+		{"new reply in independent discussion", at, at.Add(time.Minute), at.Add(2 * time.Minute), 4, false},
+		{"author activity replaces local ack", at, at, at.Add(time.Minute), 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			other := review.Thread{Path: "other.go", Comments: []review.Comment{
+				{DatabaseID: 2, Author: reviewer, CreatedAt: at.Add(-time.Minute)},
+			}}
+			if !tc.replyAt.IsZero() {
+				other.Comments = append(other.Comments, review.Comment{Author: author, CreatedAt: tc.replyAt})
+			}
+			mr := review.Change{
+				Platform: review.GitLab, Author: author.Login, ReviewDecision: "REVIEW_REQUIRED",
+				Comments: []review.Comment{{DatabaseID: 1, Author: reviewer, CreatedAt: tc.overviewAt}},
+				ReviewThreads: []review.Thread{other, {Path: "retry.go", Comments: []review.Comment{
+					{DatabaseID: 3, Author: reviewer, CreatedAt: at.Add(-time.Minute)},
+					{DatabaseID: 4, Author: reviewer, CreatedAt: tc.inlineAt},
+				}}},
+			}
+			got := ClassifyWithAck(mr, author.Login, nil, at)
+			assertGitLabAckFeedback(t, got, tc.pending, tc.acked)
+			if !got.LastSelfActionAt.Equal(later(at, tc.replyAt)) || got.EffectiveReview != "REVIEW_REQUIRED" {
+				t.Fatalf("last self action = %v, review = %s", got.LastSelfActionAt, got.EffectiveReview)
+			}
+		})
+	}
+}
+
+func assertGitLabAckFeedback(t *testing.T, got TriagedPR, pendingID int64, acked bool) {
+	t.Helper()
+	want := BucketAwaitingReReview
+	if pendingID != 0 {
+		want = BucketActionRequired
+	}
+	if got.Bucket != want || got.AckedLocally != acked {
+		t.Fatalf("got %s with ack=%v (%q), want %s with ack=%v", got.Bucket, got.AckedLocally, got.Reason, want, acked)
+	}
+	pending := got.UnaddressedFeedback
+	if pendingID == 0 && len(pending) != 0 || pendingID != 0 && (len(pending) != 1 || pending[0].ID != pendingID) {
+		t.Fatalf("feedback = %+v, want only ID %d (0 means none)", pending, pendingID)
+	}
+}
+
+func TestClassifyGitLabAuthorAckPreservesBlockers(t *testing.T) {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, decision, mergeable, ci string
+		want                          Bucket
+	}{
+		{"changes requested", "CHANGES_REQUESTED", "MERGEABLE", "SUCCESS", BucketActionRequired},
+		{"merge conflict", "REVIEW_REQUIRED", "CONFLICTING", "SUCCESS", BucketConflicting},
+		{"pipeline failure", "REVIEW_REQUIRED", "MERGEABLE", "FAILURE", BucketCIFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mr := review.Change{
+				Platform: review.GitLab, Author: "alice", ReviewDecision: tc.decision, Mergeable: tc.mergeable, CIState: tc.ci,
+				ReviewThreads: []review.Thread{{Comments: []review.Comment{
+					{Author: &review.Author{Login: "dev"}, CreatedAt: at},
+				}}},
+			}
+			got := ClassifyWithAck(mr, mr.Author, nil, at)
+			if got.Bucket != tc.want || got.AckedLocally || len(got.UnaddressedFeedback) != 0 {
+				t.Fatalf("got %s with ack=%v and feedback %+v, want %s with no pending notes", got.Bucket, got.AckedLocally, got.UnaddressedFeedback, tc.want)
+			}
+		})
+	}
+}
+
+func TestLookupAckInfoByPlatform(t *testing.T) {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, platform, key string
+		found               bool
+	}{
+		{"GitLab normalized MR reference", review.GitLab, "group/team/project!23", true},
+		{"GitLab ignores GitHub reference", review.GitLab, "group/team/project#23", false},
+		{"GitHub normalized PR reference", "", "group/team/project#23", true},
+		{"GitHub original case reference", "", "Group/Team/Project#23", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := review.Change{Platform: tc.platform, Repo: "Group/Team/Project", Number: 23}
+			got := lookupAckInfo(map[string]AckInfo{tc.key: {At: at}}, pr)
+			if got.At.Equal(at) != tc.found {
+				t.Fatalf("lookup %q = %v, want found %v", tc.key, got.At, tc.found)
+			}
+		})
+	}
+}
+
 func TestClassifyGitLabCommitOwnership(t *testing.T) {
 	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
 	mr := review.Change{
