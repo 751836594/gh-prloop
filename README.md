@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml/badge.svg)](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/751836594/gh-prloop)](https://github.com/751836594/gh-prloop/releases/latest)
+[![Platforms](https://img.shields.io/badge/Platforms-GitHub%20PR%20%C2%B7%20GitLab%20MR-f97316)](https://github.com/751836594/gh-prloop#platform-support)
+[![Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20(Go%20stdlib)-10b981)](go.mod)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **English** | [简体中文](README_CN.md)
@@ -9,15 +11,25 @@
 **Follow up on GitHub pull requests and GitLab merge requests from your terminal.**
 
 > `tuicr` handles pre-PR review. `gh-dash` lists your PRs.
-> **`gh-prloop`** filters bot noise, shows which reviews need your attention, and packs feedback and diffs into Markdown. On GitHub, it also helps distinguish flaky CI failures from regressions.
+> **`gh-prloop`** filters bot noise, shows which reviews need your attention across **GitHub & GitLab** (including self-managed instances), and packs feedback and diffs into Markdown for coding agents. On GitHub, it also separates flaky CI failures from real regressions.
 
+- **GitHub PRs & GitLab MRs in one CLI** — triage author & reviewer queues and pack review context for GitHub.com, GitLab.com, and self-managed GitLab (`--platform github|gitlab|auto`).
 - **Zero external dependencies in core CLI** — pure Go standard library, fast single binary.
-- **Safe-by-default (read-only)** — never force-pushes, closes PRs, or posts comments behind your back.
-- **Timeline-aware triage** — distinguishes truly unaddressed human comments from stale `CHANGES_REQUESTED` reviews you already pushed fixes for.
-- **Approval-safe CI alerts** — separates `APPROVED_CI_FAIL` from `CI_FAILED` so you don't accidentally force-push over an approved PR because of a flaky CI job.
-- **Agent-ready prompt packer** — bundle bot-filtered review threads, CI context, and optional diffs for GitHub PRs and GitLab MRs.
+- **Safe-by-default (read-only)** — never force-pushes, closes PRs/MRs, or posts comments behind your back.
+- **Timeline-aware triage** — distinguishes truly unaddressed human comments from stale `CHANGES_REQUESTED` reviews you already pushed fixes for, and tracks GitLab overview vs. discussion replies separately.
+- **Approval-safe CI alerts** — separates `APPROVED_CI_FAIL` from `CI_FAILED` so you don't accidentally force-push over an approved PR/MR because of a flaky CI job.
+- **Agent-ready prompt packer** — bundle bot-filtered review threads, smart `file:line` & blob diff snippets, CI context, and optional diffs for Claude Code, Codex, and other coding agents.
 
 ![Triage GitHub PRs, diagnose CI failures, and pack a GitLab MR for review](docs/demo.svg)
+
+### Platform Support
+
+| Capability | GitHub PRs | GitLab MRs (`gitlab.com` & self-managed) |
+|---|:---:|:---:|
+| `inbox` — Author & reviewer triage, bot filtering, `--format md`, `--json`, `--group-by repo`, `--sort`, `--stale` | ✅ | ✅ |
+| `pack` — Author & reviewer Markdown/JSON bundles, `--diff`, `--file`, `file:line` & blob anchors, `--copy` | ✅ | ✅ |
+| `ci` — Actions & external check root-cause clustering, `--rerun-flakes` | ✅ | Pipeline status & link in `inbox`/`pack` |
+| `ack` / `watch` / `stats` / `doctor` — Local SHA-bound snoozing, desktop alerts, quotas & health check | ✅ | GitHub-only |
 
 ---
 
@@ -38,16 +50,18 @@ brew install 751836594/tap/gh-prloop
 go install github.com/751836594/gh-prloop@latest
 ```
 
-GitHub authentication uses `GH_TOKEN`, `GITHUB_TOKEN`, or automatically falls back to your active `gh auth token` session.
+- **GitHub authentication**: uses `GH_TOKEN`, `GITHUB_TOKEN`, or automatically falls back to your active `gh auth token` session.
+- **GitLab authentication**: uses `GITLAB_TOKEN`, or falls back to your host-specific `glab` login (set `"gitlabHost": "gitlab.example.com"` in `~/.config/gh-prloop/config.json` for self-managed instances).
 
 ---
 
 ## Usage
 
-### 1. Triage your open PR inbox (bot noise filtered)
+### 1. Triage your open PR / MR inbox (GitHub & GitLab)
 ```bash
-gh prloop                    # Show only actionable PRs + approved-with-CI-fail warnings
-gh prloop inbox --role reviewer  # Reviewer/maintainer mode: triage PRs requesting your review
+gh prloop                        # GitHub: show actionable PRs + approved-with-CI-fail warnings
+gh prloop inbox --platform gitlab  # GitLab: triage your open MRs (or set defaultPlatform / --platform auto)
+gh prloop inbox --role reviewer  # Reviewer/maintainer mode: triage PRs/MRs requesting your review
 gh prloop inbox --changes    # Show changes since the previous snapshot (merged, new feedback, conflicts, CI)
 gh prloop inbox --format md  # Export a paste-ready Markdown summary for standups or weekly reports
 gh prloop inbox --changes --format md  # Export an incremental Markdown progress report (merged, feedback, queue)
@@ -133,10 +147,11 @@ gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
 Concurrently fetches failing GitHub Actions job logs — and extracts `CheckRun` output (`title`, `summary`, `annotations` with `file:line`) plus `StatusContext.description` for non-Actions checks (CodeQL, Codecov, CircleCI, Vercel, etc.) — strips timestamps/ANSI noise, classifies whether the failure overlaps with your PR's modified files (`LIKELY_PR_REGRESSION`) or matches transient/external issues (`LIKELY_EXTERNAL_OR_FLAKE`), and clusters shared failure signatures across PRs in batch / `--failed` runs.
 
-### 3. Pack clean follow-up context for your coding agent
+### 3. Pack clean follow-up & review context for your coding agent (GitHub & GitLab)
 ```bash
 gh prloop pack                              # Find the current branch's PR on GitHub by default
-gh prloop pack owner/repo#123               # Print Markdown bundle (comment IDs/links, inline diffHunk & file:line snippets)
+gh prloop pack owner/repo#123               # GitHub PR Markdown bundle (comment IDs/links, inline diffHunk & file:line snippets)
+gh prloop pack 'group/project!123'          # GitLab MR Markdown bundle (discussions, pipeline status & diff snippets)
 gh prloop pack owner/repo#123 --copy        # Copy canonical raw Markdown directly to system clipboard with token estimate
 gh prloop pack owner/repo#123 --json        # Output structured JSON context bundle (including canonical Markdown)
 gh prloop pack owner/repo#123 --diff | claude -p -
@@ -201,7 +216,7 @@ gh prloop doctor --json
 ```
 
 ### 7. Shell completions (`zsh` / `bash` / `fish`) & bilingual `--help`
-Generate zero-dependency tab completion scripts (supporting subcommands, flags, enum values like `--bucket` / `--role` / `--lang` / `--format`, and both `gh prloop` and standalone `gh-prloop`):
+Generate zero-dependency tab completion scripts (supporting subcommands, flags, enum values like `--platform` / `--bucket` / `--role` / `--lang` / `--format`, and both `gh prloop` and standalone `gh-prloop`):
 ```bash
 eval "$(gh prloop completion zsh)"        # Add to ~/.zshrc
 source <(gh prloop completion bash)       # Add to ~/.bashrc (Bash 3.2+ compatible)

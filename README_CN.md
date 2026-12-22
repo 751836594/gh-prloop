@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml/badge.svg)](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/751836594/gh-prloop)](https://github.com/751836594/gh-prloop/releases/latest)
+[![Platforms](https://img.shields.io/badge/Platforms-GitHub%20PR%20%C2%B7%20GitLab%20MR-f97316)](https://github.com/751836594/gh-prloop/blob/main/README_CN.md#%E5%B9%B3%E5%8F%B0%E8%83%BD%E5%8A%9B%E5%AF%B9%E7%85%A7)
+[![Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20(Go%20stdlib)-10b981)](go.mod)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 [English](README.md) | **简体中文**
@@ -9,15 +11,25 @@
 **在终端里跟进 GitHub 的拉取请求（PR）和 GitLab 的合并请求（MR）。**
 
 > `tuicr` 解决推送前（Pre-PR）的本地审查，`gh-dash` 帮你浏览 PR 列表。
-> **`gh-prloop`** 过滤机器人留言，列出需要你处理的评审反馈，并将讨论和代码变更打包成 Markdown。在 GitHub 上，还可以帮你判断 CI 失败是偶发波动还是代码回归。
+> **`gh-prloop`** 横跨 **GitHub 与 GitLab**（含自建实例）过滤机器人噪音、列出真正需要你处理的评审反馈，并将讨论与代码变更打包成 Markdown 喂给 Coding Agent；在 GitHub 上还能自动区分偶发 CI 波动与真实代码回归。
 
+- **双平台统一跟进（GitHub PR + GitLab MR）**：支持作者与审稿人双视角收件箱和评审上下文打包，兼容 GitHub.com、GitLab.com 与企业自建 GitLab（`--platform github|gitlab|auto`）。
 - **核心零外部依赖**：纯 Go 标准库实现，编译极快、单二进制分发。
-- **默认只读安全（Safe-by-Default）**：绝不在后台替你强推分支、关闭 PR 或代发评论。
-- **时间线感知分诊**：自动比对最新提交/回复时间与维护者留言时间，区分“真正待处理”与“你已修复回复、正在等复审的旧 `CHANGES_REQUESTED`”。
-- **防误伤 Approved PR**：单独拆分 `APPROVED_CI_FAIL` 分组，防止因为一个外部 Flake 盲目强推冲掉已有 Approval。
-- **Agent 上下文打包**支持 GitHub PR 和 GitLab MR，可提取评审讨论、CI 信息和可选的 diff，并过滤 Bot 噪音。
+- **默认只读安全（Safe-by-Default）**：绝不在后台替你强推分支、关闭 PR/MR 或代发评论。
+- **时间线感知分诊**：自动比对最新提交/回复时间与维护者留言时间，区分“真正待处理”与“已修复回复、正在等复审的旧 `CHANGES_REQUESTED`”；在 GitLab 上独立追踪 MR 首页反馈与各行内讨论。
+- **防误伤 Approved PR/MR**：单独拆分 `APPROVED_CI_FAIL` 分组，防止因为一个外部 Flake 盲目强推冲掉已有 Approval。
+- **Agent 上下文打包**：支持 GitHub PR 和 GitLab MR，可提取过滤 Bot 噪音后的评审讨论、`file:line` / blob 锚点代码片段、CI 信息和可选 diff，一键喂给 Claude Code / Codex。
 
 ![在终端里查看 GitHub PR 待办、诊断 CI 失败并打包 GitLab MR 评审上下文](docs/demo_zh.svg)
+
+### 平台能力对照
+
+| 能力 | GitHub PR | GitLab MR（`gitlab.com` 及自建实例） |
+|---|:---:|:---:|
+| `inbox` — 作者/审稿人分诊、Bot 过滤、`--format md`、`--json`、`--group-by repo`、`--sort`、`--stale` | ✅ | ✅ |
+| `pack` — 作者/审稿人 Markdown/JSON 打包、`--diff`、`--file`、`file:line` 与 blob 锚点、`--copy` | ✅ | ✅ |
+| `ci` — Actions 与外部检查根因聚类、`--rerun-flakes` | ✅ | 在 `inbox`/`pack` 中展示流水线状态与直达链接 |
+| `ack` / `watch` / `stats` / `doctor` — 本地 SHA 绑定静默、桌面通知、配额与环境自检 | ✅ | 仅支持 GitHub |
 
 ---
 
@@ -38,16 +50,18 @@ brew install 751836594/tap/gh-prloop
 go install github.com/751836594/gh-prloop@latest
 ```
 
-GitHub 认证自动读取 `GH_TOKEN`、`GITHUB_TOKEN`，或直接复用你当前已登录的 `gh auth token` 会话。
+- **GitHub 认证**：自动读取 `GH_TOKEN`、`GITHUB_TOKEN`，或直接复用当前已登录的 `gh auth token` 会话。
+- **GitLab 认证**：优先读取 `GITLAB_TOKEN`，其次复用对应主机已登录的 `glab` 凭据（自建实例在 `~/.config/gh-prloop/config.json` 中设置 `"gitlabHost": "gitlab.example.com"`）。
 
 ---
 
 ## 使用方式
 
-### 1. 智能分诊你的 Open PR 收件箱（自动过滤 Bot 噪音）
+### 1. 智能分诊你的 Open PR / MR 收件箱（支持 GitHub 与 GitLab）
 ```bash
-gh prloop                    # 默认只展示需要关注的 PR（含 APPROVED_CI_FAIL 提醒）
-gh prloop inbox --role reviewer  # 审稿人/维护者视图：分诊请求你 Review 的 Open PR
+gh prloop                        # GitHub：默认只展示需要关注的 PR（含 APPROVED_CI_FAIL 提醒）
+gh prloop inbox --platform gitlab  # GitLab：分诊你的 Open MR（也支持 defaultPlatform / --platform auto）
+gh prloop inbox --role reviewer  # 审稿人/维护者视图：分诊请求你 Review 的 PR/MR
 gh prloop inbox --changes    # 对比上次快照展示增量变化（新合并、新反馈、新冲突、CI 变化）
 gh prloop inbox --format md  # 导出可直接贴进周报/站会的结构化 Markdown 进展摘要
 gh prloop inbox --changes --format md  # 导出包含已合并、新反馈与当前队列的增量 Markdown 周报
@@ -133,10 +147,11 @@ gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
 并发拉取失败的 GitHub Actions 日志，同时针对非 Actions 外部检查（CodeQL、Codecov、CircleCI、Vercel 等）自动提取 `CheckRun` 的 `title` / `summary` / `annotations`（含 `file:line`）及 `StatusContext.description`；去除 ANSI 转义与时间戳后结合 PR 修改文件列表自动归类为 `LIKELY_PR_REGRESSION`（疑似本次 PR 回归）或 `LIKELY_EXTERNAL_OR_FLAKE`（疑似外链 429、测试 worker 崩溃、超时或上游数据过期），并在批量或 `--failed` 模式下按失败签名做根因聚类。
 
-### 3. 一键打包跟进上下文喂给 Coding Agent
+### 3. 一键打包跟进与评审上下文喂给 Coding Agent（GitHub & GitLab）
 ```bash
 gh prloop pack                              # 默认在 GitHub 上查找当前分支对应的 PR
-gh prloop pack owner/repo#123               # 输出精简 Markdown 上下文（含评论 ID/直达链接、行内 diffHunk 与 file:line 片段）
+gh prloop pack owner/repo#123               # GitHub PR 精简 Markdown 上下文（含评论 ID/直达链接、行内 diffHunk 与 file:line 片段）
+gh prloop pack 'group/project!123'          # GitLab MR 精简 Markdown 上下文（含未解决讨论、流水线状态与代码锚点片段）
 gh prloop pack owner/repo#123 --copy        # 一键复制纯净原始 Markdown 到系统剪贴板并提示字节/估算 token
 gh prloop pack owner/repo#123 --json        # 输出结构化 JSON 上下文包（内含原始 Markdown 字段）
 gh prloop pack owner/repo#123 --diff | claude -p -
@@ -201,7 +216,7 @@ gh prloop doctor --json
 ```
 
 ### 7. Shell 自动补全（`zsh` / `bash` / `fish`）与全子命令双语 `--help`
-零依赖生成三端自动补全脚本（一键 Tab 补全子命令、全部参数以及 `--bucket` / `--role` / `--lang` / `--format` 枚举值，同时兼容 `gh prloop` 与独立二进制 `gh-prloop`）：
+零依赖生成三端自动补全脚本（一键 Tab 补全子命令、全部参数以及 `--platform` / `--bucket` / `--role` / `--lang` / `--format` 枚举值，同时兼容 `gh prloop` 与独立二进制 `gh-prloop`）：
 ```bash
 eval "$(gh prloop completion zsh)"        # 加入 ~/.zshrc 永久生效
 source <(gh prloop completion bash)       # 加入 ~/.bashrc（兼容 macOS Bash 3.2+）
@@ -215,7 +230,7 @@ gh prloop ci --help --lang zh
 gh prloop help pack --lang zh
 ```
 
-运行 `gh prloop <command> --help` 可查看完整参数（`--lang`、`--role`、`--group-by`、`--sort`、`--stale`、`--exclude-repo`、`--format`、`--raw`、`--copy`、`--no-color`、`--verbose`、`--changes`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--anchors=false`、`--file`、`--max-diff-lines`、`--rerun-flakes`、`--all-flakes`、`--dry-run`、`--note`、`--until`、`--yes`、`--force`、`--interval`、`--count`、`--notify` 等）。
+运行 `gh prloop <command> --help` 可查看完整参数（`--lang`、`--platform`、`--role`、`--group-by`、`--sort`、`--stale`、`--exclude-repo`、`--format`、`--raw`、`--copy`、`--no-color`、`--verbose`、`--changes`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--anchors=false`、`--file`、`--max-diff-lines`、`--rerun-flakes`、`--all-flakes`、`--dry-run`、`--note`、`--until`、`--yes`、`--force`、`--interval`、`--count`、`--notify` 等）。
 
 ### 界面语言切换（`en` / `zh` / `auto`）
 支持在英文（默认）与简体中文终端界面之间切换，优先级：`--lang` > 环境变量 `GH_PRLOOP_LANG` > `config.json` 中的 `"lang"` > 默认 `en`：
