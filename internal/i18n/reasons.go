@@ -72,7 +72,7 @@ func (b Bundle) formatZHAuthorReason(item triage.TriagedPR) string {
 		}
 		return "已获审批，随时可合并"
 	case triage.BucketAwaitingReReview:
-		if b.GitLab {
+		if b.GitLab && !item.AckedLocally {
 			return "等待进一步评审"
 		}
 		return formatZHAwaitingReason(item)
@@ -243,9 +243,12 @@ func (b Bundle) FormatDeltaHeadline(ch triage.PRDelta) string {
 		return fmt.Sprintf("removed from open queue (was %s)", ch.PrevBucket)
 	case triage.DeltaNewPR:
 		if b.IsZH() {
+			if b.GitLab {
+				return fmt.Sprintf("新增 MR（%s）", b.BucketShortLabel(ch.CurrBucket))
+			}
 			return fmt.Sprintf("新建 PR（%s）", b.BucketShortLabel(ch.CurrBucket))
 		}
-		return fmt.Sprintf("new open PR (%s)", ch.CurrBucket)
+		return fmt.Sprintf("new open %s (%s)", b.inboxChangeAbbr(), ch.CurrBucket)
 	case triage.DeltaBucketChanged, triage.DeltaNewFeedback:
 		if ch.PrevBucket != "" && ch.CurrBucket != "" && ch.PrevBucket != ch.CurrBucket {
 			if b.IsZH() {

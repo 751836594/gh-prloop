@@ -77,8 +77,8 @@ func TestComputeDeltaTransitionsAndPriority(t *testing.T) {
 		},
 	}
 
-	disappeared := DisappearedSnapshots(prevMap, currTriaged)
-	if len(disappeared) != 2 || disappeared[0].Number != 1 || disappeared[1].Number != 2 {
+	disappeared := DisappearedKeys(prevMap, BuildSnapshotMap(currTriaged))
+	if len(disappeared) != 2 || disappeared[0] != "org/a#1" || disappeared[1] != "org/a#2" {
 		t.Fatalf("unexpected disappeared snapshots: %+v", disappeared)
 	}
 

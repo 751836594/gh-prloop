@@ -212,8 +212,10 @@ func TestBilingualMessagesAndFormatters(t *testing.T) {
 
 func TestSubcommandHelpSpecs(t *testing.T) {
 	wantByCommand := map[string][]string{
-		"inbox": {"--platform <github|gitlab|auto>", "gh prloop --platform gitlab", "inbox --platform gitlab --role reviewer", "inbox --platform github --changes"},
+		"inbox": {"--platform <github|gitlab|auto>", "gh prloop --platform gitlab", "inbox --platform gitlab --role reviewer", "inbox --platform github --changes", "inbox --platform gitlab --changes", "--no-acks"},
 		"pack":  {"--platform <github|gitlab|auto>", "pack --platform gitlab", "pack --role reviewer 'group/subgroup/project!123'"},
+		"ack":   {"--platform <github|gitlab|auto>", "ack --platform gitlab 'group/subgroup/project!123'", "--ci", "--all-flakes"},
+		"watch": {"--platform <github|gitlab|auto>", "watch --platform gitlab --repo group/subgroup/project"},
 	}
 	for _, b := range []Bundle{For(LangEN), For(LangZH)} {
 		if b.HelpHint("inbox") == "" {
@@ -232,6 +234,18 @@ func TestSubcommandHelpSpecs(t *testing.T) {
 		}
 		if _, ok := b.SubcommandHelp("nonexistent"); ok {
 			t.Error("expected SubcommandHelp(nonexistent) to return false")
+		}
+		cacheOptIn, githubOnly := "GitLab caching requires an explicit --cache value", "GitHub only"
+		if b.IsZH() {
+			cacheOptIn, githubOnly = "GitLab 须显式传入 --cache 和时长", "仅 GitHub"
+		}
+		inbox, _ := b.SubcommandHelp("inbox")
+		if !strings.Contains(inbox, cacheOptIn) {
+			t.Errorf("%s inbox help missing %q", b.Lang, cacheOptIn)
+		}
+		ack, _ := b.SubcommandHelp("ack")
+		if strings.Count(ack, githubOnly) != 2 {
+			t.Errorf("%s ack help should mark both --ci and --all-flakes as GitHub only", b.Lang)
 		}
 	}
 }
@@ -256,11 +270,75 @@ func TestGitLabInboxCopy(t *testing.T) {
 		{"empty filtered", zh.InboxEmptyMessageForRole(reviewer, 3, true), "没有符合当前筛选条件的 MR。"},
 		{"empty actionable", en.InboxEmptyMessageForRole(author, 3, false), "Inbox zero! No MRs require immediate action."},
 		{"hidden footer", en.InboxHiddenFooter(2, 0), "2 open MRs hidden · rerun with `--platform gitlab --all` to view all"},
+		{"acked hidden footer", en.InboxHiddenFooter(2, 1), "2 open MRs hidden (including 1 locally acknowledged) · rerun with `--platform gitlab --all` or `--platform gitlab --no-acks`"},
 		{"show all tip", zh.InboxEmptyTip(3, 0, false, false), "重新运行时使用 `--platform gitlab --all` 查看全部 MR。"},
+		{"ignore ack tip", zh.InboxEmptyTip(3, 2, false, false), "2 个 MR 已在本地确认静默 · 加 `--platform gitlab --no-acks` 查看原始状态"},
 		{"no tip with all", zh.InboxEmptyTip(3, 0, true, false), ""},
 		{"GitHub default title", gh.InboxMarkdownTitle(reviewer, "PR_user"), "PR Review Queue (@PR_user)"},
 		{"GitHub default count", gh.OpenPRsCount(1), "1 open PR"},
 		{"GitHub default tip", gh.InboxEmptyTip(3, 0, false, false), "Tip: run `gh prloop inbox --all` to view approved and waiting PRs."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.got != tc.want {
+				t.Errorf("got %q, want %q", tc.got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGitLabChangesCopy(t *testing.T) {
+	en := Bundle{Lang: LangEN, GitLab: true}
+	zh := Bundle{Lang: LangZH, GitLab: true}
+	gh := For(LangEN)
+	reviewer := triage.RoleReviewer
+	baseline, rerun := en.ChangesBaselineSaved(1)
+	newHeading, _ := zh.DeltaHeading(triage.DeltaNewPR)
+	removedHeading, _ := en.DeltaHeading(triage.DeltaRemoved)
+	newMR := triage.PRDelta{Kind: triage.DeltaNewPR, CurrBucket: triage.BucketWaitingReview}
+	for _, tc := range []struct{ name, got, want string }{
+		{"reviewer title", zh.ChangesTitle(reviewer), "gh-prloop changes · GitLab · 审稿视图"},
+		{"baseline", baseline, "Saved baseline snapshot (1 open MR)."},
+		{"baseline tip", rerun, "Run `gh prloop inbox --platform gitlab --changes` again with the same filters to see what changed."},
+		{"metadata", en.ChangesMeta("PR_user", 2, 1, "5m", "cached 1m ago"), "@PR_user · 2→1 open MRs · vs 5m ago · cached 1m ago"},
+		{"Markdown title", zh.ChangesMarkdownTitle(reviewer, "PR_user"), "待评审 GitLab MR 增量摘要（@PR_user）"},
+		{"new short label", en.DeltaShortLabel(triage.DeltaNewPR), "NEW MR"},
+		{"new heading", newHeading, "新增 MR"},
+		{"new headline", en.FormatDeltaHeadline(newMR), "new open MR (WAITING_REVIEW)"},
+		{"new headline zh", zh.FormatDeltaHeadline(newMR), "新增 MR（待评审）"},
+		{"removed heading", removedHeading, "REMOVED FROM OPEN QUEUE"},
+		{"removed short label", en.DeltaShortLabel(triage.DeltaRemoved), "REMOVED"},
+		{"removed short label zh", zh.DeltaShortLabel(triage.DeltaRemoved), "移出队列"},
+		{"closed short label", en.DeltaShortLabel(triage.DeltaClosed), "CLOSED"},
+		{"closed short label zh", zh.DeltaShortLabel(triage.DeltaClosed), "已关闭"},
+		{"GitHub removed short label", gh.DeltaShortLabel(triage.DeltaRemoved), "CLOSED"},
+		{"GitHub new headline", gh.FormatDeltaHeadline(newMR), "new open PR (WAITING_REVIEW)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.got != tc.want {
+				t.Errorf("got %q, want %q", tc.got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGitLabWatchAndAckCopy(t *testing.T) {
+	en := Bundle{Lang: LangEN, GitLab: true}
+	zh := Bundle{Lang: LangZH, GitLab: true}
+	gh := For(LangEN)
+	reviewer := triage.RoleReviewer
+	acked := triage.TriagedPR{Bucket: triage.BucketAwaitingReReview, AckedLocally: true, LastHumanBy: "PR_user"}
+	for _, tc := range []struct{ name, got, want string }{
+		{"watch title", en.WatchTitle(reviewer), "gh-prloop watch · GitLab (reviewer)"},
+		{"watch baseline", en.WatchBaselineWaiting(1), "Saved baseline snapshot (1 open MR). Watching for changes..."},
+		{"watch quiet", zh.WatchQuietStart(2), "暂无变化（2 个 Open MR），开始静默守望..."},
+		{"watch notification", zh.WatchNotifyTitle(), "gh-prloop MR 动态提醒"},
+		{"ack empty", en.AckEmpty(), "No locally acknowledged MRs."},
+		{"ack list header", zh.AckListHeader(2), "2 个本地已确认 MR"},
+		{"ack list subtitle", en.AckListSubtitle(), "Locally silenced MRs · resurface on new activity or expiry"},
+		{"ack saved", en.AckSavedWithMeta("group/PR-tools!12", "now", "", "PR release"), "Acknowledged group/PR-tools!12 locally (at now, will resurface on new activity, note: \"PR release\")."},
+		{"acked reason", zh.FormatTriageReason(acked), "已在 @PR_user 之后本地确认，等待新动态"},
+		{"GitHub watch baseline", gh.WatchBaselineWaiting(1), "Saved baseline snapshot (1 open PRs); watching quietly for changes..."},
+		{"GitHub ack empty", gh.AckEmpty(), "No locally acknowledged PRs."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.got != tc.want {

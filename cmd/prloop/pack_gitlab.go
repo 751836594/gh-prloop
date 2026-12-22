@@ -12,8 +12,12 @@ import (
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
-type gitlabPackReader interface {
+type gitlabBranchFinder interface {
 	FindOpenMRByBranch(ctx context.Context, targetProject, sourceProject, branch string) (gitlab.MRRef, error)
+}
+
+type gitlabPackReader interface {
+	gitlabBranchFinder
 	GetMergeRequest(context.Context, gitlab.MRRef) (string, review.Change, error)
 	FetchMRDiff(context.Context, gitlab.MRRef) ([]gitlab.Diff, error)
 }
@@ -110,7 +114,7 @@ func gitLabSourceBranch(ctx context.Context, projects map[string]string) (source
 	return source, branch, nil
 }
 
-func currentMR(ctx context.Context, svc gitlabPackReader, source, upstream, branch string) (gitlab.MRRef, error) {
+func currentMR(ctx context.Context, svc gitlabBranchFinder, source, upstream, branch string) (gitlab.MRRef, error) {
 	targets := []string{source}
 	if upstream != "" && !strings.EqualFold(upstream, source) {
 		targets = append(targets, upstream)

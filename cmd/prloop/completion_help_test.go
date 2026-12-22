@@ -221,7 +221,11 @@ printf '%s\n' "${COMPREPLY[@]}"
 		{[]string{"gh-prloop", "pack", "--platform", ""}, "github gitlab auto"},
 		{[]string{"gh", "prloop", "pack", "--platform", "gitl"}, "gitlab"},
 		{[]string{"gh", "prloop", "pack", "--platform", "=", "gitl"}, "gitlab"},
+		{[]string{"gh-prloop", "ack", "--platform", "="}, "github gitlab auto"},
+		{[]string{"gh", "prloop", "watch", "--platform", "=", "aut"}, "auto"},
+		{[]string{"gh-prloop", "watch", "--platform=gitl"}, "--platform=gitlab"},
 		{[]string{"gh", "prloop", "ci", "--platform", "gitl"}, ""},
+		{[]string{"gh", "prloop", "ci", "--platform", "="}, ""},
 	} {
 		args := append([]string{"--noprofile", "--norc", "-c", script, "bash"}, tc.args...)
 		cmd := exec.CommandContext(context.Background(), path, args...)
@@ -245,7 +249,7 @@ CURRENT=6
 _gh_prloop
 `
 	dir := t.TempDir()
-	for _, command := range []string{"inbox", "pack"} {
+	for _, command := range []string{"inbox", "pack", "ack", "watch"} {
 		cmd := exec.CommandContext(context.Background(), path, "-f", "-c", script, "zsh", command)
 		cmd.Env = []string{"PATH=" + dir}
 		out, err := cmd.CombinedOutput()
@@ -266,10 +270,10 @@ func TestFishPlatformCompletion(t *testing.T) {
 	dir := t.TempDir()
 	script := "set -g fish_complete_path \"$argv[1]\"\n" + generateFishCompletion()
 	script += `
-complete -C 'gh prloop inbox --platform gitl'
-complete -C 'gh-prloop inbox --platform=aut'
-complete -C 'gh prloop pack --platform gitl'
-complete -C 'gh-prloop pack --platform=aut'
+for subcmd in inbox pack ack watch
+    complete -C "gh prloop $subcmd --platform gitl"
+    complete -C "gh-prloop $subcmd --platform=aut"
+end
 `
 	cmd := exec.CommandContext(context.Background(), path, "--no-config", "--private", "-c", script, dir)
 	cmd.Env = []string{"PATH=" + dir}
@@ -279,7 +283,7 @@ complete -C 'gh-prloop pack --platform=aut'
 		value, _, _ := strings.Cut(line, "\t")
 		choices = append(choices, value)
 	}
-	if err != nil || strings.Join(choices, " ") != "gitlab --platform=auto gitlab --platform=auto" {
+	if err != nil || strings.Join(choices, " ") != strings.TrimSpace(strings.Repeat("gitlab --platform=auto ", 4)) {
 		t.Fatalf("fish platform completion got %q (err=%v)", out, err)
 	}
 }

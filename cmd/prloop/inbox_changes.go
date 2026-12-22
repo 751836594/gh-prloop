@@ -9,8 +9,10 @@ import (
 
 	"github.com/751836594/gh-prloop/internal/config"
 	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/gitlab"
 	"github.com/751836594/gh-prloop/internal/i18n"
 	"github.com/751836594/gh-prloop/internal/render"
+	"github.com/751836594/gh-prloop/internal/review"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
@@ -19,81 +21,53 @@ const (
 	maxConcurrentProbes  = 4
 )
 
-func (a *app) runInboxChanges(
-	ctx context.Context,
-	role triage.Role,
-	repoFilter string,
-	limit int,
-	fetched inboxFetchResult,
-	triaged []triage.TriagedPR,
-	bucketFilter map[triage.Bucket]struct{},
-	format inboxFormat,
-	noColor bool,
-	tr i18n.Bundle,
-) int {
-	dir, err := a.resolveConfigDir()
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return 1
-	}
-
-	delta := a.computeAndSaveDelta(ctx, dir, role, repoFilter, limit, fetched.viewer, triaged, bucketFilter)
-	switch format {
+func (a *app) outputInboxChanges(opts inboxOptions, fetched inboxFetchResult, tr i18n.Bundle) int {
+	switch opts.format {
 	case inboxFormatJSON:
-		return a.writeJSON(delta)
+		return a.writeJSON(fetched.delta)
 	case inboxFormatMarkdown:
-		a.renderInboxDeltaMarkdown(role, fetched.viewer, delta, triaged, fetched.fromCache, fetched.cacheAge, a.style(noColor), tr)
-		return 0
+		a.renderInboxDeltaMarkdown(opts.role, fetched.viewer, fetched.delta, fetched.triaged, fetched.fromCache, fetched.cacheAge, a.style(opts.noColor), tr)
 	default:
-		a.renderInboxDelta(tr.ChangesTitle(role), fetched.viewer, delta, fetched.fromCache, fetched.cacheAge, render.NewStyleFor(a.stdout, noColor), tr)
-		return 0
+		a.renderInboxDelta(tr.ChangesTitle(opts.role), fetched.viewer, fetched.delta, fetched.fromCache, fetched.cacheAge, render.NewStyleFor(a.stdout, opts.noColor), tr)
 	}
+	return 0
 }
 
-func (a *app) computeAndSaveDelta(
-	ctx context.Context,
-	dir string,
-	role triage.Role,
-	repoFilter string,
-	limit int,
-	viewer string,
-	triaged []triage.TriagedPR,
-	bucketFilter map[triage.Bucket]struct{},
-) triage.InboxDelta {
-	scopeKey := config.InboxCacheKeyForRole(string(role), repoFilter, limit)
-	prevSnap, found, err := config.LoadInboxSnapshot(dir, scopeKey)
+func (a *app) loadSnapshot(q inboxQuery) config.InboxSnapshot {
+	prev, _, err := config.LoadInboxSnapshot(q.snapshotDir, q.scopeKey)
 	if err != nil {
 		a.errf("warning: could not load previous snapshot (creating fresh baseline): %v\n", err)
-		found = false
 	}
+	return prev
+}
 
+func (a *app) computeAndSaveDelta(ctx context.Context, q inboxQuery, prev config.InboxSnapshot, fetched inboxFetchResult) triage.InboxDelta {
 	now := a.now().UTC()
-	currMap := triage.BuildSnapshotMap(triaged)
-	nextSnap := config.InboxSnapshot{Viewer: viewer, SavedAt: now, PRs: currMap}
-
+	next := config.InboxSnapshot{Viewer: fetched.viewer, SavedAt: now, PRs: triage.BuildSnapshotMap(fetched.triaged)}
+	if q.gitlab != nil && !fetched.fetchedAt.IsZero() {
+		next.SavedAt = fetched.fetchedAt
+	}
 	var delta triage.InboxDelta
-	if !found {
-		delta = triage.InboxDelta{
-			Baseline:    true,
-			CurrentAt:   now,
-			CurrentOpen: len(triaged),
-			Changes:     []triage.PRDelta{},
-		}
+	if prev.SavedAt.IsZero() {
+		delta = triage.InboxDelta{Baseline: true, CurrentAt: now, CurrentOpen: len(fetched.triaged)}
 	} else {
 		var states map[string]string
-		if limit == 0 {
-			states = a.probeDisappearedPRStates(ctx, triage.DisappearedSnapshots(prevSnap.PRs, triaged))
+		if q.limit == 0 {
+			keys := triage.DisappearedKeys(prev.PRs, next.PRs)
+			states = a.probeDisappearedPRStates(ctx, q.gitlab, keys, prev.PRs)
 		}
-		delta = triage.ComputeDelta(prevSnap.PRs, triaged, states, prevSnap.SavedAt, now)
-		if len(bucketFilter) > 0 {
-			delta.Changes = filterDeltasByBuckets(delta.Changes, bucketFilter)
-		}
-		if delta.Changes == nil {
-			delta.Changes = []triage.PRDelta{}
+		delta = triage.ComputeDelta(prev.PRs, fetched.triaged, states, prev.SavedAt, now)
+		if len(q.bucketFilter) > 0 {
+			delta.Changes = filterDeltasByBuckets(delta.Changes, q.bucketFilter)
 		}
 	}
-
-	if err := config.SaveInboxSnapshot(dir, scopeKey, nextSnap); err != nil {
+	if q.gitlab != nil {
+		delta.Platform = review.GitLab
+	}
+	if delta.Changes == nil {
+		delta.Changes = []triage.PRDelta{}
+	}
+	if err := config.SaveInboxSnapshot(q.snapshotDir, q.scopeKey, next); err != nil {
 		a.errf("warning: could not save inbox snapshot: %v\n", err)
 	}
 	return delta
@@ -106,32 +80,37 @@ func (a *app) resolveConfigDir() (string, error) {
 	return a.configDir()
 }
 
-func (a *app) probeDisappearedPRStates(ctx context.Context, disappeared []triage.PRSnapshot) map[string]string {
-	if len(disappeared) == 0 {
+func (a *app) probeDisappearedPRStates(ctx context.Context, gl gitlabInboxReader, keys []string, prev map[string]triage.PRSnapshot) map[string]string {
+	if len(keys) == 0 {
 		return nil
 	}
-	svc, err := a.service(ctx)
-	if err != nil {
-		return nil
-	}
-	targets := disappeared
-	if len(targets) > maxDisappearedProbes {
-		targets = targets[:maxDisappearedProbes]
-	}
-
-	states := make(map[string]string, len(targets))
-	var (
-		mu sync.Mutex
-		wg sync.WaitGroup
-	)
-	sem := make(chan struct{}, maxConcurrentProbes)
-	for _, snap := range targets {
-		owner, repo, ok := strings.Cut(snap.Repo, "/")
-		if !ok || owner == "" || repo == "" {
-			continue
+	var lookup func(triage.PRSnapshot) (string, error)
+	if gl != nil {
+		lookup = func(s triage.PRSnapshot) (string, error) {
+			return gl.MergeRequestState(ctx, gitlab.MRRef{Project: s.Repo, IID: s.Number})
 		}
+	} else {
+		svc, err := a.service(ctx)
+		if err != nil {
+			return nil
+		}
+		lookup = func(s triage.PRSnapshot) (string, error) {
+			owner, repo, ok := strings.Cut(s.Repo, "/")
+			if !ok || owner == "" || repo == "" {
+				return "", nil
+			}
+			_, pr, err := svc.GetPullRequest(ctx, github.PRRef{Owner: owner, Repo: repo, Number: s.Number})
+			return pr.State, err
+		}
+	}
+	keys = keys[:min(len(keys), maxDisappearedProbes)]
+	states := make(map[string]string, len(keys))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, maxConcurrentProbes)
+	for _, key := range keys {
 		wg.Add(1)
-		go func(s triage.PRSnapshot, ref github.PRRef) {
+		go func() {
 			defer wg.Done()
 			select {
 			case sem <- struct{}{}:
@@ -139,17 +118,25 @@ func (a *app) probeDisappearedPRStates(ctx context.Context, disappeared []triage
 			case <-ctx.Done():
 				return
 			}
-			_, pr, err := svc.GetPullRequest(ctx, ref)
-			if err != nil || pr.State == "" {
+			state, err := lookup(prev[key])
+			if err != nil || state == "" {
 				return
 			}
 			mu.Lock()
-			states[triage.SnapshotKey(s.Repo, s.Number)] = pr.State
+			states[key] = state
 			mu.Unlock()
-		}(snap, github.PRRef{Owner: owner, Repo: repo, Number: snap.Number})
+		}()
 	}
 	wg.Wait()
 	return states
+}
+
+func deltaRef(ch triage.PRDelta, tr i18n.Bundle) string {
+	ref := review.Change{Repo: ch.Repo, Number: ch.Number}
+	if tr.GitLab {
+		ref.Platform = review.GitLab
+	}
+	return ref.Ref()
 }
 
 func filterDeltasByBuckets(changes []triage.PRDelta, allowed map[triage.Bucket]struct{}) []triage.PRDelta {
@@ -162,6 +149,18 @@ func filterDeltasByBuckets(changes []triage.PRDelta, allowed map[triage.Bucket]s
 		}
 	}
 	return out
+}
+
+func groupDeltas(changes []triage.PRDelta, tr i18n.Bundle) (grouped map[triage.DeltaKind][]triage.PRDelta, closed int) {
+	grouped = make(map[triage.DeltaKind][]triage.PRDelta)
+	for _, ch := range changes {
+		grouped[ch.Kind] = append(grouped[ch.Kind], ch)
+	}
+	closed = len(grouped[triage.DeltaClosed])
+	if !tr.GitLab {
+		closed += len(grouped[triage.DeltaRemoved])
+	}
+	return grouped, closed
 }
 
 func (a *app) renderInboxDelta(title, viewer string, delta triage.InboxDelta, fromCache bool, cacheAge time.Duration, st render.Style, tr i18n.Bundle) {
@@ -180,11 +179,7 @@ func (a *app) renderInboxDelta(title, viewer string, delta triage.InboxDelta, fr
 		return
 	}
 
-	grouped := map[triage.DeltaKind][]triage.PRDelta{}
-	for _, ch := range delta.Changes {
-		grouped[ch.Kind] = append(grouped[ch.Kind], ch)
-	}
-	closedTotal := len(grouped[triage.DeltaClosed]) + len(grouped[triage.DeltaRemoved])
+	grouped, closedTotal := groupDeltas(delta.Changes, tr)
 	since := tr.FormatDuration(delta.CurrentAt.Sub(delta.PreviousAt))
 	meta := tr.ChangesMeta(viewer, delta.PreviousOpen, delta.CurrentOpen, since, cacheNote)
 
@@ -195,6 +190,9 @@ func (a *app) renderInboxDelta(title, viewer string, delta triage.InboxDelta, fr
 		{Label: tr.DeltaShortLabel(triage.DeltaCIChanged), Count: len(grouped[triage.DeltaCIChanged]), Color: st.Cyan},
 		{Label: tr.DeltaShortLabel(triage.DeltaNewPR), Count: len(grouped[triage.DeltaNewPR]), Color: st.Cyan},
 		{Label: tr.DeltaShortLabel(triage.DeltaClosed), Count: closedTotal, Color: st.Dim},
+	}
+	if n := len(grouped[triage.DeltaRemoved]); tr.GitLab && n > 0 {
+		metrics = append(metrics, render.Metric{Label: tr.DeltaShortLabel(triage.DeltaRemoved), Count: n, Color: st.Dim})
 	}
 	strip := render.FormatMetricStrip(st, metrics)
 	ruleWidth := render.CardWidth(title, meta, []string{strip})
@@ -236,7 +234,7 @@ func (a *app) renderInboxDelta(title, viewer string, delta triage.InboxDelta, fr
 
 func (a *app) renderDeltaItem(ch triage.PRDelta, st render.Style, tr i18n.Bundle) {
 	glyph, headlineColor := deltaDirectionStyle(st, ch)
-	ref := fmt.Sprintf("%s#%d", ch.Repo, ch.Number)
+	ref := deltaRef(ch, tr)
 	headline := tr.FormatDeltaHeadline(ch)
 	a.outf("  %s %s  %s\n", glyph, st.Bold(ref), headlineColor(headline))
 	if ch.Title != "" {

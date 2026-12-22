@@ -69,8 +69,8 @@ func TestGitLabPackMatchesInbox(t *testing.T) {
 	}
 	s := &fakeGitLabPack{mr: mr, diffs: []gitlab.Diff{{OldPath: "old name.go", NewPath: "new name.go", RenamedFile: true, Patch: "@@ -8 +1 @@\n-old value\n+replacement\n"}}}
 	h := gitLabPackHarness(s)
-	h.app.gitlabInbox = func(context.Context, string, bool, *triage.BotFilter) (inboxReader, error) {
-		return &fakeService{viewer: "me", openPRs: []review.Change{mr}}, nil
+	h.app.gitlabInbox = func(context.Context, string, bool, *triage.BotFilter) (gitlabInboxReader, error) {
+		return &fakeGitLabInbox{fakeService: &fakeService{viewer: "me", openPRs: []review.Change{mr}}, id: 1}, nil
 	}
 	var inbox []triage.TriagedPR
 	var pack packJSONBundle
