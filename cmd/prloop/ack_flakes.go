@@ -65,7 +65,7 @@ func (a *app) runAckAllFlakes(ctx context.Context, dir string, cfg config.Config
 		a.errf("error: %v\n", err)
 		return 1
 	}
-	results := diagnosePRs(ctx, svc, refs, botFilter)
+	results := diagnosePRs(ctx, svc, refs, botFilter, false)
 	return a.finishAckAllFlakes(dir, results, opts, style, tr)
 }
 

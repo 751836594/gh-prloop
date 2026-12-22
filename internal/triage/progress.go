@@ -75,7 +75,7 @@ type ProgressEvent struct {
 	URL       string    `json:"url,omitempty"`
 	Path      string    `json:"path,omitempty"`
 	Line      *int      `json:"line,omitempty"`
-	DiffSide  string    `json:"diffSide,omitempty"` // Set only by LatestFeedback.
+	DiffSide  string    `json:"diffSide,omitempty"`
 	Resolved  *bool     `json:"resolved,omitempty"`
 	Outdated  *bool     `json:"outdated,omitempty"`
 	Excerpt   string    `json:"excerpt,omitempty"`
@@ -196,6 +196,12 @@ func (t *TriagedPR) LatestFeedback() *ProgressEvent {
 	if f.Kind == "" {
 		return nil
 	}
+	e := f.ProgressEvent()
+	return &e
+}
+
+// ProgressEvent keeps the same evidence in a pack and the inbox's latest excerpt.
+func (f HumanEvent) ProgressEvent() ProgressEvent {
 	e := ProgressEvent{Kind: f.Kind, At: f.Time, Author: f.Author, URL: f.URL, Path: f.Path, Excerpt: f.Body}
 	switch f.Kind {
 	case "review:COMMENTED":
@@ -209,7 +215,7 @@ func (t *TriagedPR) LatestFeedback() *ProgressEvent {
 		}
 	}
 	e.trimExcerpt()
-	return &e
+	return e
 }
 
 // The timeline has a separate slot for formal reviews. The inbox has just one excerpt.

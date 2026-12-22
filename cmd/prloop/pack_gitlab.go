@@ -54,32 +54,53 @@ func (a *app) packGitLab(ctx context.Context, f packFlags, projects map[string]s
 	if f.needsDiff(&item) || (mr.FileStats == nil && mr.ChangedFiles == nil) {
 		f.loadMRDiff(ctx, svc, ref, &item)
 	}
-	if f.includeCI && (mr.CIState == "FAILURE" || mr.CIState == "UNKNOWN") {
-		res := diagnoseGitLabMR(ctx, svc, item, true, triage.AckInfo{}, nil)
-		if res.CIState != "" && res.CIState != mr.CIState {
-			item.PR.CIState = res.CIState
-			item = f.classifyForPack(item.PR, viewer)
-		}
-		if res.Error != "" {
-			f.opts.Warnings = append(f.opts.Warnings, "GitLab CI: "+res.Error)
-		}
-		f.opts.Diagnoses = res.Diagnoses
-		for _, d := range res.Diagnoses {
-			item.FailingChecks = append(item.FailingChecks, d.CheckName)
-		}
+	f.loadMRDiagnoses(ctx, svc, viewer, &item)
+	return a.emitPackOutput(ctx, ref.String(), viewer, item, f)
+}
+
+func (f *packFlags) loadMRDiagnoses(ctx context.Context, svc gitlabCIReader, viewer string, item *triage.TriagedPR) {
+	if !f.includeCI || (item.PR.CIState != "FAILURE" && item.PR.CIState != "UNKNOWN") {
+		return
 	}
-	return a.emitPackOutput(ctx, ref.String(), item, f)
+	res := diagnoseGitLabMR(ctx, svc, *item, true, triage.AckInfo{}, nil)
+	if res.updateGitLabCI(item, f.compact) {
+		*item = f.classifyForPack(item.PR, viewer)
+	}
+	if res.Error != "" {
+		warning := "GitLab CI: " + res.Error
+		if f.compact {
+			warning = ciDiagnosisIncomplete
+		}
+		f.opts.Warnings = append(f.opts.Warnings, warning)
+	}
+	f.opts.Diagnoses = res.Diagnoses
 }
 
 func (f *packFlags) loadMRDiff(ctx context.Context, svc gitlabPackReader, ref gitlab.MRRef, item *triage.TriagedPR) {
+	missingFiles := item.PR.ChangedFiles == nil && item.PR.FileStats == nil
 	diffs, err := svc.FetchMRDiff(ctx, ref)
 	if err != nil {
-		f.opts.Warnings = []string{fmt.Sprintf("Could not fetch the GitLab diff: %v", err)}
+		if !f.compact {
+			f.opts.Warnings = []string{fmt.Sprintf("Could not fetch the GitLab diff: %v", err)}
+			return
+		}
+		if missingFiles {
+			f.opts.Warnings = append(f.opts.Warnings, "changed_files_unavailable")
+		}
+		if f.opts.IncludeDiff {
+			f.opts.Warnings = append(f.opts.Warnings, "diff_unavailable")
+		}
 		return
 	}
 	// Some instances return null for diffStats. Reuse this response for the file list.
-	if item.PR.ChangedFiles == nil && item.PR.FileStats == nil {
+	if missingFiles {
 		item.PR.ChangedFiles = gitlab.DiffPaths(diffs)
+		if f.compact {
+			f.opts.Warnings = append(f.opts.Warnings, "changed_files_from_diff")
+		}
+	}
+	if f.compact && !f.opts.IncludeDiff {
+		return
 	}
 	for _, d := range diffs {
 		if !d.GeneratedFile {
@@ -92,7 +113,11 @@ func (f *packFlags) loadMRDiff(ctx context.Context, svc gitlabPackReader, ref gi
 	}
 	f.opts.DiffText, f.opts.FileWarnings = gitlab.UnifiedDiff(diffs)
 	if total := len(item.PR.ChangedFiles); len(diffs) < total {
-		f.opts.Warnings = append(f.opts.Warnings, fmt.Sprintf("GitLab returned diffs for %d of %d changed files", len(diffs), total))
+		warning := fmt.Sprintf("GitLab returned diffs for %d of %d changed files", len(diffs), total)
+		if f.compact {
+			warning = "diff_files_missing"
+		}
+		f.opts.Warnings = append(f.opts.Warnings, warning)
 	}
 }
 

@@ -66,28 +66,36 @@ func (a *app) runCIFailed(ctx context.Context, cfg config.Config, opts ciOptions
 		prs = filterNonDrafts(prs)
 	}
 	botFilter := triage.NewBotFilter(false, cfg.IgnoreBots)
-	triaged := triage.TriageAll(prs, fetched.viewer, botFilter)
-	refs := failingPRRefs(triaged, buckets)
-	if len(refs) == 0 {
+	fetched.triaged = triage.TriageAll(prs, fetched.viewer, botFilter)
+	refs := failingPRRefs(fetched.triaged, buckets)
+	if len(refs) == 0 && !opts.compact {
 		return a.renderCIFailedEmpty(opts, tr)
 	}
 
-	svc, err := a.service(ctx)
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return 1
-	}
-
-	results := diagnosePRs(ctx, svc, refs, botFilter)
-	groups := buildCIGroups(results)
 	var (
+		results   []ciPRResult
 		reruns    []ciRerunResult
 		untouched int
 	)
-	if opts.rerunFlakes {
-		reruns, untouched = executeFlakeReruns(ctx, svc, results, opts.dryRun)
+	if len(refs) > 0 {
+		svc, err := a.service(ctx)
+		if err != nil {
+			a.errf("error: %v\n", err)
+			return 1
+		}
+		results = diagnosePRs(ctx, svc, refs, botFilter, opts.compact)
+		if opts.rerunFlakes {
+			reruns, untouched = executeFlakeReruns(ctx, svc, results, opts.dryRun)
+		}
 	}
-	return a.renderCIFailedOutput(results, groups, reruns, untouched, opts, tr)
+	if opts.compact {
+		scope := summarizeScope(inboxOptions{
+			role: triage.RoleAuthor, bucketFilter: buckets, noAcks: true,
+			repoFilter: opts.repoFilter, limit: opts.limit, noDrafts: cfg.ExcludeDrafts, customBots: len(botFilter.ExtraBots) > 0,
+		}, fetched, false)
+		return a.writeCompactCI(newSummarySource(platformGitHub, "", fetched.viewer), scope, results, opts.warnings...)
+	}
+	return a.renderCIFailedOutput(results, buildCIGroups(results), reruns, untouched, opts, tr)
 }
 
 func (a *app) renderCIFailedEmpty(opts ciOptions, tr i18n.Bundle) int {

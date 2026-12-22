@@ -338,7 +338,7 @@ func TestGetPullRequest(t *testing.T) {
 							"author": {"login": "pr-author"},
 							"mergeable": "MERGEABLE",
 							"repository": {"nameWithOwner": "o/r", "stargazerCount": 5},
-							"files": {"nodes": [{"path": "a.go", "additions": 12, "deletions": 4}, {"path": "b.go", "additions": 7, "deletions": 0}]},
+							"files": {"totalCount": 123, "nodes": [{"path": "a.go", "additions": 12, "deletions": 4}, {"path": "b.go", "additions": 7, "deletions": 0}]},
 							"commits": {"nodes": [{"commit": {
 								"oid": "abc123",
 								"committedDate": "2026-12-20T10:00:00Z",
@@ -397,7 +397,9 @@ func TestGetPullRequest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetPullRequest error: %v", err)
 		}
-		if viewer != "viewer-user" || pr.Author != "pr-author" || len(pr.ChangedFiles) != 2 || len(pr.FileStats) != 2 || pr.FileStats[0].Additions != 12 || pr.FileStats[0].Deletions != 4 {
+		firstFile := ChangedFile{Path: "a.go", Additions: 12, Deletions: 4}
+		if viewer != "viewer-user" || pr.Author != "pr-author" || pr.ChangedFilesTotal != 123 ||
+			len(pr.ChangedFiles) != 2 || len(pr.FileStats) != 2 || pr.FileStats[0] != firstFile {
 			t.Fatalf("viewer=%q pr=%+v", viewer, pr)
 		}
 		if len(pr.ReviewThreads) != 1 || !strings.Contains(pr.ReviewThreads[0].Comments[0].DiffHunk, "@@ -8,2 +8,3 @@") {

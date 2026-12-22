@@ -283,6 +283,27 @@ func TestInboxCompactUnavailableState(t *testing.T) {
 	h.checkCompactWarning(t, "config_unavailable", "could not load config.json", "--platform=github", "--no-acks")
 }
 
+func TestCompactContextConfigFallback(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h, _ := compactGitHubPackHarness(compactPackFixture(platformGitHub))
+	h.app.configDir = func() (string, error) { return dir, nil }
+	for _, cmd := range []string{"pack", "ci"} {
+		h.stdout.Reset()
+		h.stderr.Reset()
+		args := []string{cmd, "example/project#42", "--json", "--compact"}
+		if code := h.app.run(context.Background(), args); code != 0 {
+			t.Fatalf("%s: exit %d, %s", cmd, code, h.stderr)
+		}
+		var result struct{ Warnings []string }
+		if err := json.Unmarshal(h.stdout.Bytes(), &result); err != nil || !slices.Equal(result.Warnings, []string{"config_unavailable"}) {
+			t.Errorf("%s: warnings %v, err %v", cmd, result.Warnings, err)
+		}
+	}
+}
+
 func inboxQueue135() []review.Change {
 	prs := make([]review.Change, 135)
 	for i := range prs {

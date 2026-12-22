@@ -183,13 +183,24 @@ GitLab 的 `inbox --changes` 和 `watch` 增量 JSON 顶层包含 `"platform": "
 gh prloop ci                                # 自动推断当前 Git 分支对应的 PR
 gh prloop ci owner/repo#123
 gh prloop ci owner/repo#123 owner/repo#456  # 一次并发诊断多个 PR 的失败任务
-gh prloop ci --failed --summary             # 自动扫描所有红灯 PR 并按失败根因聚类汇总
+gh prloop ci --failed --summary             # 按根因汇总你发起的红灯 PR
 gh prloop ci --failed --rerun-flakes --dry-run  # 预览可重跑的偶发失败 Actions Job（只读不写入）
 gh prloop ci owner/repo#123 --rerun-flakes  # 显式授权仅重跑 LIKELY_EXTERNAL_OR_FLAKE 的 Actions Job
 gh prloop ci --failed --bucket APPROVED_CI_FAIL --json
 gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
 并发拉取失败的 GitHub Actions 日志，同时针对非 Actions 外部检查（CodeQL、Codecov、CircleCI、Vercel 等）自动提取 `CheckRun` 的 `title` / `summary` / `annotations`（含 `file:line`）及 `StatusContext.description`；去除 ANSI 转义与时间戳后结合 PR 修改文件列表自动归类为 `LIKELY_PR_REGRESSION`（疑似本次 PR 回归）或 `LIKELY_EXTERNAL_OR_FLAKE`（疑似外链 429、测试 worker 崩溃、超时或上游数据过期），并在批量或 `--failed` 模式下按失败签名做根因聚类。
+
+#### CI 精简 JSON
+
+```bash
+gh prloop ci owner/repo#123 owner/repo#456 --json --compact
+gh prloop ci --failed --summary --json --compact
+```
+
+用 `--json --compact` 获取评审进展、失败诊断和根因分组 `groups`。支持当前分支、显式指定一个或多个引用，以及 `--failed` 扫描。`--failed` 只扫描你发起且处于 `CI_FAILED` 或 `APPROVED_CI_FAIL` 分组的开放条目。要查看任何其他分组中的条目，直接传入引用。加上 `--summary` 时，精简 JSON 同时包含 `items` 和 `groups`。`--compact` 不能与 `--rerun-flakes` 同用。
+
+在 GitHub 和 GitLab 上，`ci` 与 `pack` 的 `--compact` 都要求使用 `--json`，并返回单行 JSON 对象。`schemaVersion` 为 `1`，顶层字段还包括 `platform`、`host`、`viewer`、`checkedScope`、`items` 和 `warnings`。每条诊断最多附 3 行日志。批量 CI 查询以退出码 1 结束时，先检查 `warnings` 和各条目的 `error`，再使用已返回的结果。
 
 #### 诊断 GitLab 流水线
 
@@ -226,9 +237,20 @@ gh prloop pack owner/repo#123 --raw                          # 在交互式终�
 ```
 在交互式终端（TTY）直接运行时，`pack` 与 `inbox --format md` 会自动以终端友好样式美化标题、彩色 diff 边框与状态徽章；一旦通过管道（`| claude -p -`、`| pbcopy`）或重定向文件，以及传入 `--raw` / `--no-color` / `NO_COLOR=1`，会自动回退为 100% 原始纯 Markdown。
 
-读取 `pack --json` 时先看 `state`。`MERGED` 和 `CLOSED` 优先于为兼容保留的 `bucket`。开放的 PR 或 MR 用 `bucket` 判断待办，用 `pr.reviewDecision` 查看整体评审决定。
+读取完整的 `pack --json` 输出时先看 `state`。`MERGED` 和 `CLOSED` 优先于为兼容保留的 `bucket`。开放的 PR 或 MR 用 `bucket` 判断待办，用 `pr.reviewDecision` 查看整体评审决定。
 
 整体评审决定为 `CHANGES_REQUESTED` 时，修改要求仍然有效。`Author comment after request` 的时间只说明作者在这之后留过言。有没有针对性回复、问题是否解决、评审是否批准，要看讨论内容和当前评审结果。GitHub 未提供整体评审决定时，单个评审人要求修改的记录属于评审反馈，是否阻塞合并还要查看 PR 的合并条件。
+
+#### 打包精简 JSON
+
+```bash
+gh prloop pack owner/repo#123 --json --compact
+gh prloop pack 'group/project!123' --role reviewer --json --compact --file internal/server.go
+```
+
+精简 `pack` 为作者和评审人提供状态、CI 诊断、最多 12 个变更文件路径和最近 8 条反馈摘录（每条最多 240 个字符）。查看 `feedback[].unaddressed` 可判断哪些评论仍需关注。
+
+需要 diff 时加上 `--diff` 或 `--file`，用 `--max-diff-lines` 限制行数。需要原始 PR 或 MR 数据、原始 Markdown 或自动提取的锚点片段时，使用普通 `--json`。`--compact` 不能与 `--anchors=true` 同用。用 `--ci=false` 可跳过失败诊断，用 `--copy` 可将精简 JSON 复制到剪贴板。
 
 #### 打包 GitLab MR
 
@@ -243,11 +265,11 @@ gh prloop pack --platform gitlab
 
 要查找当前分支对应的开放 MR，省略引用并传入 `--platform gitlab`，也可以将 `defaultPlatform` 设为 `gitlab`。设为 `auto` 时会根据 Git 远程仓库的拉取地址选择平台。支持 `origin` 指向 fork、`upstream` 指向目标项目的工作流。若同一分支匹配到多个 MR，请传入完整的 MR 引用或链接。
 
-`--role reviewer` 默认附带 MR 描述、已有评论、未解决讨论中的双方对话和过滤后的 diff。JSON 中的 `unaddressedFeedback` 只列出等待你回复的反馈。如果 GitLab 显示有人要求修改但没有具体留言，请打开 MR 查看详情。用 `--diff=false` 省略完整 diff，用 `--file` 查看自动生成的文件。
+完整的 `--role reviewer` 包默认附带 MR 描述、已有评论、未解决讨论中的双方对话和过滤后的 diff。单独使用 `--json` 时，`unaddressedFeedback` 只列出等待你回复的反馈。如果 GitLab 显示有人要求修改但没有具体留言，请打开 MR 查看详情。用 `--diff=false` 省略完整 diff，用 `--file` 查看自动生成的文件。
 
 Pack 根据 Markdown 链接的目标地址定位代码，支持相对链接和引用式链接。只有链接指向源项目的当前源分支，或指向源项目、目标项目中与 MR 最新提交完全匹配的 SHA 时，才会附上代码片段。同一条讨论中，相同位置的代码片段只展示一次。
 
-GitLab 的 CI 部分默认附带可用的流水线状态和链接，流水线失败时还会附带诊断。用 `--ci=false` 跳过 CI 详情。如果 GitLab 省略了部分 diff，Markdown 最多列出 5 个受影响的文件，并汇总其余数量。GitLab 的 JSON 输出保留完整的 `warnings` 列表和 `pr` 字段，并带有 `"platform": "gitlab"`。
+GitLab 的 CI 部分默认附带可用的流水线状态和链接，流水线失败时还会附带诊断。用 `--ci=false` 跳过 CI 详情。如果 GitLab 省略了部分 diff，Markdown 最多列出 5 个受影响的文件，并汇总其余数量。GitLab 的普通 `--json` 输出包含完整的 `warnings` 列表和 `pr` 字段，并带有 `"platform": "gitlab"`。
 
 ### 4. 本地标记已读与已知 CI 波动静默
 ```bash

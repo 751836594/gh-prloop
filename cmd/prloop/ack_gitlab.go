@@ -65,7 +65,7 @@ func (a *app) runGitLabAck(ctx context.Context, root string, cfg config.Config, 
 			dir:          dir, gitlab: svc, filter: filter,
 		}
 		buckets, _ := parseFailingBucketFilter("")
-		results, code := a.scanGitLabCI(ctx, q, buckets, ackDir, tr)
+		results, _, code := a.scanGitLabCI(ctx, q, buckets, ackDir, tr)
 		if code != 0 {
 			return code
 		}

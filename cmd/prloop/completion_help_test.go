@@ -205,7 +205,7 @@ func TestCompletionScriptsPassShellSyntaxCheck(t *testing.T) {
 	}
 }
 
-func TestBashPlatformCompletion(t *testing.T) {
+func TestBashFlagCompletion(t *testing.T) {
 	path, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("bash not installed")
@@ -236,6 +236,8 @@ printf '%s\n' "${COMPREPLY[@]}"
 		{[]string{"gh", "prloop", "doctor", "--platform=aut"}, "--platform=auto"},
 		{[]string{"gh-prloop", "init", "--platform", "=", "gitl"}, "gitlab"},
 		{[]string{"gh", "prloop", "completion", "--platform", "="}, ""},
+		{[]string{"gh-prloop", "pack", "--json", "--com"}, "--compact"},
+		{[]string{"gh", "prloop", "ci", "--json", "--com"}, "--compact"},
 	} {
 		args := append([]string{"--noprofile", "--norc", "-c", script, "bash"}, tc.args...)
 		cmd := exec.CommandContext(context.Background(), path, args...)
@@ -247,7 +249,7 @@ printf '%s\n' "${COMPREPLY[@]}"
 	}
 }
 
-func TestZshPlatformCompletion(t *testing.T) {
+func TestZshFlagCompletion(t *testing.T) {
 	path, err := exec.LookPath("zsh")
 	if err != nil {
 		t.Skip("zsh not installed")
@@ -269,10 +271,13 @@ _gh_prloop
 		if !strings.HasPrefix(string(out), command+" 3\n") {
 			t.Errorf("zsh completion did not pass the %s words to _arguments:\n%s", command, out)
 		}
+		if (command == "pack" || command == "ci") && !strings.Contains(string(out), "\n--compact[") {
+			t.Errorf("zsh completion for %s did not pass --compact to _arguments:\n%s", command, out)
+		}
 	}
 }
 
-func TestFishPlatformCompletion(t *testing.T) {
+func TestFishFlagCompletion(t *testing.T) {
 	path, err := exec.LookPath("fish")
 	if err != nil {
 		t.Skip("fish not installed")
@@ -292,6 +297,10 @@ for subcmd in inbox status ci pack ack watch stats doctor init
     complete -C "gh prloop $subcmd --platform gitl"
     complete -C "gh-prloop $subcmd --platform=aut"
 end
+for subcmd in pack ci
+    complete -C "gh prloop $subcmd --json --com"
+    complete -C "gh-prloop $subcmd --json --com"
+end
 `
 	cmd := exec.CommandContext(context.Background(), path, "--no-config", "--private", "-c", script, dir)
 	cmd.Env = []string{"PATH=" + dir}
@@ -301,7 +310,8 @@ end
 		value, _, _ := strings.Cut(line, "\t")
 		choices = append(choices, value)
 	}
-	if err != nil || strings.Join(choices, " ") != "existing-command "+strings.TrimSpace(strings.Repeat("gitlab --platform=auto ", 9)) {
-		t.Fatalf("fish platform completion got %q (err=%v)", out, err)
+	want := "existing-command " + strings.Repeat("gitlab --platform=auto ", 9) + "--compact --compact --compact --compact"
+	if err != nil || strings.Join(choices, " ") != want {
+		t.Fatalf("fish flag completion got %q, want %q (err=%v)", out, want, err)
 	}
 }

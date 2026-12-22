@@ -39,16 +39,23 @@ func (a *app) runGitLabCI(ctx context.Context, cfg config.Config, opts ciOptions
 		viewer, mr, err := svc.GetMergeRequest(ctx, refs[i])
 		if err != nil {
 			results[i] = gitlabCIError(refs[i].String(), err)
+			results[i].viewer = viewer
 			return
 		}
-		item := triage.Classify(mr, viewer, filter)
+		item := classifyAuthor(mr, viewer, filter, opts.compact)
 		results[i] = diagnoseGitLabMR(ctx, svc, item, len(refs) == 1, triage.AckInfo{}, func() ([]string, error) {
 			if mr.FileStats != nil || mr.ChangedFiles != nil {
 				return mr.ChangedFiles, nil
 			}
 			return gitlabDiffFiles(ctx, svc, refs[i])
 		})
+		if opts.compact {
+			results[i].setGitLabCompactItem(viewer, item, filter)
+		}
 	})
+	if opts.compact {
+		return a.writeCompactCI(newSummarySource(review.GitLab, cfg.GitLabHost, ""), ciChangeScope(results), results)
+	}
 	if len(results) == 1 && !opts.summaryOnly {
 		return a.renderSingleCIResult(results[0], nil, 0, opts, tr)
 	}
@@ -63,14 +70,18 @@ func (a *app) runGitLabCIFailed(ctx context.Context, cfg config.Config, opts ciO
 	}
 	q, code := a.buildInboxQuery(ctx, cfg, inboxOptions{
 		platform: review.GitLab, role: triage.RoleAuthor, repoFilter: opts.repoFilter, limit: opts.limit,
-		cacheTTL: opts.cacheTTL, noAcks: true,
+		cacheTTL: opts.cacheTTL, noAcks: true, compact: opts.compact, bucketFilter: buckets,
 	})
 	if code != 0 {
 		return code
 	}
-	results, code := a.scanGitLabCI(ctx, q, buckets, "", tr)
+	results, fetched, code := a.scanGitLabCI(ctx, q, buckets, "", tr)
 	if code != 0 {
 		return code
+	}
+	if opts.compact {
+		scope := summarizeScope(q.inboxOptions, fetched, false)
+		return a.writeCompactCI(newSummarySource(review.GitLab, q.gitlabHost, fetched.viewer), scope, results)
 	}
 	if len(results) == 0 {
 		return a.renderCIFailedEmpty(opts, tr)
@@ -78,10 +89,10 @@ func (a *app) runGitLabCIFailed(ctx context.Context, cfg config.Config, opts ciO
 	return a.renderCIFailedOutput(results, buildCIGroups(results), nil, 0, opts, tr)
 }
 
-func (a *app) scanGitLabCI(ctx context.Context, q inboxQuery, buckets map[triage.Bucket]struct{}, ciDir string, tr i18n.Bundle) (results []ciPRResult, exitCode int) {
+func (a *app) scanGitLabCI(ctx context.Context, q inboxQuery, buckets map[triage.Bucket]struct{}, ciDir string, tr i18n.Bundle) (results []ciPRResult, fetched inboxFetchResult, exitCode int) {
 	fetched, code := a.fetchInbox(ctx, q, time.Time{}, tr)
 	if code != 0 {
-		return nil, code
+		return nil, fetched, code
 	}
 	var feedback, snoozed map[string]triage.AckInfo
 	if ciDir != "" {
@@ -92,8 +103,8 @@ func (a *app) scanGitLabCI(ctx context.Context, q inboxQuery, buckets map[triage
 		snoozed = activeAckInfoMap(ci, now)
 	}
 	prs := a.applyInboxPRFilters(fetched.prs, q.inboxOptions)
-	items := triage.TriageAllForRoleWithAckInfo(q.role, prs, fetched.viewer, q.filter, feedback)
-	mrs := filterTriagedByBuckets(items, buckets)
+	fetched.triaged = triage.TriageAllForRoleWithAckInfo(q.role, prs, fetched.viewer, q.filter, feedback)
+	mrs := filterTriagedByBuckets(fetched.triaged, buckets)
 	results = make([]ciPRResult, len(mrs))
 	forEachCI(len(mrs), maxConcurrentPRDiagnoses, func(i int) {
 		mr := mrs[i].PR
@@ -105,8 +116,11 @@ func (a *app) scanGitLabCI(ctx context.Context, q inboxQuery, buckets map[triage
 			}
 			return gitlabDiffFiles(ctx, q.gitlab, ref)
 		})
+		if q.compact {
+			results[i].setGitLabCompactItem(fetched.viewer, mrs[i], q.filter)
+		}
 	})
-	return slices.DeleteFunc(results, func(r ciPRResult) bool { return r.Error == "" && r.CIState != "FAILURE" }), 0
+	return slices.DeleteFunc(results, func(r ciPRResult) bool { return r.Error == "" && r.CIState != "FAILURE" }), fetched, 0
 }
 
 func gitlabDiffFiles(ctx context.Context, svc gitlabCIReader, ref gitlab.MRRef) ([]string, error) {
@@ -179,6 +193,33 @@ func diagnoseGitLabMR(ctx context.Context, svc gitlabCIReader, item triage.Triag
 	result.Files = len(mr.ChangedFiles)
 	result.Diagnoses, result.Error = diagnoseGitLabJobs(ctx, svc, p, checks, mr.ChangedFiles, single)
 	return result
+}
+
+func (r *ciPRResult) setGitLabCompactItem(viewer string, item triage.TriagedPR, filter *triage.BotFilter) {
+	if r.updateGitLabCI(&item, true) {
+		item = triage.Classify(item.PR, item.PR.Author, filter)
+	}
+	r.setCompactItem(viewer, &item)
+}
+
+// A retried pipeline can supersede the MR's checks on the same commit.
+// Return true if the new pipeline state calls for reclassifying the change.
+func (r *ciPRResult) updateGitLabCI(item *triage.TriagedPR, compact bool) bool {
+	if r.CIState != "" && r.CIState != item.PR.CIState {
+		item.PR.CIState = r.CIState
+		if compact {
+			item.PR.Checks, item.PR.ChecksTruncated = nil, false
+		}
+		return true
+	}
+	if compact && len(r.Diagnoses) > 0 {
+		item.PR.ChecksTruncated = false
+		item.FailingChecks = make([]string, 0, len(r.Diagnoses))
+	}
+	for _, job := range r.Diagnoses {
+		item.FailingChecks = append(item.FailingChecks, job.CheckName)
+	}
+	return false
 }
 
 func diagnoseGitLabJobs(ctx context.Context, svc gitlabCIReader, p gitlab.Pipeline, checks []review.Check, files []string, single bool) (jobs []triage.JobDiagnosis, message string) {

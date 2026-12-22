@@ -31,7 +31,7 @@ type inboxSummary struct {
 	summarySource
 	CheckedScope inboxScope            `json:"checkedScope"`
 	BucketCounts map[triage.Bucket]int `json:"bucketCounts"`
-	Items        []inboxItem           `json:"items"`
+	Items        []changeSummary       `json:"items"`
 	Limitations  []string              `json:"limitations"`
 	Warnings     []string              `json:"warnings"`
 }
@@ -55,15 +55,17 @@ type inboxScope struct {
 	FromCache       bool            `json:"fromCache,omitempty"`
 }
 
-type inboxItem struct {
+type changeSummary struct {
 	Ref                string                `json:"ref"`
 	Title              string                `json:"title"`
 	URL                string                `json:"url"`
 	State              string                `json:"state"`
 	Author             string                `json:"author,omitempty"`
+	HeadSHA            string                `json:"headSha,omitempty"`
+	Mergeable          string                `json:"mergeable,omitempty"`
 	IsDraft            bool                  `json:"isDraft,omitempty"`
 	UpdatedAt          *time.Time            `json:"updatedAt,omitempty"`
-	Bucket             triage.Bucket         `json:"bucket"`
+	Bucket             triage.Bucket         `json:"bucket,omitempty"`
 	ReviewDecision     string                `json:"reviewDecision"`
 	EffectiveReview    string                `json:"effectiveReview,omitempty"`
 	ChangesRequestedAt *time.Time            `json:"changesRequestedAt,omitempty"`
@@ -77,7 +79,7 @@ type inboxItem struct {
 	NextAction         string                `json:"nextAction"`
 }
 
-func summarizeInbox(opts inboxOptions, fetched inboxFetchResult, showAll bool) inboxSummary {
+func summarizeScope(opts inboxOptions, fetched inboxFetchResult, showAll bool) inboxScope {
 	hasRepoExclusions := slices.ContainsFunc(opts.excludeRepos, func(repo string) bool {
 		return strings.TrimSpace(repo) != ""
 	})
@@ -91,29 +93,38 @@ func summarizeInbox(opts inboxOptions, fetched inboxFetchResult, showAll bool) i
 	if opts.staleAfter > 0 {
 		scope.Stale = opts.staleAfter.String()
 	}
+	if opts.role == triage.RoleReviewer {
+		scope.Source = "review_requested"
+	}
+	return scope
+}
+
+func summarizeInbox(opts inboxOptions, fetched inboxFetchResult, showAll bool) inboxSummary {
+	scope := summarizeScope(opts, fetched, showAll)
 	res := inboxSummary{
 		summarySource: newSummarySource(opts.platform, opts.gitlabHost, fetched.viewer),
 		BucketCounts:  make(map[triage.Bucket]int, len(allBucketsOrdered)),
-		Items:         []inboxItem{},
+		Items:         []changeSummary{},
 		Limitations:   []string{"recent_history"},
 		Warnings:      append([]string{}, fetched.warnings...),
 	}
 	if opts.role == triage.RoleReviewer {
-		scope.Source = "review_requested"
 		res.Limitations = append(res.Limitations, "historical_reviews_not_included")
 	}
 	for _, b := range allBucketsOrdered {
 		res.BucketCounts[b] = 0
 	}
 	if showAll && len(opts.bucketFilter) == 0 {
-		res.Items = make([]inboxItem, 0, len(fetched.triaged))
+		res.Items = make([]changeSummary, 0, len(fetched.triaged))
 	}
 	// Count the whole filtered queue, but only project visible items.
 	for i := range fetched.triaged {
 		t := &fetched.triaged[i]
 		res.BucketCounts[t.Bucket]++
 		if slices.Contains(scope.Buckets, t.Bucket) {
-			res.Items = append(res.Items, summarizeChange(t, opts.role))
+			item := summarizeChange(t, opts.role)
+			item.LatestFeedback = t.LatestFeedback()
+			res.Items = append(res.Items, item)
 		}
 	}
 	scope.Returned = len(res.Items)
@@ -121,12 +132,11 @@ func summarizeInbox(opts inboxOptions, fetched inboxFetchResult, showAll bool) i
 	return res
 }
 
-func summarizeChange(t *triage.TriagedPR, role triage.Role) inboxItem {
+func summarizeChange(t *triage.TriagedPR, role triage.Role) changeSummary {
 	pr := &t.PR
-	item := inboxItem{
+	item := changeSummary{
 		Ref: pr.Ref(), Title: pr.Title, URL: pr.URL, State: pr.State, IsDraft: pr.IsDraft,
-		Bucket: t.Bucket, ReviewDecision: pr.ReviewDecision,
-		FeedbackCount: len(t.UnaddressedFeedback), LatestFeedback: t.LatestFeedback(),
+		Bucket: t.Bucket, ReviewDecision: pr.ReviewDecision, FeedbackCount: len(t.UnaddressedFeedback),
 		CIState: pr.CIState, FailingChecks: t.FailingChecks, NextAction: t.InboxAction(role),
 		AckedLocally: t.AckedLocally, CIAckedLocally: t.CISnoozed(),
 	}
@@ -146,4 +156,44 @@ func summarizeChange(t *triage.TriagedPR, role triage.Role) inboxItem {
 		item.AuthorCommentAt = &t.AuthorCommentAt
 	}
 	return item
+}
+
+// Compact author views follow the change's author even when the viewer is
+// a reviewer. Keep the original viewer perspective for legacy output.
+func classifyAuthor(pr review.Change, viewer string, filter *triage.BotFilter, compact bool) triage.TriagedPR {
+	if compact {
+		viewer = pr.Author
+	}
+	return triage.Classify(pr, viewer, filter)
+}
+
+// Pack and CI can also inspect closed changes, where the open-inbox bucket
+// and pending feedback no longer describe work to do.
+func summarizeContext(t *triage.TriagedPR, role triage.Role) changeSummary {
+	item := summarizeChange(t, role)
+	item.Author, item.HeadSHA, item.Mergeable = t.PR.Author, t.PR.HeadSHA, t.PR.Mergeable
+	if state := t.PR.TerminalState(); state != "" {
+		item.State, item.Bucket = state, ""
+		item.FeedbackCount = 0
+		item.ChangesRequestedAt, item.AuthorCommentAt = nil, nil
+	}
+	return item
+}
+
+func compactDiagnoses(jobs []triage.JobDiagnosis) []triage.JobDiagnosis {
+	out := make([]triage.JobDiagnosis, len(jobs))
+	for i, job := range jobs {
+		out[i] = job.Compact()
+	}
+	return out
+}
+
+func appendCoverageWarnings(warnings []string, pr *review.Change) []string {
+	if pr.HistoryTruncated {
+		warnings = append(warnings, "history_incomplete")
+	}
+	if pr.ChecksTruncated {
+		warnings = append(warnings, "checks_incomplete")
+	}
+	return warnings
 }

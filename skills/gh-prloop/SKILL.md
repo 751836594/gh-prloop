@@ -119,11 +119,22 @@ A GitLab reference or an HTTPS MR URL on `gitlabHost` or a configured alias sele
 
 Read the reviewer Markdown for the MR description, comments, both sides of open discussions, and filtered diff. Use `unaddressedFeedback` for pending responses only. For a change request with no note, check the MR before editing. Pack resolves relative and reference links by destination. It includes a snippet once per discussion for the source branch in its own project or the exact head commit in the source or target project. Use `--file` to inspect a generated file or `--diff=false` to skip the full diff.
 
-The GitLab CI section includes pipeline status and a link when available and diagnoses failed pipelines by default. Use `--ci=false` to omit CI details. If Markdown summarizes omitted diffs, use `--json` for the full `warnings` list. GitLab JSON includes `"platform": "gitlab"` and a `pr` field.
+The GitLab CI section includes pipeline status and a link when available and diagnoses failed pipelines by default. Use `--ci=false` to omit CI details. If Markdown summarizes omitted diffs, use plain `--json` for the full `warnings` list. That format includes `"platform": "gitlab"` and a `pr` field.
 
 ### Step B — Act by Triage Bucket
 
-Check `state` before using `bucket` in `pack --json`. If `state` is `MERGED` or `CLOSED`, report that state and treat comments as context. Apply the bucket instructions to open items and check the overall review decision (`pr.reviewDecision` in JSON).
+```bash
+gh prloop pack owner/repo#123 --json --compact
+gh prloop ci --failed --summary --json --compact
+```
+
+Both commands require `--json` with `--compact`. On GitHub and GitLab, they return a single-line JSON object with `schemaVersion` set to `1`. Read `platform`, `host`, `viewer`, `checkedScope`, `items`, and `warnings`.
+
+Compact `pack` includes status, CI diagnoses, up to 12 paths, and the latest eight feedback excerpts (up to 240 characters each). Check `feedback[].unaddressed` before treating discussion as pending work. Add `--diff` or `--file` for a diff and cap it with `--max-diff-lines`. Use plain `--json` for Markdown, raw PR or MR data, or automatic anchor snippets. `--anchors=true` is incompatible with `--compact`. Use `--ci=false` to skip diagnoses or `--copy` to copy the JSON.
+
+Compact `ci` includes review progress, diagnoses, and root-cause `groups` even with `--summary`. Each diagnosis includes up to three log lines. If a batch exits with code 1, inspect `warnings` and each item's `error`. `--failed` scans your open changes in `CI_FAILED` and `APPROVED_CI_FAIL`. Pass a reference to check other buckets. `--rerun-flakes` is incompatible with `--compact`.
+
+Check `state` before using `bucket` in `pack` JSON. If `state` is `MERGED` or `CLOSED`, report that state and treat comments as context. Apply the bucket instructions to open items and check the overall review decision (`pr.reviewDecision` in plain `--json`).
 
 The `Author comment after request` timestamp establishes timing only. Check the discussion and current review for a reply, resolution, or approval. If GitHub omits the overall decision, report individual change requests as review feedback and check the PR's merge requirements.
 
@@ -156,7 +167,7 @@ The `Author comment after request` timestamp establishes timing only. Check the 
      ```bash
      gh prloop ci owner/repo#123
      gh prloop ci owner/repo#123 owner/repo#456  # Diagnose multiple failing PRs concurrently
-     gh prloop ci --failed --summary             # Auto-scan all failing PRs grouped by root cause
+     gh prloop ci --failed --summary             # Group your failing PRs by root cause
      gh prloop ci --failed --rerun-flakes --dry-run  # Preview flaky Actions jobs eligible for re-run (read-only)
      # Or inside the PR branch checkout:
      gh prloop ci

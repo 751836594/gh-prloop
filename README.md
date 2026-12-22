@@ -183,13 +183,24 @@ GitLab change JSON from `inbox --changes` or `watch` has a top-level `"platform"
 gh prloop ci                                # Auto-detect current git branch's PR
 gh prloop ci owner/repo#123
 gh prloop ci owner/repo#123 owner/repo#456  # Diagnose multiple PRs concurrently
-gh prloop ci --failed --summary             # Auto-scan all failing PRs grouped by root cause
+gh prloop ci --failed --summary             # Group your failing PRs by root cause
 gh prloop ci --failed --rerun-flakes --dry-run  # Preview flaky Actions jobs eligible for re-run (read-only)
 gh prloop ci owner/repo#123 --rerun-flakes  # Explicitly re-run LIKELY_EXTERNAL_OR_FLAKE Actions jobs
 gh prloop ci --failed --bucket APPROVED_CI_FAIL --json
 gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
 Concurrently fetches failing GitHub Actions job logs — and extracts `CheckRun` output (`title`, `summary`, `annotations` with `file:line`) plus `StatusContext.description` for non-Actions checks (CodeQL, Codecov, CircleCI, Vercel, etc.) — strips timestamps/ANSI noise, classifies whether the failure overlaps with your PR's modified files (`LIKELY_PR_REGRESSION`) or matches transient/external issues (`LIKELY_EXTERNAL_OR_FLAKE`), and clusters shared failure signatures across PRs in batch / `--failed` runs.
+
+#### Compact CI JSON
+
+```bash
+gh prloop ci owner/repo#123 owner/repo#456 --json --compact
+gh prloop ci --failed --summary --json --compact
+```
+
+Use `--json --compact` to get review progress, failure diagnoses, and root-cause `groups` for the current branch, one or more explicit references, or a `--failed` scan. `--failed` scans your open changes in `CI_FAILED` and `APPROVED_CI_FAIL`. Pass a reference directly to check a change in any bucket. With `--summary`, compact JSON includes both `items` and `groups`. `--rerun-flakes` is incompatible with `--compact`.
+
+On GitHub and GitLab, compact `ci` and `pack` require `--json` and return a single-line JSON object. `schemaVersion` is `1`, and the top-level fields include `platform`, `host`, `viewer`, `checkedScope`, `items`, and `warnings`. Each diagnosis includes up to three log lines. If a CI batch exits with code 1, check `warnings` and each item's `error` before using partial results.
 
 #### Diagnose GitLab pipelines
 
@@ -226,9 +237,20 @@ gh prloop pack owner/repo#123 --raw                          # Force raw Markdow
 ```
 In an interactive terminal, `pack` (and `inbox --format md`) automatically renders styled headings, framed color diffs, and badges for human reading while keeping piped/redirected output (`| claude -p -`, `| pbcopy`) 100% pure canonical Markdown (pass `--raw` or `--no-color` to force raw output in a TTY).
 
-In `pack --json`, check `state` first. `MERGED` and `CLOSED` take precedence over `bucket`, which is kept for compatibility. For open items, use `bucket` to triage and `pr.reviewDecision` to check the overall review decision.
+With plain `pack --json`, check `state` first. `MERGED` and `CLOSED` take precedence over `bucket`, which is kept for compatibility. For open items, use `bucket` to triage and `pr.reviewDecision` to check the overall review decision.
 
 An overall `CHANGES_REQUESTED` means the request is still active. The `Author comment after request` timestamp establishes timing only. Read the discussion and the current review to check for a reply, resolution, or approval. If GitHub omits the overall decision, individual change requests are review feedback. Check the PR's merge requirements to determine whether they block merging.
+
+#### Compact pack JSON
+
+```bash
+gh prloop pack owner/repo#123 --json --compact
+gh prloop pack 'group/project!123' --role reviewer --json --compact --file internal/server.go
+```
+
+Compact `pack` gives authors and reviewers status, CI diagnoses, up to 12 changed file paths, and the latest eight feedback excerpts (up to 240 characters each). Check `feedback[].unaddressed` to see which comments still need attention.
+
+Add `--diff` or `--file` to include a diff and use `--max-diff-lines` to cap it. Use plain `--json` for the raw PR or MR data, canonical Markdown, and automatic anchor snippets. `--anchors=true` is incompatible with `--compact`. Use `--ci=false` to skip failure diagnoses or `--copy` to copy the compact JSON to the clipboard.
 
 #### Pack a GitLab MR
 
@@ -243,11 +265,11 @@ An MR reference or HTTPS MR URL on `gitlabHost` or a configured alias selects Gi
 
 Omit the reference and select GitLab with `--platform gitlab` or `defaultPlatform` to find the current branch's open MR. Use `auto` to select the platform from Git fetch remotes. Branch lookup supports a fork as `origin` and its target project as `upstream`. If several MRs match, pass the full MR reference or URL.
 
-`--role reviewer` includes the MR description, existing comments, both sides of unresolved discussions, and a filtered diff. In JSON, `unaddressedFeedback` only lists feedback awaiting your response. If GitLab requests changes without a note, open the MR for details. Use `--diff=false` to skip the full diff or `--file` to inspect a generated file.
+The full `--role reviewer` bundle includes the MR description, existing comments, both sides of unresolved discussions, and a filtered diff. In plain `--json`, `unaddressedFeedback` only lists feedback awaiting your response. If GitLab requests changes without a note, open the MR for details. Use `--diff=false` to skip the full diff or `--file` to inspect a generated file.
 
 Pack uses the destination of a Markdown link, including relative and reference links. It attaches GitLab blob snippets only for the source branch in its own project or the exact head commit in the source or target project. Each discussion shows a given snippet once.
 
-By default, the GitLab CI section shows the pipeline status and link when available and includes diagnostics for a failed pipeline. Use `--ci=false` to skip CI details. If GitLab omits diffs, Markdown lists up to five affected files and summarizes the rest. GitLab JSON includes all `warnings` and adds `"platform": "gitlab"` alongside the `pr` field.
+By default, the GitLab CI section shows the pipeline status and link when available and includes diagnostics for a failed pipeline. Use `--ci=false` to skip CI details. If GitLab omits diffs, Markdown lists up to five affected files and summarizes the rest. Plain GitLab `--json` includes all `warnings` and adds `"platform": "gitlab"` alongside the `pr` field.
 
 ### 4. Acknowledge non-blocking maintainer notes & known CI flakes locally
 ```bash

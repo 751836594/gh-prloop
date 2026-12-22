@@ -254,6 +254,33 @@ func TestSubcommandHelpSpecs(t *testing.T) {
 	}
 }
 
+func TestCompactPackCIHelp(t *testing.T) {
+	for _, b := range []Bundle{For(LangEN), For(LangZH)} {
+		requiresJSON := "Requires --json"
+		if b.IsZH() {
+			requiresJSON = "需使用 --json"
+		}
+		for _, tc := range []struct {
+			command      string
+			incompatible string
+			example      string
+		}{
+			{"pack", "--anchors=true", "pack owner/repo#123 --json --compact"},
+			{"ci", "--rerun-flakes", "ci --failed --summary --json --compact"},
+		} {
+			help, _ := b.SubcommandHelp(tc.command)
+			_, compactHelp, _ := strings.Cut(help, "\n  --compact ")
+			line, _, _ := strings.Cut(compactHelp, "\n")
+			if !strings.Contains(line, requiresJSON) || !strings.Contains(line, tc.incompatible) {
+				t.Errorf("%s %s --compact help = %q, want JSON requirement and %s incompatibility", b.Lang, tc.command, line, tc.incompatible)
+			}
+			if !strings.Contains(help, tc.example) {
+				t.Errorf("%s %s help missing %q", b.Lang, tc.command, tc.example)
+			}
+		}
+	}
+}
+
 func TestGitLabInboxCopy(t *testing.T) {
 	en := Bundle{Lang: LangEN, GitLab: true}
 	zh := Bundle{Lang: LangZH, GitLab: true}

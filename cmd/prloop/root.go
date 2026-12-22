@@ -414,14 +414,18 @@ func (a *app) writeJSONLine(v any) int {
 }
 
 func (a *app) encodeJSON(v any, indent string) int {
-	enc := json.NewEncoder(a.stdout)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", indent)
-	if err := enc.Encode(v); err != nil {
+	if err := encodeJSONTo(a.stdout, v, indent); err != nil {
 		a.errf("error encoding JSON: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+func encodeJSONTo(w io.Writer, v any, indent string) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", indent)
+	return enc.Encode(v)
 }
 
 func (a *app) loadConfig() config.Config {
@@ -484,6 +488,15 @@ func (a *app) parseUniquePRRefs(args []string) (refs []github.PRRef, exitCode in
 		refs = append(refs, ref)
 	}
 	return refs, 0
+}
+
+// The timeline uses the same detail query, but leaves a missing author
+// unattributed. Keep the viewer fallback for the original output formats.
+func fetchPRContext(ctx context.Context, svc githubService, ref github.PRRef, compact bool) (viewer string, pr review.Change, err error) {
+	if compact {
+		return svc.GetPullRequestStatus(ctx, ref, true)
+	}
+	return svc.GetPullRequest(ctx, ref)
 }
 
 func (a *app) resolvePRArg(ctx context.Context, args []string, usage string) (githubService, github.PRRef, int) {

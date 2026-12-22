@@ -3,6 +3,7 @@ package triage
 import (
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/751836594/gh-prloop/internal/review"
@@ -33,6 +34,36 @@ type JobDiagnosis struct {
 	ErrorLines     []string         `json:"errorLines"`
 }
 
+// Compact keeps the original classification and signature, even when the
+// signature came from a line outside the excerpt.
+func (d JobDiagnosis) Compact() JobDiagnosis {
+	const maxLines = 3
+	if d.Signature == "" {
+		d.Signature = FailureSignature(d)
+	}
+	d.Signature = CompactCIText(d.Signature)
+	d.Reason = CompactCIText(d.Reason)
+	if ciCredentialRe.MatchString(d.DetailsURL) {
+		d.DetailsURL = ""
+	}
+	lines := d.ErrorLines
+	if len(lines) > maxLines {
+		// Go test failures may have several lines of context before the signal.
+		start := min(max(0, slices.IndexFunc(lines, isErrorSignal)-1), len(lines)-maxLines)
+		lines = lines[start : start+maxLines]
+	}
+	d.ErrorLines = make([]string, len(lines))
+	for i, line := range lines {
+		d.ErrorLines[i] = CompactCIText(line)
+	}
+	return d
+}
+
+// CompactCIText bounds log-derived text in job, group and error summaries.
+func CompactCIText(s string) string {
+	return clipRunes(redactCredential(s), maxLogLineLen)
+}
+
 var (
 	ansiRe         = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 	timestampRe    = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+`)
@@ -42,9 +73,9 @@ var (
 const gitLabKeyField = `(?:access[_-]?key(?:[_-]?id)?|(?:api|private|secret)[_-]?key|client[_-]?secret)`
 
 var (
-	gitLabCSIRe        = regexp.MustCompile(`\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]`)
-	gitLabFooterRe     = regexp.MustCompile(`(?i)^error:[ \t]*job failed(?:: (?:command terminated with )?exit (?:code|status) [0-9]+)?\.?$`)
-	gitLabCredentialRe = regexp.MustCompile(
+	gitLabCSIRe    = regexp.MustCompile(`\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]`)
+	gitLabFooterRe = regexp.MustCompile(`(?i)^error:[ \t]*job failed(?:: (?:command terminated with )?exit (?:code|status) [0-9]+)?\.?$`)
+	ciCredentialRe = regexp.MustCompile(
 		`(?i)\b(?:authorization|[a-z0-9_-]+[_-]token|(?:[a-z0-9_-]+[_-])?(?:password|passwd|pwd))["']?[ \t]*[:=]|` +
 			`(?:^|[ \t"'?&,;{])(?:[a-z0-9_-]+[_-])?` + gitLabKeyField + `["']?[ \t]*[:=]|` +
 			`(?:^|["'])token["']?[ \t]*:|\b(?:token["']?[ \t]*=|bearer[ \t]+)|--(?:password|token|` + gitLabKeyField + `)[ \t]+|` +
@@ -323,6 +354,13 @@ func diagnoseJobLog(checkName string, jobID int64, detailsURL, rawLog string, ch
 	}
 }
 
+func redactCredential(s string) string {
+	if ciCredentialRe.MatchString(s) {
+		return "[redacted credential]"
+	}
+	return s
+}
+
 func cleanGitLabLog(rawLog string) string {
 	var cleaned strings.Builder
 	cleaned.Grow(len(rawLog))
@@ -345,10 +383,7 @@ func cleanGitLabLog(rawLog string) string {
 		if gitLabFooterRe.MatchString(line) {
 			continue
 		}
-		if gitLabCredentialRe.MatchString(line) {
-			line = "[redacted credential]"
-		}
-		cleaned.WriteString(line)
+		cleaned.WriteString(redactCredential(line))
 		cleaned.WriteByte('\n')
 	}
 	return cleaned.String()

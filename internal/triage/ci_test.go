@@ -1,9 +1,49 @@
 package triage
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
+
+func TestCompactDiagnosis(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  []string
+	}{
+		{"empty", nil, []string{}},
+		{"external check", []string{"a", "b", "c", "d"}, []string{"a", "b", "c"}},
+		{"test context", []string{"a", "b", "expected 1", "--- FAIL: TestFeed", "got 2", "more"}, []string{"expected 1", "--- FAIL: TestFeed", "got 2"}},
+		{"last line", []string{"a", "b", "c", "Error: failed"}, []string{"b", "c", "Error: failed"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			job := JobDiagnosis{CheckName: "test", Classification: CILikelyPRRegression, ErrorLines: tc.lines}
+			got := job.Compact()
+			if got.Signature != FailureSignature(job) || got.Classification != job.Classification ||
+				got.ErrorLines == nil || !slices.Equal(got.ErrorLines, tc.want) {
+				t.Fatalf("unexpected compact diagnosis: %+v", got)
+			}
+		})
+	}
+}
+
+func TestCompactDiagnosisRedactsCredentialsWithoutMutatingInput(t *testing.T) {
+	const secret = "token=fixture"
+	job := JobDiagnosis{
+		Reason: secret, Signature: secret, DetailsURL: "https://example.org/log?" + secret,
+		ErrorLines: []string{"Error: " + secret, "test failed"},
+	}
+	got := job.Compact()
+	for _, text := range []string{got.Reason, got.Signature, got.DetailsURL, strings.Join(got.ErrorLines, " ")} {
+		if strings.Contains(text, secret) {
+			t.Fatal("credential in compact diagnosis")
+		}
+	}
+	if got.ErrorLines[1] != "test failed" || job.ErrorLines[0] != "Error: "+secret {
+		t.Fatal("lost useful evidence or changed the full diagnosis")
+	}
+}
 
 func TestDiagnoseJob(t *testing.T) {
 	t.Run("detects external HTTP 429 flake", func(t *testing.T) {

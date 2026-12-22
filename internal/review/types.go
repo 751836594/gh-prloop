@@ -123,13 +123,14 @@ func AggregateRepoStats(observations []RepoStatCount) []RepoStatCount {
 
 // Change describes a proposed code change and its review history.
 type Change struct {
-	// Status metadata stays out of existing JSON and cached changes.
-	MergedAt         *time.Time `json:"-"`
-	ClosedAt         *time.Time `json:"-"`
-	MergedBy         string     `json:"-"`
-	ReviewHistory    []Review   `json:"-"`
-	HistoryTruncated bool       `json:"-"`
-	ChecksTruncated  bool       `json:"-"`
+	// Detail metadata stays out of existing JSON and cached changes.
+	MergedAt          *time.Time `json:"-"`
+	ClosedAt          *time.Time `json:"-"`
+	MergedBy          string     `json:"-"`
+	ReviewHistory     []Review   `json:"-"`
+	HistoryTruncated  bool       `json:"-"`
+	ChecksTruncated   bool       `json:"-"`
+	ChangedFilesTotal int        `json:"-"`
 
 	Platform         string        `json:"-"`
 	Repo             string        `json:"repo"`
