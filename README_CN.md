@@ -6,7 +6,7 @@
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20(Go%20stdlib)-10b981)](go.mod)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-[English](README.md) | **简体中文**
+[English](README.md) | **简体中文** | [路线图](ROADMAP_CN.md)
 
 **在终端里跟进 GitHub 的拉取请求（PR）和 GitLab 的合并请求（MR）。**
 
