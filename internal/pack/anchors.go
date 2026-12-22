@@ -21,14 +21,24 @@ const (
 	maxAnchorLineNumber   = 100000
 	oldDiffSide           = "old"
 	newDiffSide           = "new"
+
+	markdownLinkLabel  = `\[((?:[^][\r\n]|\[[^][\r\n]*\])*)\]`
+	markdownLinkTitle  = `(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^()\r\n]*\))`
+	markdownLinkTarget = `(<[^<>\r\n]*>|(?:[^\s()<>]|\([^\s()<>]*\))+)(?:\s+` + markdownLinkTitle + `)?`
 )
 
 var (
-	blobAnchorRe        = regexp.MustCompile(`https?://github\.com/[^/\s]+/[^/\s]+/blob/[^/\s]+/([^\s#?]+)#L(\d+)(?:-L?(\d+))?`)
-	gitLabBlobAnchorRe  = regexp.MustCompile(`(?i:https?)://[^/\s?#]+/[^?#\s]+?/-/blob/[^#\s]*#L(\d+)(?:-L?(\d+))?`)
-	markdownLinkLabelRe = regexp.MustCompile(`\[[^]\r\n]*\]\([ \t]*<?((?i:https?)://)`)
-	inlineAnchorRe      = regexp.MustCompile(`([\w./-]+\.\w+)(?::L?|#L)(\d+)(?:-L?(\d+))?`)
-	hunkHeaderRe        = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+	blobAnchorRe       = regexp.MustCompile(`https?://github\.com/[^/\s]+/[^/\s]+/blob/[^/\s]+/([^\s#?]+)#L(\d+)(?:-L?(\d+))?`)
+	gitLabBlobAnchorRe = regexp.MustCompile(`(?i:https?)://[^/\s?#]+/[^?#\s]+?/-/blob/[^#\s]*#L(\d+)(?:-L?(\d+))?`)
+	inlineAnchorRe     = regexp.MustCompile(`([\w./-]+\.\w+)(?::L?|#L)(\d+)(?:-L?(\d+))?`)
+	hunkHeaderRe       = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+
+	// Match inline links, references, and finally unreadable inline destinations.
+	// A link label must never become an independent file:line anchor.
+	markdownLinkRe = regexp.MustCompile(markdownLinkLabel +
+		`(?:\(\s*` + markdownLinkTarget + `\s*\)|(\[[^][\r\n]*\])|\([^)\r\n]*\))?`)
+	markdownLinkDefinitionRe = regexp.MustCompile(`(?m)^ {0,3}` + markdownLinkLabel +
+		`:[ \t]*(?:\r?\n[ \t]*)?` + markdownLinkTarget + `[ \t]*\r?$`)
 )
 
 var anchorCodeExts = map[string]struct{}{
@@ -108,8 +118,7 @@ func ExtractEventAnchors(ev triage.HumanEvent, pr *review.Change) []CodeAnchor {
 
 	stripped := ev.Body
 	if pr.Platform == review.GitLab {
-		// A Markdown link's destination, not its label, identifies the file and line.
-		stripped = markdownLinkLabelRe.ReplaceAllString(stripped, " $1")
+		stripped = gitLabMarkdownAnchorText(stripped, pr.URL)
 		for _, m := range gitLabBlobAnchorRe.FindAllStringSubmatch(stripped, -1) {
 			if file := gitLabBlobPath(m[0], pr); file != "" {
 				add(file, m[1], m[2], newDiffSide, pr.ChangedFiles)
@@ -136,6 +145,62 @@ func ExtractEventAnchors(ev triage.HumanEvent, pr *review.Change) []CodeAnchor {
 		add(rawPath, startStr, endStr, "", bodyFiles)
 	}
 	return out
+}
+
+// gitLabMarkdownAnchorText replaces links with blob URL candidates before scanning for anchors.
+func gitLabMarkdownAnchorText(body, pageURL string) string {
+	if !strings.Contains(body, "[") {
+		return body
+	}
+	page, err := url.Parse(pageURL)
+	if err != nil {
+		page = nil
+	}
+	references := make(map[string]string)
+	body = markdownLinkDefinitionRe.ReplaceAllStringFunc(body, func(definition string) string {
+		match := markdownLinkDefinitionRe.FindStringSubmatch(definition)
+		key := markdownReferenceKey(match[1])
+		if _, found := references[key]; !found {
+			references[key] = gitLabMarkdownBlobURL(match[2], page)
+		}
+		return ""
+	})
+	return markdownLinkRe.ReplaceAllStringFunc(body, func(link string) string {
+		match := markdownLinkRe.FindStringSubmatch(link)
+		if strings.HasSuffix(link, ")") {
+			return gitLabMarkdownBlobURL(match[2], page)
+		}
+		label, reference := match[1], match[3]
+		if len(reference) > len("[]") {
+			label = reference[1 : len(reference)-1]
+		}
+		if target, found := references[markdownReferenceKey(label)]; found {
+			return target
+		}
+		if reference != "" {
+			return " "
+		}
+		return link
+	})
+}
+
+func markdownReferenceKey(label string) string {
+	return strings.ToLower(strings.Join(strings.Fields(label), " "))
+}
+
+func gitLabMarkdownBlobURL(target string, page *url.URL) string {
+	if target == "" || page == nil {
+		return " "
+	}
+	link, err := page.Parse(strings.Trim(target, "<>"))
+	if err != nil {
+		return " "
+	}
+	resolved := link.String()
+	if gitLabBlobAnchorRe.FindString(resolved) != resolved {
+		return " "
+	}
+	return " " + resolved + " "
 }
 
 // gitLabBlobPath resolves a blob link only if it refers to the MR's new side.

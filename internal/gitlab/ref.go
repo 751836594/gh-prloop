@@ -1,10 +1,12 @@
 package gitlab
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -38,7 +40,7 @@ func parseMRURL(input, host string, aliases []string) (MRRef, error) {
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
 		return MRRef{}, errors.New("invalid GitLab merge request URL")
 	}
-	if !matchesMRHost(u.Host, host, aliases) {
+	if !MatchesHost(u, host, aliases) {
 		return MRRef{}, errors.New("GitLab merge request URL host is not configured")
 	}
 	// Use the escaped path so encoded separators cannot become path segments.
@@ -50,19 +52,23 @@ func parseMRURL(input, host string, aliases []string) (MRRef, error) {
 	return newMRRef(project, iid)
 }
 
-func matchesMRHost(actual, host string, aliases []string) bool {
-	if host == "" {
-		host = DefaultHost
-	}
-	if strings.EqualFold(actual, host) {
-		return true
-	}
-	for _, alias := range aliases {
-		if strings.EqualFold(actual, alias) {
-			return true
+// MatchesHost checks an MR URL or fetch remote against the configured GitLab instance.
+// HTTPS ports identify the instance. Other Git transports use their own ports.
+func MatchesHost(remote *url.URL, host string, aliases []string) bool {
+	matches := func(authority string) bool {
+		authority = strings.TrimSpace(authority)
+		u, err := url.Parse("https://" + authority)
+		if err != nil || u.Host != authority || u.Hostname() == "" {
+			return false
 		}
+		return strings.EqualFold(remote.Hostname(), u.Hostname()) &&
+			(remote.Scheme != "https" || httpsPort(remote) == httpsPort(u))
 	}
-	return false
+	return matches(cmp.Or(host, DefaultHost)) || slices.ContainsFunc(aliases, matches)
+}
+
+func httpsPort(u *url.URL) string {
+	return strings.TrimLeft(cmp.Or(u.Port(), "443"), "0")
 }
 
 func newMRRef(project, iid string) (MRRef, error) {

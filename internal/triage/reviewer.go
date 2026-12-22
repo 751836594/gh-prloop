@@ -1,6 +1,7 @@
 package triage
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"sort"
@@ -96,12 +97,16 @@ func (tl prTimeline) classifyReviewer(pr review.Change, reviewerLogin string, ac
 		tl.bumpSelf(ack.At)
 	}
 
-	unaddressed := tl.unaddressed(&pr, RoleReviewer, tl.lastSelf)
-	commitCutoff := tl.lastSelf
-	if pr.Platform == review.GitLab && selfApproved {
-		// Comments do not renew an approval. Without its date we cannot order a push against it.
-		commitCutoff = selfReview.at
+	feedbackCutoff, commitCutoff := tl.lastSelf, tl.lastSelf
+	if pr.Platform == review.GitLab {
+		// An inline review can start an exchange on the MR, but cannot clear it.
+		feedbackCutoff = cmp.Or(tl.lastSelfOverview, tl.firstSelf)
+		if selfReview.state != "" {
+			// A comment cannot date or renew a formal review.
+			commitCutoff = selfReview.at
+		}
 	}
+	unaddressed := tl.unaddressed(&pr, RoleReviewer, feedbackCutoff)
 	authorUpdated := hasAuthorCommitAfter(pr, reviewerLogin, commitCutoff)
 	failing := FailingCheckNames(pr.Checks)
 	ciFailed := isCIFailed(pr, failing)

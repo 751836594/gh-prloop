@@ -14,8 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Keep GitLab commits made after approval and pending discussion replies visible after unrelated comments. Avoid filtering human usernames by GitHub service names or fetching older activity solely for filtered reviews.
-- Include both sides of open discussions in GitLab reviewer packs. Use Markdown link destinations for snippets, skip generated diffs by default, and handle empty feedback and filtered diffs in the suggested next steps.
+- Keep GitLab commits made after approval or a change request visible after unrelated comments. Track replies separately on the MR overview and in each discussion. Avoid filtering human usernames by GitHub service names or fetching older activity solely for filtered reviews.
+- Match GitLab HTTPS remotes and MR URLs by host and port while allowing separate SSH ports.
+- Include both sides of open discussions in GitLab reviewer packs. Resolve Markdown links by destination and show each snippet once per discussion. Skip generated diffs by default and distinguish empty, filtered, and disabled diffs in review guidance.
 - Restore GitLab `inbox` and `pack` on instances without `approvedAt`. Use system events to date current reviews and give change requests precedence over a retained approval by the same reviewer.
 - Improve GitLab credential and reference errors, preserve file positions in discussions, and summarize omitted diffs in Markdown while keeping all warnings in JSON.
 

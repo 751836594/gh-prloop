@@ -227,6 +227,38 @@ func TestRenderMarkdownReviewerDemotesHeadings(t *testing.T) {
 	}
 }
 
+func TestGitLabDiscussionSnippets(t *testing.T) {
+	item := triage.TriagedPR{PR: review.Change{
+		Platform: review.GitLab, ChangedFiles: []string{"client.go", "retry.go"},
+	}}
+	question := triage.HumanEvent{DiscussionID: "a", Path: "client.go", Line: 1, DiffSide: "new", Body: "Why retry?"}
+	reply := question
+	reply.Body = "See retry.go:1 for the policy."
+	another := question
+	another.DiscussionID, another.Body = "b", "What about timeouts?"
+	out := RenderMarkdown(item, Options{
+		Role:       triage.RoleReviewer,
+		Discussion: []triage.HumanEvent{question, another, reply},
+		DiffText: "diff --git a/client.go b/client.go\n--- a/client.go\n+++ b/client.go\n@@ -1 +1 @@\n-old\n+call()\n" +
+			"diff --git a/retry.go b/retry.go\n--- a/retry.go\n+++ b/retry.go\n@@ -1 +1 @@\n-old\n+retry()\n",
+	})
+	for text, want := range map[string]int{
+		question.Body: 1, reply.Body: 1, another.Body: 1, "+call()": 2, "+retry()": 1,
+	} {
+		if got := strings.Count(out, text); got != want {
+			t.Errorf("%q appears %d times, want %d", text, got, want)
+		}
+	}
+}
+
+func TestGitLabReviewerEmptyDiff(t *testing.T) {
+	item := triage.TriagedPR{PR: review.Change{Platform: review.GitLab}}
+	out := RenderMarkdown(item, Options{Role: triage.RoleReviewer, IncludeDiff: true})
+	if !strings.Contains(out, "GitLab returned no diff") || strings.Contains(out, "--diff=false") {
+		t.Fatalf("unexpected advice for an empty diff:\n%s", out)
+	}
+}
+
 func TestRenderMarkdownGitLabReviewerDiffChecklist(t *testing.T) {
 	const rawDiff = "diff --git a/pkg/client.go b/pkg/client.go\n@@ -1 +1 @@\n-old\n+new\n"
 	const filteredStep = "Select a changed file with `--file <path>` or inspect the diff in GitLab."

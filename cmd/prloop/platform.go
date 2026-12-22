@@ -88,14 +88,6 @@ func readFetchRemotes(ctx context.Context, cfg config.Config) (fetchRemotes, err
 }
 
 func parseFetchRemotes(output string, cfg config.Config) fetchRemotes {
-	gitLabHost := cmp.Or(cfg.GitLabHost, gitlab.DefaultHost)
-	// SSH and the HTTPS API may use different ports on the same hostname.
-	gitLabHosts := map[string]bool{configuredRemoteHostname(gitLabHost): true}
-	for _, alias := range cfg.GitLabRemoteHosts {
-		gitLabHosts[configuredRemoteHostname(alias)] = true
-	}
-	delete(gitLabHosts, "")
-
 	remotes := fetchRemotes{gitlab: make(map[string]string)}
 	for _, line := range strings.Split(output, "\n") {
 		name, entry, _ := strings.Cut(line, "\t")
@@ -103,10 +95,13 @@ func parseFetchRemotes(output string, cfg config.Config) fetchRemotes {
 		if !fetch {
 			continue
 		}
-		host, project := gitRemoteProject(remote)
-		remotes.github = remotes.github || host == "github.com"
-		if gitLabHosts[host] {
-			remotes.gitlab[name] = project
+		u := gitRemoteURL(remote)
+		if u == nil {
+			continue
+		}
+		remotes.github = remotes.github || strings.EqualFold(u.Hostname(), "github.com")
+		if gitlab.MatchesHost(u, cfg.GitLabHost, cfg.GitLabRemoteHosts) {
+			remotes.gitlab[name] = strings.TrimSuffix(strings.Trim(u.Path, "/"), ".git")
 		}
 	}
 	return remotes
@@ -125,16 +120,7 @@ func (r fetchRemotes) platform() (string, error) {
 	}
 }
 
-func configuredRemoteHostname(authority string) string {
-	authority = strings.TrimSpace(authority)
-	u, err := url.Parse("https://" + authority)
-	if err != nil || u.Host != authority {
-		return ""
-	}
-	return strings.ToLower(u.Hostname())
-}
-
-func gitRemoteProject(remote string) (host, project string) {
+func gitRemoteURL(remote string) *url.URL {
 	if !strings.Contains(remote, "://") {
 		// SCP-style Git remotes use [user@]host:path, with brackets around IPv6.
 		authority, path, _ := strings.Cut(remote, ":")
@@ -143,18 +129,18 @@ func gitRemoteProject(remote string) (host, project string) {
 			authority += "]"
 		}
 		if path == "" || strings.ContainsAny(authority, `/\?#`) {
-			return "", ""
+			return nil
 		}
 		remote = "ssh://" + authority + "/" + path
 	}
 	u, err := url.Parse(remote)
 	if err != nil {
-		return "", ""
+		return nil
 	}
 	switch u.Scheme {
 	case "https", "http", "ssh", "git":
-		return strings.ToLower(u.Hostname()), strings.TrimSuffix(strings.Trim(u.Path, "/"), ".git")
+		return u
 	default:
-		return "", ""
+		return nil
 	}
 }

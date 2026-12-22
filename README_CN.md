@@ -111,7 +111,7 @@ gh-prloop inbox --platform gitlab --role reviewer --repo group/subgroup/project
 
 合并请求显示为 `group/subgroup/project!123`。GitLab 收件箱沿用筛选、排序、分组和中英文输出。使用 `--format md` 导出 Markdown，或使用 `--json` 输出数组，每个元素都包含 `"platform": "gitlab"` 和 `pr` 字段。
 
-评审人视角会用批准时间判断作者是否提交了新代码。在 MR 首页留言不会更新批准时间，也不会清除其他讨论中待处理的回复。如果 GitLab 没有提供批准时间，请核对最新提交。
+评审人视角会检查作者在你批准或要求修改后是否提交了新代码。留言不会更新正式评审时间。MR 首页和各条讨论分别跟踪待处理的回复。如果 GitLab 没有提供评审时间，请自行核对最新提交。
 
 工具根据 GitLab 账户类型、机器人后缀（`[bot]`、`-bot`、`_bot`）以及 `--ignore-bots` 或 `ignoreBots` 指定的名单过滤机器人，审批记录也适用。用 `--include-bots` 可以包含这些账号。GitLab 的审批要求仍然有效。
 
@@ -159,7 +159,7 @@ gh prloop pack --platform gitlab
 
 `--role reviewer` 默认附带 MR 描述、已有评论、未解决讨论中的双方对话和过滤后的 diff。JSON 中的 `unaddressedFeedback` 只列出等待你回复的反馈。如果 GitLab 显示有人要求修改但没有具体留言，请打开 MR 查看详情。用 `--diff=false` 省略完整 diff，用 `--file` 查看自动生成的文件。
 
-Pack 根据 Markdown 链接的目标地址定位代码。只有链接指向源项目的当前源分支，或指向源项目、目标项目中与 MR 最新提交完全匹配的 SHA 时，才会附上代码片段。其他链接保留原文。
+Pack 根据 Markdown 链接的目标地址定位代码，支持相对链接和引用式链接。只有链接指向源项目的当前源分支，或指向源项目、目标项目中与 MR 最新提交完全匹配的 SHA 时，才会附上代码片段。同一条讨论中，相同位置的代码片段只展示一次。
 
 GitLab 提供流水线信息时，CI 部分会显示其状态和链接。用 `--ci=false` 跳过流水线详情。如果 GitLab 省略了部分 diff，Markdown 最多列出 5 个受影响的文件，并汇总其余数量。GitLab 的 JSON 输出保留完整的 `warnings` 列表和 `pr` 字段，并带有 `"platform": "gitlab"`。
 
@@ -236,7 +236,7 @@ gh prloop stats --lang auto                # 按 LC_ALL / LC_MESSAGES / LANG 自
 
 - `defaultPlatform` 为 `inbox` 及省略引用的 `pack` 选择 `github`（默认）、`gitlab` 或 `auto`。`--platform` 优先于此设置。`auto` 根据 Git 远程仓库的拉取地址判断。没有匹配或同时匹配到两个平台时，请传入 `--platform github` 或 `--platform gitlab`。
 - `gitlabHost` 设置 GitLab API 主机，格式为 `host[:port]`，不带协议，默认为 `gitlab.com`。API 请求发往此主机，认证使用该主机的凭据。
-- `gitlabRemoteHosts` 是可选的主机别名字符串数组，用于识别 Git 远程仓库的拉取地址和 HTTPS MR 链接，例如 `["gitlab-mirror.example.com"]`。
+- `gitlabRemoteHosts` 指定可选的主机别名，用于识别 Git 远程仓库的拉取地址和 HTTPS MR 链接，例如 `["gitlab-mirror.example.com"]`。HTTPS 地址的主机和端口（默认 443）必须与配置匹配。SSH 可以使用不同的端口。
 
 ---
 

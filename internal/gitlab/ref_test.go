@@ -14,6 +14,7 @@ func TestParseMRRef(t *testing.T) {
 		{name: "short reference", input: "  group/project!12  ", want: MRRef{Project: "group/project", IID: 12}},
 		{name: "nested short reference", input: "group.x/sub_group/project-1!32", want: MRRef{Project: "group.x/sub_group/project-1", IID: 32}},
 		{name: "default host", input: "https://gitlab.com/group/project/-/merge_requests/12", want: MRRef{Project: "group/project", IID: 12}},
+		{name: "default HTTPS port", input: "https://gitlab.com:443/group/project/-/merge_requests/12", want: MRRef{Project: "group/project", IID: 12}},
 		{
 			name:  "configured host and diffs tab",
 			input: "https://GitLab.example.test:8443/group.x/sub_group/project-1/-/merge_requests/32/diffs/?view=parallel#file",

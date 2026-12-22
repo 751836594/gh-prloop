@@ -294,6 +294,7 @@ func writeFeedback(b *strings.Builder, events []triage.HumanEvent, pr *review.Ch
 	default:
 		b.WriteString("## Unaddressed Human Feedback (Bot Noise Filtered)\n\n")
 	}
+	seen := make(map[discussionAnchor]bool)
 	for i, ev := range events {
 		fmt.Fprintf(b, "### %d. @%s (%s%s%s, %s)\n\n",
 			i+1, ev.Author, ev.Kind, formatEventLocation(ev), formatEventID(ev), ev.Time.UTC().Format("2006-01-02 15:04 UTC"))
@@ -306,7 +307,7 @@ func writeFeedback(b *strings.Builder, events []triage.HumanEvent, pr *review.Ch
 			b.WriteString("\n```\n\n")
 		}
 		fmt.Fprintf(b, "%s\n\n", ev.Body)
-		writeEventAnchorSnippets(b, ev, pr, anchorDiff)
+		writeEventAnchorSnippets(b, ev, pr, anchorDiff, seen)
 	}
 }
 
@@ -317,11 +318,23 @@ func formatEventID(ev triage.HumanEvent) string {
 	return fmt.Sprintf(", id=`%d`", ev.ID)
 }
 
-func writeEventAnchorSnippets(b *strings.Builder, ev triage.HumanEvent, pr *review.Change, anchorDiff []diffSection) {
+type discussionAnchor struct {
+	id     string
+	anchor CodeAnchor
+}
+
+func writeEventAnchorSnippets(b *strings.Builder, ev triage.HumanEvent, pr *review.Change, anchorDiff []diffSection, seen map[discussionAnchor]bool) {
 	if len(anchorDiff) == 0 {
 		return
 	}
 	for _, anchor := range ExtractEventAnchors(ev, pr) {
+		if ev.DiscussionID != "" {
+			key := discussionAnchor{ev.DiscussionID, anchor}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+		}
 		snippet := anchorSnippet(anchorDiff, anchor)
 		if snippet == "" {
 			continue
@@ -417,7 +430,7 @@ func writeNextSteps(b *strings.Builder, item triage.TriagedPR, opts Options, kin
 		return
 	}
 	if opts.Role == triage.RoleReviewer {
-		writeReviewerChecklist(b, kind, diff, len(opts.FileWarnings)+len(opts.Warnings) > 0)
+		writeReviewerChecklist(b, kind, diff, &opts)
 		return
 	}
 	pr := item.PR
@@ -461,11 +474,13 @@ func writeNextSteps(b *strings.Builder, item triage.TriagedPR, opts Options, kin
 	}
 }
 
-func writeReviewerChecklist(b *strings.Builder, kind string, diff *filteredDiff, incomplete bool) {
+func writeReviewerChecklist(b *strings.Builder, kind string, diff *filteredDiff, opts *Options) {
 	b.WriteString("## Review Checklist (Reviewer Perspective)\n\n")
 	switch {
-	case incomplete:
+	case len(opts.FileWarnings)+len(opts.Warnings) > 0:
 		b.WriteString("1. Review the available changes and inspect missing diffs in GitLab before drawing conclusions.\n")
+	case kind == "MR" && opts.IncludeDiff && diff == nil:
+		b.WriteString("1. GitLab returned no diff. Check the MR in GitLab before reviewing the code.\n")
 	case kind == "MR" && diff != nil && diff.content == "":
 		b.WriteString("1. Select a changed file with `--file <path>` or inspect the diff in GitLab.\n")
 	case diff != nil:

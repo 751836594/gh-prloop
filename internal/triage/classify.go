@@ -107,13 +107,18 @@ type reviewerDecision struct {
 }
 
 type prTimeline struct {
+	firstSelf         time.Time
 	lastSelf          time.Time
+	lastSelfOverview  time.Time
 	reviewerDecisions map[string]reviewerDecision
 	allHumans         []HumanEvent
 	actionable        []HumanEvent
 }
 
 func (tl *prTimeline) bumpSelf(t time.Time) {
+	if !t.IsZero() && (tl.firstSelf.IsZero() || t.Before(tl.firstSelf)) {
+		tl.firstSelf = t
+	}
 	if t.After(tl.lastSelf) {
 		tl.lastSelf = t
 	}
@@ -334,9 +339,10 @@ func collectReviewEvents(tl *prTimeline, pr *review.Change, selfLogin string, is
 }
 
 func collectThreadEvents(tl *prTimeline, threads []review.Thread, selfLogin string, isBot func(*review.Author) bool, gitLabReviewer bool) {
-	// Only a formal review applies to every discussion. General comments do not.
-	var reviewedAt time.Time
+	var reviewedAt, firstOverview time.Time
 	if gitLabReviewer {
+		// Snapshot MR-wide activity before individual discussions update the timeline.
+		firstOverview, tl.lastSelfOverview = tl.firstSelf, tl.lastSelf
 		reviewedAt = tl.decisionFor(selfLogin).at
 	}
 	for _, th := range threads {
@@ -359,7 +365,11 @@ func collectThreadEvents(tl *prTimeline, threads []review.Thread, selfLogin stri
 			tl.allHumans = append(tl.allHumans, makeThreadEvent(th, c))
 		}
 		if gitLabReviewer && threadSelfAt.IsZero() {
-			continue
+			// The first overview comment starts follow-up in untouched discussions.
+			threadSelfAt = firstOverview
+			if threadSelfAt.IsZero() {
+				continue
+			}
 		}
 		// The reviewer's own questions give context, but cannot be later than their last reply.
 		for _, ev := range tl.allHumans[start:] {

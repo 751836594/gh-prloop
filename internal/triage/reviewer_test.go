@@ -159,6 +159,98 @@ func TestClassifyGitLabReviewerFollowUp(t *testing.T) {
 	}
 }
 
+func TestClassifyGitLabReviewerOverviewFollowUp(t *testing.T) {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	author := &review.Author{Login: "alice"}
+	reviewer := &review.Author{Login: "dev"}
+	for _, state := range []string{"APPROVED", "CHANGES_REQUESTED"} {
+		t.Run(state, func(t *testing.T) {
+			mr := review.Change{
+				Platform: review.GitLab, Author: author.Login, ReviewDecision: state, CIState: "SUCCESS",
+				Reviews: []review.Review{{Author: reviewer, State: state, SubmittedAt: at}},
+				Comments: []review.Comment{
+					{DatabaseID: 1, Author: author, CreatedAt: at.Add(time.Hour), Body: "Should I split this MR?"},
+				},
+				ReviewThreads: []review.Thread{
+					{Path: "retry.go", Comments: []review.Comment{
+						{Author: reviewer, CreatedAt: at.Add(2 * time.Hour), Body: "Can we reuse this helper?"},
+					}},
+				},
+			}
+			got := ClassifyReviewer(mr, reviewer.Login, nil)
+			if got.Bucket != BucketActionRequired || got.Reason != "@alice replied after your review" {
+				t.Errorf("got %s (%q), want action for the author's overview comment", got.Bucket, got.Reason)
+			}
+			if pending := got.UnaddressedFeedback; len(pending) != 1 || pending[0].ID != 1 {
+				t.Errorf("feedback = %+v, want only the overview comment", pending)
+			}
+		})
+	}
+}
+
+func TestGitLabReviewerFollowUpWithoutDecision(t *testing.T) {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	author := &review.Author{Login: "alice"}
+	reviewer := &review.Author{Login: "dev"}
+	mr := review.Change{
+		Platform: review.GitLab, Author: author.Login,
+		ReviewThreads: []review.Thread{{Comments: []review.Comment{
+			{Author: reviewer, CreatedAt: at, Body: "Can you handle a timeout?"},
+		}}},
+	}
+	mr.HeadCommitAuthor, mr.HeadCommitDate = author.Login, at.Add(time.Hour)
+	if got := ClassifyReviewer(mr, reviewer.Login, nil); got.Bucket != BucketActionRequired {
+		t.Fatalf("missed push after inline review: %s", got.Reason)
+	}
+	mr.HeadCommitDate = at
+	mr.Comments = []review.Comment{{Author: author, CreatedAt: at.Add(time.Hour), Body: "How long should we wait?"}}
+	mr.ReviewThreads = append(mr.ReviewThreads, review.Thread{Comments: []review.Comment{
+		{Author: reviewer, CreatedAt: at.Add(2 * time.Hour), Body: "Please update the docs."},
+	}})
+	got := ClassifyReviewer(mr, reviewer.Login, nil)
+	if got.Bucket != BucketActionRequired || len(got.UnaddressedFeedback) != 1 {
+		t.Fatalf("missed overview reply to inline review: %s, feedback %+v", got.Reason, got.UnaddressedFeedback)
+	}
+}
+
+func TestClassifyGitLabReviewerThreadReplyAfterOverviewComment(t *testing.T) {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	author := &review.Author{Login: "alice"}
+	reviewer := &review.Author{Login: "dev"}
+	mr := review.Change{
+		Platform: review.GitLab, Author: author.Login,
+		Comments: []review.Comment{
+			{Author: reviewer, CreatedAt: at.Add(2 * time.Hour), Body: "I'll check CI separately."},
+			{Author: reviewer, CreatedAt: at, Body: "What happens if the request times out?"},
+		},
+		ReviewThreads: []review.Thread{
+			{Path: "server.go", Comments: []review.Comment{
+				{DatabaseID: 1, Author: author, CreatedAt: at.Add(-time.Hour), Body: "Server setup"},
+			}},
+			{Path: "retry.go", Comments: []review.Comment{
+				{DatabaseID: 2, Author: author, CreatedAt: at.Add(time.Hour), Body: "We retry the request here."},
+			}},
+			{Path: "log.go", Comments: []review.Comment{
+				{Author: reviewer, CreatedAt: at.Add(3 * time.Hour), Body: "Can we log the status code?"},
+			}},
+		},
+	}
+	got := ClassifyReviewer(mr, reviewer.Login, nil)
+	if got.Bucket != BucketActionRequired || got.Reason != "@alice replied after your review" {
+		t.Errorf("got %s (%q), want action for the reply in the new discussion", got.Bucket, got.Reason)
+	}
+	if pending := got.UnaddressedFeedback; len(pending) != 1 || pending[0].ID != 2 {
+		t.Errorf("feedback = %+v, want only the reply in the new discussion", pending)
+	}
+
+	thread := &mr.ReviewThreads[1]
+	thread.Comments = append(thread.Comments, review.Comment{Author: reviewer, CreatedAt: at.Add(4 * time.Hour), Body: "Thanks."})
+	got = ClassifyReviewer(mr, reviewer.Login, nil)
+	if got.Bucket != BucketAwaitingReReview || len(got.UnaddressedFeedback) != 0 {
+		t.Errorf("after reply in the same discussion got %s (%q), feedback %+v", got.Bucket, got.Reason, got.UnaddressedFeedback)
+	}
+}
+
 func TestClassifyGitLabReviewerDiscussions(t *testing.T) {
 	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
 	author := &review.Author{Login: "alice"}
@@ -219,17 +311,27 @@ func TestGitLabHumanApprovals(t *testing.T) {
 	}
 }
 
-func TestGitLabUndatedApprovalAfterComment(t *testing.T) {
+func TestGitLabUndatedReviewAfterComment(t *testing.T) {
 	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
 	dev := &review.Author{Login: "dev"}
-	mr := review.Change{
-		Platform: review.GitLab, Author: "alice", HeadCommitAuthor: "alice", HeadCommitDate: at.Add(time.Hour),
-		Comments: []review.Comment{{Author: dev, CreatedAt: at}},
-		Reviews:  []review.Review{{Author: dev, State: "APPROVED"}},
-	}
-	got := ClassifyReviewer(mr, dev.Login, nil)
-	if got.Bucket != BucketApproved || !got.LastSelfActionAt.Equal(at) {
-		t.Fatalf("a comment cannot date a later approval: %s (%q), last action %s", got.Bucket, got.Reason, got.LastSelfActionAt)
+	for _, tc := range []struct {
+		state string
+		want  Bucket
+	}{
+		{"APPROVED", BucketApproved},
+		{"CHANGES_REQUESTED", BucketAwaitingReReview},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			mr := review.Change{
+				Platform: review.GitLab, Author: "alice", HeadCommitAuthor: "alice", HeadCommitDate: at.Add(time.Hour),
+				Comments: []review.Comment{{Author: dev, CreatedAt: at}},
+				Reviews:  []review.Review{{Author: dev, State: tc.state}},
+			}
+			got := ClassifyReviewer(mr, dev.Login, nil)
+			if got.Bucket != tc.want || !got.LastSelfActionAt.Equal(at) {
+				t.Fatalf("got %s (%q), last action %s, want %s with last action %s", got.Bucket, got.Reason, got.LastSelfActionAt, tc.want, at)
+			}
+		})
 	}
 }
 
@@ -265,29 +367,31 @@ func TestClassifyGitLabReviewerApproval(t *testing.T) {
 	}
 }
 
-func TestClassifyReviewerApprovalWithLaterActivity(t *testing.T) {
-	approvedAt := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
-	pushedAt := approvedAt.Add(time.Hour)
+func TestClassifyReviewerDecisionWithLaterActivity(t *testing.T) {
+	reviewedAt := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	pushedAt := reviewedAt.Add(time.Hour)
 	commentAt := pushedAt.Add(time.Hour)
 	author := &review.Author{Login: "alice"}
 	dev := &review.Author{Login: "dev"}
 	for _, tc := range []struct {
-		name, platform string
-		approvedAt     time.Time
-		resolvedReply  bool
-		bucket         Bucket
-		reason         string
+		name, platform, state string
+		reviewedAt            time.Time
+		resolvedReply         bool
+		pending               int
+		bucket                Bucket
+		reason                string
 	}{
-		{"GitLab later comment", review.GitLab, approvedAt, false, BucketActionRequired, "@alice pushed updates after your review"},
-		{"GitLab resolved reply", review.GitLab, approvedAt, true, BucketActionRequired, "@alice pushed updates after your review"},
-		{"GitLab reapproved", review.GitLab, commentAt, false, BucketApproved, "approved by you and ready to merge"},
-		{"GitHub later comment", "", approvedAt, false, BucketApproved, "approved by you; ready to merge"},
+		{"GitLab later comment", review.GitLab, "APPROVED", reviewedAt, false, 0, BucketActionRequired, "@alice pushed updates after your review"},
+		{"GitLab unrelated resolved discussion", review.GitLab, "APPROVED", reviewedAt, true, 1, BucketActionRequired, "@alice pushed updates after your review"},
+		{"GitLab reapproved", review.GitLab, "APPROVED", commentAt, false, 0, BucketApproved, "approved by you and ready to merge"},
+		{"GitLab later comment after requesting changes", review.GitLab, "CHANGES_REQUESTED", reviewedAt, false, 0, BucketActionRequired, "@alice pushed updates after your review"},
+		{"GitHub later comment", "", "APPROVED", reviewedAt, false, 0, BucketApproved, "approved by you; ready to merge"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pr := review.Change{
 				Platform: tc.platform, Author: author.Login, HeadCommitAuthor: author.Login, HeadCommitDate: pushedAt,
-				ReviewDecision: "APPROVED", Mergeable: "MERGEABLE", CIState: "SUCCESS",
-				Reviews:  []review.Review{{Author: dev, State: "APPROVED", SubmittedAt: tc.approvedAt}},
+				ReviewDecision: tc.state, Mergeable: "MERGEABLE", CIState: "SUCCESS",
+				Reviews:  []review.Review{{Author: dev, State: tc.state, SubmittedAt: tc.reviewedAt}},
 				Comments: []review.Comment{{Author: author, CreatedAt: pushedAt.Add(time.Minute), Body: "Pushed the update."}},
 			}
 			comment := review.Comment{Author: dev, CreatedAt: commentAt, Body: "Thanks."}
@@ -300,8 +404,8 @@ func TestClassifyReviewerApprovalWithLaterActivity(t *testing.T) {
 			if got.Bucket != tc.bucket || got.Reason != tc.reason {
 				t.Fatalf("got %s (%q), want %s (%q)", got.Bucket, got.Reason, tc.bucket, tc.reason)
 			}
-			if !got.LastSelfActionAt.Equal(commentAt) || len(got.UnaddressedFeedback) != 0 {
-				t.Fatalf("last action = %s, feedback = %+v, want comment at %s and no pending feedback", got.LastSelfActionAt, got.UnaddressedFeedback, commentAt)
+			if !got.LastSelfActionAt.Equal(commentAt) || len(got.UnaddressedFeedback) != tc.pending {
+				t.Fatalf("last action = %s, feedback = %+v, want comment at %s and %d pending", got.LastSelfActionAt, got.UnaddressedFeedback, commentAt, tc.pending)
 			}
 		})
 	}

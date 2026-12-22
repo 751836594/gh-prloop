@@ -111,7 +111,7 @@ For a self-managed instance, set the API host in `config.json` first, for exampl
 
 Merge requests appear as `group/subgroup/project!123`. The same filters, sorting, grouping, and language options apply. Use `--format md` for Markdown or `--json` for an array whose entries include `"platform": "gitlab"` and a `pr` field.
 
-Reviewer mode compares the author's latest commit with your approval time. A general MR comment does not renew your approval or clear pending replies in other discussions. If GitLab provides no approval time, check the latest commit before relying on the approval.
+Reviewer mode checks for new commits after you approve or request changes. Comments do not renew that review. The MR overview and each discussion track replies separately. If GitLab omits the review time, check the latest commit yourself.
 
 For GitLab, `gh-prloop` filters bots by account type, bot suffixes (`[bot]`, `-bot`, `_bot`), and your `--ignore-bots` or `ignoreBots` list. Use `--include-bots` to include their comments and approvals. GitLab's review requirements still apply.
 
@@ -159,7 +159,7 @@ Omit the reference and select GitLab with `--platform gitlab` or `defaultPlatfor
 
 `--role reviewer` includes the MR description, existing comments, both sides of unresolved discussions, and a filtered diff. In JSON, `unaddressedFeedback` only lists feedback awaiting your response. If GitLab requests changes without a note, open the MR for details. Use `--diff=false` to skip the full diff or `--file` to inspect a generated file.
 
-Pack uses the destination of a Markdown link to locate code. It attaches GitLab blob snippets only for the source branch in its own project or the exact head commit in the source or target project. Other links stay in the comment without a snippet.
+Pack uses the destination of a Markdown link, including relative and reference links. It attaches GitLab blob snippets only for the source branch in its own project or the exact head commit in the source or target project. Each discussion shows a given snippet once.
 
 The GitLab CI section shows the pipeline status and link when available. Use `--ci=false` to skip pipeline details. If GitLab omits diffs, Markdown lists up to five affected files and summarizes the rest. GitLab JSON includes all `warnings` and adds `"platform": "gitlab"` alongside the `pr` field.
 
@@ -236,7 +236,7 @@ Set persistent defaults (overridden by CLI flags and configurable via `GH_PRLOOP
 
 - `defaultPlatform` selects `github` (default), `gitlab`, or `auto` for `inbox` and for `pack` without a PR or MR reference. `--platform` overrides this setting. `auto` uses Git fetch remotes. If no remote matches or both platforms match, pass `--platform github` or `--platform gitlab`.
 - `gitlabHost` sets the GitLab API host as `host[:port]` without a scheme. It defaults to `gitlab.com`. GitLab API requests use this host and its credentials.
-- `gitlabRemoteHosts` is an optional string array of aliases used to recognize Git fetch remotes and HTTPS MR URLs, for example `["gitlab-mirror.example.com"]`.
+- `gitlabRemoteHosts` lists optional aliases for Git fetch remotes and HTTPS MR URLs, for example `["gitlab-mirror.example.com"]`. HTTPS must match the configured host and port (default 443). SSH can use a different port.
 
 ---
 
