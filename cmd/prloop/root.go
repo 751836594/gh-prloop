@@ -409,6 +409,10 @@ func (a *app) writeJSON(v any) int {
 	return a.encodeJSON(v, "  ")
 }
 
+func (a *app) writeJSONLine(v any) int {
+	return a.encodeJSON(v, "")
+}
+
 func (a *app) encodeJSON(v any, indent string) int {
 	enc := json.NewEncoder(a.stdout)
 	enc.SetEscapeHTML(false)

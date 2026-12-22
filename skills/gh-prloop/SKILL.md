@@ -66,10 +66,17 @@ gh prloop inbox --cache 60s --verbose             # Reuse local PR snapshot acro
 gh prloop inbox --limit 50 --verbose              # Fast triage of the 50 most recently updated PRs
 gh prloop inbox --bucket ACTION_REQUIRED,CI_FAILED --no-drafts
 gh prloop inbox --all                             # Include APPROVED / AWAITING_RE_REVIEW / WAITING_REVIEW
-gh prloop inbox --json                            # Machine-readable triage output
+gh prloop inbox --json --compact                  # Quick structured queue overview
+gh prloop inbox --json --compact --all --match 'retry-backoff'
 gh prloop inbox --no-acks                         # Temporarily ignore local acknowledgments
 gh prloop inbox --ignore-bots custom-ci-bot       # Ignore additional bot accounts (or --include-bots to disable bot filtering)
 ```
+
+For GitHub and GitLab, start with `--json --compact` (also `--format json --compact`). Check `platform`, `host`, `viewer`, `checkedScope`, `limitations`, and `warnings`. In schema version 1, `bucketCounts` covers all seven buckets after local filtering. Use it for totals without fetching the full array from plain `--json`.
+
+`items` defaults to `ACTION_REQUIRED`, `CONFLICTING`, `CI_FAILED`, and `APPROVED_CI_FAIL`. Use `--bucket` to narrow the list. Check `latestFeedback` and its `truncated` flag before inferring what a reviewer wants. Use `status --timeline` if you need more context.
+
+To find an open change, add `--all --match <text>`. This matches project paths, references, titles, or source branches case-insensitively within the fetched `--limit`. Keep all plausible candidates. Neither `--compact` nor `--match` works with `--changes`.
 
 In `--role reviewer` mode (`review-requested:@me`), `gh prloop` reuses the same canonical buckets from a reviewer's perspective (`ACTION_REQUIRED` for fresh review requests or post-review author updates, `WAITING_REVIEW` for drafts or waiting on the author, and `APPROVED` / `APPROVED_CI_FAIL` for PRs you already approved), with `--cache` and `--changes` snapshots isolated from author queues.
 
@@ -87,7 +94,7 @@ gh prloop inbox --platform gitlab --changes --json
 
 For a self-managed instance, set the API host in `config.json` first, for example `{"gitlabHost":"gitlab.example.com"}`. Set `defaultPlatform` to `gitlab` to open this inbox with `gh-prloop` and no arguments. Authentication uses `GITLAB_TOKEN` first, then `glab` login credentials for the configured host. Keep tokens out of `config.json`.
 
-Use the inbox filters, sorting, grouping, and English or Chinese output. `--format md` exports Markdown. `--json` returns an array whose entries include `"platform": "gitlab"` and a `pr` field. Report MRs using `group/subgroup/project!123` and their GitLab links.
+Use the inbox filters, sorting, grouping, and English or Chinese output. `--format md` exports Markdown. Plain `--json` returns an array whose entries include `"platform": "gitlab"` and a `pr` field. Report MRs using `group/subgroup/project!123` and their GitLab links.
 
 Reviewer mode checks for commits after an approval or change request. Comments do not renew that review. If GitLab omits the review time, verify the latest commit yourself. GitLab bot filters use account type, bot suffixes, and the configured ignore list. They apply to approvals without overriding GitLab's review requirements.
 

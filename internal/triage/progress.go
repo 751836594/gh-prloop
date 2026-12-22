@@ -15,7 +15,7 @@ func (t *TriagedPR) NextAction(timeline bool) string {
 		return "none"
 	case t.PR.Mergeable == "CONFLICTING":
 		return "resolve_conflicts"
-	case isCIFailed(t.PR, t.FailingChecks):
+	case !t.CIAckedLocally && isCIFailed(t.PR, t.FailingChecks):
 		return "inspect_ci"
 	case timeline && t.Bucket == BucketAwaitingReReview && t.followedUpOnRequest():
 		return "wait_for_review"
@@ -27,6 +27,24 @@ func (t *TriagedPR) NextAction(timeline bool) string {
 		return "none"
 	default:
 		return "wait_for_review"
+	}
+}
+
+// InboxAction keeps author tasks such as resolving conflicts out of a reviewer's queue.
+func (t *TriagedPR) InboxAction(role Role) string {
+	if role != RoleReviewer {
+		return t.NextAction(true)
+	}
+	if t.PR.TerminalState() != "" {
+		return "none"
+	}
+	switch t.Bucket {
+	case BucketActionRequired:
+		return "review"
+	case BucketCIFailed, BucketApprovedCIFail:
+		return "inspect_ci"
+	default:
+		return "none"
 	}
 }
 
@@ -105,7 +123,7 @@ func FeedbackTimeline(t *TriagedPR, filter *BotFilter) ([]ProgressEvent, bool) {
 
 func collectProgressEvents(t *TriagedPR, filter *BotFilter, add func(ProgressEvent)) {
 	pr := &t.PR
-	latest := latestTimelineComment(t.UnaddressedFeedback)
+	latest := latestFeedbackEvent(t.UnaddressedFeedback, false)
 	feedback := func(by *review.Author, id int64, e ProgressEvent) {
 		if filter.isBot(by, pr.Platform != review.GitLab) {
 			return
@@ -171,15 +189,42 @@ func (t *TriagedPR) isCurrentDecision(r review.Review) bool {
 	}
 }
 
-// Formal reviews have their own slot. Pick the latest actionable comment we can render.
-func latestTimelineComment(feedback []HumanEvent) HumanEvent {
+// LatestFeedback reuses the role, bot, and ACK cutoffs already applied by triage.
+func (t *TriagedPR) LatestFeedback() *ProgressEvent {
+	f := latestFeedbackEvent(t.UnaddressedFeedback, true)
+	if f.Kind == "" {
+		return nil
+	}
+	e := ProgressEvent{Kind: f.Kind, At: f.Time, Author: f.Author, URL: f.URL, Path: f.Path, Excerpt: f.Body}
+	switch f.Kind {
+	case "review:COMMENTED":
+		e.Kind = "comment"
+	case "review:CHANGES_REQUESTED":
+		e.Kind, e.State = "review", "CHANGES_REQUESTED"
+	case "thread":
+		if f.Line > 0 {
+			e.Line = &f.Line
+		}
+	}
+	e.trimExcerpt()
+	return &e
+}
+
+// The timeline has a separate slot for formal reviews. The inbox has just one excerpt.
+func latestFeedbackEvent(feedback []HumanEvent, includeRequests bool) HumanEvent {
 	for i := len(feedback) - 1; i >= 0; i-- {
 		e := feedback[i]
 		switch e.Kind {
 		case "comment", "thread", "review:COMMENTED":
-			if !e.Time.IsZero() && e.Body != "" && !isBotCommandComment(e.Body) {
-				return e
+		case "review:CHANGES_REQUESTED":
+			if !includeRequests {
+				continue
 			}
+		default:
+			continue
+		}
+		if !e.Time.IsZero() && e.Body != "" && !isBotCommandComment(e.Body) {
+			return e
 		}
 	}
 	return HumanEvent{}

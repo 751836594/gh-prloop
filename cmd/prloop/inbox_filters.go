@@ -91,6 +91,23 @@ func filterStalePRs(prs []review.Change, now time.Time, minAge time.Duration) []
 	return out
 }
 
+func filterMatchingChanges(prs []review.Change, query string) []review.Change {
+	if query == "" || len(prs) == 0 {
+		return prs
+	}
+	query = strings.ToLower(query)
+	var out []review.Change
+	for i := range prs {
+		pr := &prs[i]
+		if strings.Contains(pr.Key(), query) ||
+			strings.Contains(strings.ToLower(pr.Title), query) ||
+			strings.Contains(strings.ToLower(pr.HeadRef), query) {
+			out = append(out, *pr)
+		}
+	}
+	return out
+}
+
 func sortTriagedPRs(triaged []triage.TriagedPR, sortBy inboxSort) {
 	if len(triaged) < 2 || sortBy == "" || sortBy == inboxSortUpdated {
 		return

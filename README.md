@@ -134,6 +134,23 @@ Buckets:
 - `AWAITING_RE_REVIEW` — Waiting for further review or a response, for example after a new commit, an author comment, or a local `ack`.
 - `WAITING_REVIEW` — Waiting for review. Check the reason for any outstanding change request.
 
+#### Compact JSON and inbox search
+
+```bash
+gh prloop inbox --json --compact
+gh prloop inbox --all --json --compact --match 'retry-backoff'
+```
+
+On GitHub and GitLab, `--compact` with `--json` or `--format json` returns a single-line object. Plain `--json` keeps the full array.
+
+- `schemaVersion` is `1`. `platform`, `host`, and `viewer` identify the inbox.
+- `checkedScope` reports the role, filters, number fetched before local filtering (`fetched`), and number shown (`returned`).
+- `bucketCounts` counts all seven buckets after local filtering, before selecting which buckets to show.
+- `items` follows the text view. The default buckets are `ACTION_REQUIRED`, `CONFLICTING`, `CI_FAILED`, and `APPROVED_CI_FAIL`. Use `--all` or select buckets with `--bucket`. Entries include status, available failing check names, and the latest applicable feedback excerpt (`latestFeedback`).
+- `limitations` describes coverage. The reviewer inbox only lists current review requests.
+
+Use `--match <text>` in any inbox format to match a substring of the project path, full reference, title, or source branch, ignoring case. It searches the entries fetched within `--limit`. Add `--all` to search across buckets. Neither `--match` nor `--compact` can be combined with `--changes`.
+
 #### GitLab merge requests
 
 ```bash
@@ -146,7 +163,7 @@ gh prloop inbox --platform gitlab --changes --json  # Compare with the previous 
 
 GitHub remains the default. GitLab commands use GitLab.com unless you set `gitlabHost` in `~/.config/gh-prloop/config.json`, for example `{"gitlabHost":"gitlab.example.com"}`. Authentication uses `GITLAB_TOKEN` first, then `glab` login credentials for that host. Keep tokens out of the file. Set `defaultPlatform` to `gitlab` to open this inbox with just `gh prloop`.
 
-Merge requests appear as `group/subgroup/project!123`. The same filters, sorting, grouping, and language options apply. Use `--format md` for Markdown or `--json` for an array whose entries include `"platform": "gitlab"` and a `pr` field.
+Merge requests appear as `group/subgroup/project!123`. The same filters, sorting, grouping, and language options apply. Use `--format md` for Markdown or plain `--json` for an array whose entries include `"platform": "gitlab"` and a `pr` field.
 
 Reviewer mode checks for new commits after you approve or request changes. Comments do not renew that review. If GitLab omits the review time, check the latest commit yourself.
 

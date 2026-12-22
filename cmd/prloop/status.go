@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/751836594/gh-prloop/internal/config"
-	"github.com/751836594/gh-prloop/internal/gitlab"
 	"github.com/751836594/gh-prloop/internal/i18n"
 	"github.com/751836594/gh-prloop/internal/render"
 	"github.com/751836594/gh-prloop/internal/review"
@@ -18,15 +17,11 @@ import (
 
 const statusUsage = "usage: gh prloop status [owner/repo#123 | 'group/project!123' | URL] [flags]"
 
-// Schema v1 describes one source. Add optional fields without changing existing meanings.
 type statusResult struct {
-	SchemaVersion int               `json:"schemaVersion"`
-	Platform      string            `json:"platform"`
-	Host          string            `json:"host"`
-	Viewer        string            `json:"viewer"`
-	CheckedScope  map[string]string `json:"checkedScope"`
-	Items         []statusItem      `json:"items"`
-	Warnings      []string          `json:"warnings"`
+	summarySource
+	CheckedScope map[string]string `json:"checkedScope"`
+	Items        []statusItem      `json:"items"`
+	Warnings     []string          `json:"warnings"`
 }
 
 type statusItem struct {
@@ -92,7 +87,7 @@ func (a *app) runStatus(ctx context.Context, args []string) int {
 	}
 	result := changeStatus(pr, viewer, cfg.GitLabHost, filter, *timeline)
 	if *jsonOut {
-		return a.encodeJSON(result, "")
+		return a.writeJSONLine(result)
 	}
 	a.renderStatus(result, tr, a.style(*noColor))
 	return 0
@@ -131,11 +126,8 @@ func (a *app) fetchStatus(ctx context.Context, args []string, platform string, c
 
 func changeStatus(pr review.Change, viewer, gitlabHost string, filter *triage.BotFilter, timeline bool) statusResult {
 	res := statusResult{
-		SchemaVersion: 1, Platform: platformGitHub, Host: "github.com", Viewer: viewer,
-		CheckedScope: map[string]string{"source": "change"}, Warnings: []string{},
-	}
-	if pr.Platform == review.GitLab {
-		res.Platform, res.Host = review.GitLab, cmp.Or(gitlabHost, gitlab.DefaultHost)
+		summarySource: newSummarySource(pr.Platform, gitlabHost, viewer),
+		CheckedScope:  map[string]string{"source": "change"}, Warnings: []string{},
 	}
 	// Follow the actual author even when a reviewer is looking up the change.
 	t := triage.Classify(pr, pr.Author, filter)

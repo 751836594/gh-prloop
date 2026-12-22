@@ -269,3 +269,54 @@ func TestStatusUndatedRequestWithHumanHistory(t *testing.T) {
 		t.Fatalf("inferred follow-up from unrelated approval: %+v", got)
 	}
 }
+
+func TestInboxLatestFeedback(t *testing.T) {
+	at := time.Unix(100, 0)
+	dev := &review.Author{Login: "dev"}
+	line := 23
+	body := strings.Repeat("建议", 120)
+	pr := review.Change{
+		Author:  "alice",
+		Reviews: []review.Review{{State: "COMMENTED", Author: dev, SubmittedAt: at, Body: "earlier"}},
+		ReviewThreads: []review.Thread{{Path: "test.go", Line: &line, Comments: []review.Comment{
+			{Author: dev, CreatedAt: at.Add(time.Minute), Body: body + "!", URL: "https://example.org/note"},
+			{Author: dev, CreatedAt: at.Add(2 * time.Minute), Body: "/retest"},
+		}}},
+		Comments: []review.Comment{{Author: &review.Author{Login: "ci[bot]"}, CreatedAt: at.Add(3 * time.Minute), Body: "bot"}},
+	}
+	got := Classify(pr, pr.Author, nil)
+	e := got.LatestFeedback()
+	if e == nil || e.Kind != "thread" || e.Author != "dev" || e.Excerpt != body || !e.Truncated ||
+		e.Line == nil || *e.Line != line || e.Path != "test.go" || e.URL != "https://example.org/note" {
+		t.Fatalf("missing latest human comment or wrong Unicode excerpt: %+v", e)
+	}
+	pr.ReviewThreads[0].IsResolved = true
+	got = Classify(pr, pr.Author, nil)
+	if e := got.LatestFeedback(); e == nil || e.Kind != "comment" || e.Excerpt != "earlier" || e.Truncated {
+		t.Fatalf("expected the review comment: %+v", e)
+	}
+	pr.Reviews = append(pr.Reviews, review.Review{State: "CHANGES_REQUESTED", Author: dev, SubmittedAt: at.Add(time.Hour), Body: "fix this"})
+	got = Classify(pr, pr.Author, nil)
+	if e := got.LatestFeedback(); e == nil || e.Kind != "review" || e.State != "CHANGES_REQUESTED" || e.Excerpt != "fix this" {
+		t.Fatalf("expected the change request: %+v", e)
+	}
+}
+
+func TestReviewerInboxAction(t *testing.T) {
+	for _, tc := range []struct {
+		bucket      Bucket
+		state, want string
+	}{
+		{BucketActionRequired, "OPEN", "review"},
+		{BucketActionRequired, "MERGED", "none"},
+		{BucketConflicting, "OPEN", "none"},
+		{BucketCIFailed, "OPEN", "inspect_ci"},
+		{BucketApprovedCIFail, "OPEN", "inspect_ci"},
+		{BucketAwaitingReReview, "OPEN", "none"},
+	} {
+		item := TriagedPR{PR: review.Change{State: tc.state}, Bucket: tc.bucket}
+		if got := item.InboxAction(RoleReviewer); got != tc.want {
+			t.Errorf("%s %s: got %q, want %q", tc.state, tc.bucket, got, tc.want)
+		}
+	}
+}

@@ -134,6 +134,23 @@ gh prloop inbox --ignore-bots custom-ci-bot --json
 - `AWAITING_RE_REVIEW`：等待后续评审或答复，例如在新提交、作者留言或本地 `ack` 之后。
 - `WAITING_REVIEW`：等待评审。查看分类原因，确认是否仍有修改要求。
 
+#### 紧凑 JSON 与收件箱查找
+
+```bash
+gh prloop inbox --json --compact
+gh prloop inbox --all --json --compact --match 'retry-backoff'
+```
+
+在 GitHub 和 GitLab 上，`--compact` 搭配 `--json` 或 `--format json` 会输出单行 JSON 对象。单独使用 `--json` 仍返回完整的明细数组。
+
+- `schemaVersion` 为 `1`。`platform`、`host` 和 `viewer` 标识当前收件箱。
+- `checkedScope` 记录角色、筛选条件、本地筛选前获取的条目数（`fetched`）和实际展示的条目数（`returned`）。
+- `bucketCounts` 在本地筛选后、选择展示分组前统计全部七个分组。
+- `items` 沿用文本视图的规则，默认显示 `ACTION_REQUIRED`、`CONFLICTING`、`CI_FAILED` 和 `APPROVED_CI_FAIL`。可用 `--all` 展示全部分组，或用 `--bucket` 指定分组。每项包含关键状态，按需附上可用的失败检查名和最近一条相关反馈的原文摘录（`latestFeedback`）。
+- `limitations` 说明查询范围的限制。评审人收件箱只覆盖当前收到的评审请求，无法列出所有历史评审。
+
+所有收件箱格式都支持 `--match <text>`。它在 `--limit` 取回的条目中按项目路径、完整引用、标题或来源分支匹配子串，不区分大小写。加上 `--all` 可跨分组查找。`--match` 和 `--compact` 均不能与 `--changes` 同用。
+
 #### GitLab 合并请求（MR）
 
 ```bash
@@ -146,7 +163,7 @@ gh prloop inbox --platform gitlab --changes --json  # 与上次快照对比
 
 默认平台仍为 GitHub。GitLab 命令默认连接 GitLab.com。使用自建实例时，在 `~/.config/gh-prloop/config.json` 中设置 `gitlabHost`，例如 `{"gitlabHost":"gitlab.example.com"}`。认证优先使用 `GITLAB_TOKEN`，其次复用 `glab` 在对应主机上的登录凭据。请勿将令牌写入配置文件。将 `defaultPlatform` 设为 `gitlab` 后，直接运行 `gh prloop` 即可打开 GitLab 收件箱。
 
-合并请求显示为 `group/subgroup/project!123`。GitLab 收件箱沿用筛选、排序、分组和中英文输出。使用 `--format md` 导出 Markdown，或使用 `--json` 输出数组，每个元素都包含 `"platform": "gitlab"` 和 `pr` 字段。
+合并请求显示为 `group/subgroup/project!123`。GitLab 收件箱沿用筛选、排序、分组和中英文输出。使用 `--format md` 导出 Markdown，或单独使用 `--json` 输出数组，每个元素都包含 `"platform": "gitlab"` 和 `pr` 字段。
 
 评审人视角会检查作者在你批准或要求修改后是否提交了新代码。留言不会更新正式评审时间。如果 GitLab 没有提供评审时间，请自行核对最新提交。
 

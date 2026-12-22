@@ -35,7 +35,9 @@ var allBucketsOrdered = []triage.Bucket{
 
 type inboxOptions struct {
 	platform     string
+	gitlabHost   string
 	repoFilter   string
+	match        string
 	excludeRepos []string
 	role         triage.Role
 	sortBy       inboxSort
@@ -57,6 +59,7 @@ type inboxOptions struct {
 	extraBots    string
 	langFlag     string
 	format       inboxFormat
+	compact      bool
 	noColor      bool
 }
 
@@ -66,6 +69,7 @@ func (a *app) parseInboxOptions(args []string) (opts inboxOptions, handled bool,
 	var raw inboxRawFlags
 	fs.StringVar(&opts.platform, "platform", "", "Inbox platform: github (default), gitlab, or auto")
 	fs.StringVar(&opts.repoFilter, "repo", "", "Filter by repository or GitLab project path (comma-separated)")
+	fs.StringVar(&opts.match, "match", "", "Match a project path, title, source branch, or reference (case-insensitive)")
 	fs.StringVar(&raw.excludeRepo, "exclude-repo", "", "Exclude repositories (comma-separated owner/repo or owner/*; merged with config ignoreRepos)")
 	fs.StringVar(&raw.roleArg, "role", "author", "Triage role: author (default) or reviewer")
 	fs.StringVar(&raw.sortArg, "sort", "updated", "Sort within each bucket: updated (default), stars, or age")
@@ -84,6 +88,7 @@ func (a *app) parseInboxOptions(args []string) (opts inboxOptions, handled bool,
 	fs.StringVar(&opts.extraBots, "ignore-bots", "", "Comma-separated extra bot logins to ignore")
 	fs.StringVar(&opts.langFlag, "lang", "", "Output language (en, zh, auto)")
 	fs.BoolVar(&raw.jsonOut, "json", false, "Output machine-readable JSON")
+	fs.BoolVar(&opts.compact, "compact", false, "Return concise JSON for visible buckets with counts for all buckets")
 	fs.BoolVar(&opts.noColor, "no-color", false, "Disable ANSI color output")
 	if h, code := a.parseSubcommandFlags(fs, "inbox", args, false); h {
 		return inboxOptions{}, true, code
@@ -150,11 +155,24 @@ func (opts *inboxOptions) parseInboxFlags(fs *flag.FlagSet, raw inboxRawFlags) e
 	if err != nil {
 		return err
 	}
+	opts.match = strings.TrimSpace(opts.match)
 	opts.excludeRepos = splitCSV(raw.excludeRepo)
 	opts.sortSet = flagProvided(fs, "sort")
 	opts.showAllSet = flagProvided(fs, "all")
 	opts.noDraftsSet = flagProvided(fs, "no-drafts")
 	opts.cacheSet = flagProvided(fs, "cache")
+	return opts.validateSummaryFlags(fs)
+}
+
+func (opts inboxOptions) validateSummaryFlags(fs *flag.FlagSet) error {
+	switch {
+	case opts.changes && (opts.compact || opts.match != ""):
+		return errors.New("--changes cannot be combined with --compact or --match")
+	case opts.compact && opts.format != inboxFormatJSON:
+		return errors.New("--compact requires --json or --format json")
+	case opts.match == "" && flagProvided(fs, "match"):
+		return errors.New("--match requires a non-empty search term")
+	}
 	return nil
 }
 
@@ -226,7 +244,8 @@ func (a *app) buildInboxQuery(ctx context.Context, cfg config.Config, opts inbox
 	q.cacheKey = config.InboxCacheKeyForRole(string(opts.role), opts.repoFilter, opts.limit)
 	q.scopeKey = q.cacheKey
 	if gitLab {
-		if err := a.prepareGitLabInbox(ctx, &q, cfg.GitLabHost); err != nil {
+		q.gitlabHost = cfg.GitLabHost
+		if err := a.prepareGitLabInbox(ctx, &q); err != nil {
 			a.errf("error: %v\n", err)
 			return q, 1
 		}
@@ -235,9 +254,9 @@ func (a *app) buildInboxQuery(ctx context.Context, cfg config.Config, opts inbox
 	return q, 0
 }
 
-func (a *app) prepareGitLabInbox(ctx context.Context, q *inboxQuery, host string) error {
+func (a *app) prepareGitLabInbox(ctx context.Context, q *inboxQuery) error {
 	stars := q.sortBy == inboxSortStars
-	svc, err := a.gitlabInbox(ctx, host, stars, q.filter)
+	svc, err := a.gitlabInbox(ctx, q.gitlabHost, stars, q.filter)
 	if err != nil {
 		return err
 	}
@@ -248,7 +267,7 @@ func (a *app) prepareGitLabInbox(ctx context.Context, q *inboxQuery, host string
 	if !needsState && (q.noAcks || root == "") {
 		return nil
 	}
-	instance, err := gitlabInstanceDir(root, host)
+	instance, err := gitlabInstanceDir(root, q.gitlabHost)
 	if err != nil {
 		return err
 	}
@@ -328,6 +347,9 @@ func (a *app) outputInbox(opts inboxOptions, fetched inboxFetchResult, tr i18n.B
 	filteredOut := len(triaged) == 0 && len(fetched.prs) > 0
 	switch opts.format {
 	case inboxFormatJSON:
+		if opts.compact {
+			return a.writeJSONLine(summarizeInbox(opts, fetched, effectiveShowAll))
+		}
 		if len(opts.bucketFilter) > 0 {
 			triaged = filterTriagedByBuckets(triaged, opts.bucketFilter)
 		}
@@ -349,7 +371,7 @@ func (a *app) applyInboxPRFilters(prs []review.Change, opts inboxOptions) []revi
 	if opts.staleAfter > 0 {
 		prs = filterStalePRs(prs, a.now().UTC(), opts.staleAfter)
 	}
-	return prs
+	return filterMatchingChanges(prs, opts.match)
 }
 
 type inboxFetchResult struct {
@@ -450,7 +472,10 @@ func (a *app) loadAckState(dir string) config.State {
 
 func (a *app) pruneStaleAcks(q inboxQuery, fetched inboxFetchResult) {
 	acks := fetched.ackState.Acks
-	if len(acks) == 0 || q.role != triage.RoleAuthor || strings.TrimSpace(q.repoFilter) != "" || q.limit != 0 || fetched.fromCache {
+	if len(acks) == 0 || q.role != triage.RoleAuthor || fetched.fromCache {
+		return
+	}
+	if q.compact || q.match != "" || strings.TrimSpace(q.repoFilter) != "" || q.limit != 0 {
 		return
 	}
 	openKeys := make(map[string]struct{}, len(fetched.prs))

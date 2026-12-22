@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Check one GitHub PR or GitLab MR with `status`. Use `--json` for concise lifecycle, review and CI details, and `--timeline` for recent feedback and commits.
+- Use `inbox --json --compact` for a single-line, versioned GitHub or GitLab inbox summary with bucket counts and concise entries. Plain `--json` returns the full array.
+- Use `inbox --match <substring>` to find a PR or MR by project path, full reference, title, or source branch within the fetched inbox.
 
 ### Fixed
 

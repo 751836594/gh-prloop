@@ -5,13 +5,101 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/review"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
+
+func TestFilterMatchingChanges(t *testing.T) {
+	prs := []review.Change{
+		{
+			Repo: "org/cli", Number: 12, Title: "Fix [Parser] warnings",
+			HeadRef: "feature/Shared", Body: "private details", BaseRef: "target-only",
+		},
+		{
+			Platform: review.GitLab, Repo: "org/team/project", Number: 3,
+			Title: "Update docs", HeadRef: "feature/shared-docs",
+		},
+	}
+	for _, tc := range []struct {
+		name, query string
+		want        []string
+	}{
+		{"pull request reference", "ORG/CLI#12", []string{"org/cli#12"}},
+		{"merge request reference", "TEAM/PROJECT!3", []string{"org/team/project!3"}},
+		{"project path", "ORG/TEAM", []string{"org/team/project!3"}},
+		{"title", "[pARSer]", []string{"org/cli#12"}},
+		{"source branches in input order", "FEATURE/SHARED", []string{"org/cli#12", "org/team/project!3"}},
+		{"literal substring", "fix .*", nil},
+		{"body excluded", "private details", nil},
+		{"target branch excluded", "target-only", nil},
+		{"empty query", "", []string{"org/cli#12", "org/team/project!3"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := slices.Clone(prs)
+			var refs []string
+			for _, pr := range filterMatchingChanges(input, tc.query) {
+				refs = append(refs, pr.Ref())
+			}
+			if !slices.Equal(refs, tc.want) {
+				t.Errorf("filterMatchingChanges with %q returned %v, want %v", tc.query, refs, tc.want)
+			}
+			if !reflect.DeepEqual(input, prs) {
+				t.Error("filterMatchingChanges modified its input")
+			}
+		})
+	}
+}
+
+func TestInboxMatchReusesUnfilteredCache(t *testing.T) {
+	svc := &fakeService{
+		viewer: "me",
+		openPRs: []github.PullRequest{
+			{Repo: "org/cli", Number: 1, Title: "Improve parser"},
+			{Repo: "org/web", Number: 2, HeadRef: "feature/asset-cleanup"},
+		},
+	}
+	h := newTestHarness(svc, nil)
+	dir := t.TempDir()
+	h.app.configDir = func() (string, error) { return dir, nil }
+
+	// Populate the cache through a filtered request, then read it with and without filters.
+	for _, tc := range []struct {
+		query string
+		want  []int
+	}{
+		{"ASSET", []int{2}},
+		{"", []int{1, 2}},
+		{"PARSER", []int{1}},
+		{"missing", nil},
+	} {
+		args := []string{"inbox", "--platform=github", "--cache=1m", "--json"}
+		if tc.query != "" {
+			args = append(args, "--match", tc.query)
+		}
+		var triaged []triage.TriagedPR
+		if err := json.Unmarshal([]byte(h.followUp(t, args...)), &triaged); err != nil || triaged == nil {
+			t.Fatalf("expected JSON array for query %q: %v", tc.query, err)
+		}
+		var numbers []int
+		for _, item := range triaged {
+			numbers = append(numbers, item.PR.Number)
+		}
+		slices.Sort(numbers)
+		if !slices.Equal(numbers, tc.want) {
+			t.Errorf("inbox with query %q returned PRs %v, want %v", tc.query, numbers, tc.want)
+		}
+	}
+	if svc.listCalls != 1 {
+		t.Errorf("inbox made %d service calls across all runs, want 1", svc.listCalls)
+	}
+}
 
 func TestInboxSortExcludeRepoAndStale(t *testing.T) {
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)

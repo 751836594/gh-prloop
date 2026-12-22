@@ -122,6 +122,9 @@ func TestCompletionGenerationAndFlagParity(t *testing.T) {
 	for _, spec := range specs {
 		assertCommandFlagParity(t, spec, captured[spec.Name], scripts)
 	}
+	if !strings.Contains(scripts["zsh"], "'--match=[") || !strings.Contains(scripts["fish"], "-l match -r ") {
+		t.Error("expected --match to take a value in zsh and fish completions")
+	}
 
 	// Verify key enum values and `gh prloop` wrapper exist in all 3 shell scripts.
 	for shell, script := range scripts {

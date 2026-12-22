@@ -3,7 +3,6 @@ package prloop
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"maps"
@@ -167,16 +166,6 @@ func (a *app) runWatchTick(ctx context.Context, q inboxQuery, tick int, opts wat
 	a.renderInboxDelta(tr.WatchTitle(opts.role)+" · "+ts, fetched.viewer, delta, false, 0, st, tr)
 	if opts.notify {
 		a.sendWatchNotification(ctx, delta, tr)
-	}
-	return 0
-}
-
-func (a *app) writeJSONLine(v any) int {
-	enc := json.NewEncoder(a.stdout)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		a.errf("error encoding JSON: %v\n", err)
-		return 1
 	}
 	return 0
 }

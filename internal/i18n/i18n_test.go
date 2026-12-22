@@ -236,12 +236,16 @@ func TestSubcommandHelpSpecs(t *testing.T) {
 			t.Error("expected SubcommandHelp(nonexistent) to return false")
 		}
 		cacheOptIn, githubOnly := "GitLab caching requires an explicit --cache value", "GitHub only"
+		matchFlag, jsonOnly := "--match <text>", "Requires --json or --format json"
 		if b.IsZH() {
 			cacheOptIn, githubOnly = "GitLab 须显式传入 --cache 和时长", "仅 GitHub"
+			matchFlag, jsonOnly = "--match <文本>", "需使用 --json 或 --format json"
 		}
 		inbox, _ := b.SubcommandHelp("inbox")
-		if !strings.Contains(inbox, cacheOptIn) {
-			t.Errorf("%s inbox help missing %q", b.Lang, cacheOptIn)
+		for _, want := range []string{cacheOptIn, "\n  --compact ", "\n  " + matchFlag + " ", jsonOnly} {
+			if !strings.Contains(inbox, want) {
+				t.Errorf("%s inbox help missing %q", b.Lang, want)
+			}
 		}
 		ack, _ := b.SubcommandHelp("ack")
 		if strings.Contains(ack, githubOnly) || !strings.Contains(ack, "ack --platform gitlab --ci --all-flakes") {
