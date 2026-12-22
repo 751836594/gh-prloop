@@ -20,7 +20,7 @@
 - **防误伤 Approved PR/MR**：单独拆分 `APPROVED_CI_FAIL` 分组，防止因为一个外部 Flake 盲目强推冲掉已有 Approval。
 - **Agent 上下文打包**：支持 GitHub PR 和 GitLab MR，可提取过滤 Bot 噪音后的评审讨论、`file:line` / blob 锚点代码片段、CI 信息和可选 diff，一键喂给 Claude Code / Codex。
 
-![在终端里查看 GitHub PR 待办、诊断 CI 失败并打包 GitLab MR 评审上下文](docs/demo_zh.svg)
+![在终端里分流 GitHub PR 与 GitLab MR 待办、聚类 CI 偶发失败并打包 MR 评审上下文](docs/demo_zh.svg)
 
 ### 平台能力对照
 
