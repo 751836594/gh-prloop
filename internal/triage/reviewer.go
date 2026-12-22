@@ -84,7 +84,7 @@ func ClassifyReviewerWithDiscussion(pr review.Change, reviewerLogin string, filt
 }
 
 func (tl prTimeline) classifyReviewer(pr review.Change, reviewerLogin string, ack AckInfo) TriagedPR {
-	selfReview := tl.reviewerDecisions[strings.ToLower(strings.TrimSpace(reviewerLogin))]
+	selfReview := tl.decisionFor(reviewerLogin)
 	selfApproved := selfReview.state == "APPROVED"
 	hasReviewed := !tl.lastSelf.IsZero() || (pr.Platform == review.GitLab && selfReview.state != "")
 	reviewStatus := effectiveReviewStatus(pr.ReviewDecision, selfApproved)
@@ -115,7 +115,7 @@ func (tl prTimeline) classifyReviewer(pr review.Change, reviewerLogin string, ac
 		FailingChecks:       failing,
 		LastSelfActionAt:    tl.lastSelf,
 	}
-	res.setLastHuman(tl.allHumans)
+	res.setLastHuman(tl.allHumans, reviewerLogin)
 
 	// GitLab can retain an approval after a push.
 	if pr.Platform == review.GitLab && (authorUpdated || len(unaddressed) > 0) {

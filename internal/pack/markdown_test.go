@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/review"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
@@ -223,6 +224,62 @@ func TestRenderMarkdownReviewerDemotesHeadings(t *testing.T) {
 	}
 	if strings.Contains(out, "\n## Overview") {
 		t.Fatalf("embedded ## Overview should be demoted:\n%s", out)
+	}
+}
+
+func TestRenderMarkdownGitLabReviewerDiffChecklist(t *testing.T) {
+	const rawDiff = "diff --git a/pkg/client.go b/pkg/client.go\n@@ -1 +1 @@\n-old\n+new\n"
+	const filteredStep = "Select a changed file with `--file <path>` or inspect the diff in GitLab."
+	item := triage.TriagedPR{PR: review.Change{
+		Platform: review.GitLab, Repo: "org/repo", Number: 11, ChangedFiles: []string{"pkg/client.go"},
+	}}
+	generated := map[string]bool{"pkg/client.go": true}
+	for _, tc := range []struct {
+		name     string
+		opts     Options
+		wantStep string
+		wantDiff bool
+	}{
+		{
+			name:     "all generated",
+			opts:     Options{IncludeDiff: true, GeneratedFiles: generated},
+			wantStep: filteredStep,
+		},
+		{
+			name:     "unmatched file filter",
+			opts:     Options{IncludeDiff: true, FileFilters: []string{"other.go"}},
+			wantStep: filteredStep,
+		},
+		{
+			name:     "omitted patch takes priority over filtering",
+			opts:     Options{IncludeDiff: true, GeneratedFiles: generated, FileWarnings: []string{"omitted file patch"}},
+			wantStep: "inspect missing diffs in GitLab before drawing conclusions",
+		},
+		{
+			name:     "diff disabled",
+			wantStep: "omit `--diff=false`",
+		},
+		{
+			name:     "visible diff",
+			opts:     Options{IncludeDiff: true, FileFilters: []string{"client.go"}},
+			wantStep: "in the diff above",
+			wantDiff: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := tc.opts
+			opts.Role = triage.RoleReviewer
+			opts.DiffText = rawDiff
+			out := RenderMarkdown(item, opts)
+			_, checklist, _ := strings.Cut(out, "## Review Checklist (Reviewer Perspective)\n\n")
+			firstStep, _, _ := strings.Cut(checklist, "\n")
+			if !strings.Contains(firstStep, tc.wantStep) {
+				t.Errorf("first checklist step = %q, want it to contain %q", firstStep, tc.wantStep)
+			}
+			if got := strings.Contains(out, "\n```diff\n"); got != tc.wantDiff {
+				t.Errorf("diff shown = %t, want %t:\n%s", got, tc.wantDiff, out)
+			}
+		})
 	}
 }
 

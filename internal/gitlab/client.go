@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/751836594/gh-prloop/internal/review"
 )
 
 const (
@@ -25,10 +27,11 @@ var errQueryComplexity = errors.New("GitLab GraphQL query exceeds the complexity
 
 // Client reads the GitLab API on a single configured host over HTTPS.
 type Client struct {
-	IncludeStars bool // Only fetch project stars when sorting the inbox by popularity.
-	httpClient   *http.Client
-	baseURL      string
-	token        string
+	IncludeStars   bool                      // Only fetch project stars when sorting the inbox by popularity.
+	SkipReviewTime func(*review.Author) bool // Do not page back solely to date a filtered review.
+	httpClient     *http.Client
+	baseURL        string
+	token          string
 }
 
 // NewClient resolves credentials once for the configured host or host:port.

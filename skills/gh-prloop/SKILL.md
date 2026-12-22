@@ -75,7 +75,7 @@ For a self-managed instance, set the API host in `config.json` first, for exampl
 
 Use the inbox filters, sorting, grouping, and English or Chinese output. `--format md` exports Markdown. `--json` returns an array whose entries include `"platform": "gitlab"` and a `pr` field. Report MRs using `group/subgroup/project!123` and their GitLab links.
 
-Later comments do not renew an approval. If GitLab has no timestamp for an approval, verify the latest commit before concluding that it was reviewed. Bot filters apply to approvals without overriding GitLab's review requirements.
+General MR comments neither renew an approval nor clear replies in other discussions. If GitLab has no timestamp for an approval, verify the latest commit before concluding that it was reviewed. GitLab bot filters use account type, bot suffixes, and the configured ignore list. They apply to approvals without overriding GitLab's review requirements.
 
 GitLab inbox bypasses GitHub's local state files and runs with implicit `--no-acks`. It ignores `cacheTTL` and returns an error for explicit `--cache` or `--changes`. Keep `ack`, `watch`, `ci`, `stats`, `doctor`, and follow-up with `gh pr` or `gh api` scoped to GitHub PRs.
 
@@ -89,7 +89,7 @@ gh prloop pack --platform gitlab
 
 A GitLab reference or an HTTPS MR URL on `gitlabHost` or a configured alias selects GitLab ahead of `defaultPlatform`. An explicit `--platform github` or `--platform gitlab` must match the reference. For branch lookup, use `--platform gitlab`, `--platform auto`, or the corresponding `defaultPlatform`. Lookup supports `origin` as the fork and `upstream` as the target. If multiple MRs match, pass the full reference or URL.
 
-Reviewer mode includes existing comments and open discussions alongside the MR description and filtered diff. Read the Markdown for context, including on first review. Use `unaddressedFeedback` for pending responses only. Pack attaches blob snippets only for the source branch in its own project or the exact head commit in the source or target project. Use `--file` to inspect GitLab-generated files or `--diff=false` to skip the full diff.
+Read the reviewer Markdown for the MR description, comments, both sides of open discussions, and filtered diff. Use `unaddressedFeedback` for pending responses only. For a change request with no note, check the MR before editing. Pack uses link destinations to attach snippets for the source branch in its own project or the exact head commit in the source or target project. Use `--file` to inspect a generated file or `--diff=false` to skip the full diff.
 
 The GitLab CI section shows pipeline status and a link when available. Use `--ci=false` to omit pipeline details. If Markdown summarizes omitted diffs, use `--json` for the full `warnings` list. GitLab JSON includes `"platform": "gitlab"` and a `pr` field.
 

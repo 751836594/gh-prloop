@@ -179,7 +179,8 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 	}
 	tr.GitLab = opts.platform == review.GitLab
 
-	fetched, code := a.fetchInbox(ctx, opts, cfg, tr)
+	filter := triage.NewBotFilter(opts.includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(opts.extraBots)))
+	fetched, code := a.fetchInbox(ctx, opts, cfg, tr, filter)
 	if code != 0 {
 		return code
 	}
@@ -195,7 +196,6 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 		acks = activeAckInfoMap(ackState, a.now().UTC())
 	}
 
-	filter := triage.NewBotFilter(opts.includeBots, mergeBotLists(cfg.IgnoreBots, splitCSV(opts.extraBots)))
 	triaged := triage.TriageAllForRoleWithAckInfo(opts.role, prs, fetched.viewer, filter, acks)
 
 	return a.outputInbox(ctx, opts, fetched, triaged, ackState, tr)
@@ -248,13 +248,13 @@ type inboxFetchResult struct {
 	cacheAge  time.Duration
 }
 
-func (a *app) fetchInbox(ctx context.Context, opts inboxOptions, cfg config.Config, tr i18n.Bundle) (res inboxFetchResult, exitCode int) {
+func (a *app) fetchInbox(ctx context.Context, opts inboxOptions, cfg config.Config, tr i18n.Bundle, filter *triage.BotFilter) (res inboxFetchResult, exitCode int) {
 	if opts.platform == review.GitLab {
 		if opts.changesSet || opts.cacheSet {
 			a.errln("error: GitLab inbox does not support --cache or --changes")
 			return inboxFetchResult{}, 2
 		}
-		svc, err := a.gitlabInbox(ctx, cfg.GitLabHost, opts.sortBy == inboxSortStars)
+		svc, err := a.gitlabInbox(ctx, cfg.GitLabHost, opts.sortBy == inboxSortStars, filter)
 		if err != nil {
 			a.errf("error: %v\n", err)
 			return inboxFetchResult{}, 1

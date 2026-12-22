@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/751836594/gh-prloop/internal/review"
+	"github.com/751836594/gh-prloop/internal/triage"
 )
 
 func graphClient(t *testing.T, wantCalls int, respond func(graphQLRequest) string) *Client {
@@ -89,6 +90,40 @@ func TestInboxOnlyPagesActivityForMissingReviewTimes(t *testing.T) {
 				if tc.decision != "" && (len(pr.Reviews) != 1 || pr.Reviews[0].SubmittedAt.IsZero()) {
 					t.Fatalf("approval time missing for %s", pr.Ref())
 				}
+			}
+		})
+	}
+}
+
+func TestFilteredApprovalsDoNotRequireOlderActivity(t *testing.T) {
+	const mr = `{"id":"gid://gitlab/MergeRequest/1","iid":"1","targetProject":{"fullPath":"g/p"},
+		"approved":true,"approvedBy":{"nodes":[{"username":"build","bot":true},{"username":"release"}]},
+		"activity":{"pageInfo":{"hasPreviousPage":true,"startCursor":"older"}}}`
+	for _, tc := range []struct {
+		name    string
+		include bool
+		calls   int
+	}{
+		{"filtered", false, 1},
+		{"included", true, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := graphClient(t, tc.calls, func(req graphQLRequest) string {
+				if req.Variables["before"] == "older" {
+					return `{"data":{"mergeRequest":{"activity":{"nodes":[{"author":{"username":"build"},
+						"createdAt":"2026-01-01T00:00:00Z","systemNoteMetadata":{"action":"approved"}}]}}}}`
+				}
+				return inboxPage(mr, "")
+			})
+			filter := triage.NewBotFilter(tc.include, []string{"release"})
+			client.SkipReviewTime = filter.IsGitLabBot
+			_, changes, err := client.ListOpenPRs(context.Background(), "", 0, nil)
+			if err != nil || len(changes) != 1 {
+				t.Fatalf("got %d changes: %v", len(changes), err)
+			}
+			reviews := changes[0].Reviews
+			if len(reviews) != 2 || reviews[0].SubmittedAt.IsZero() == tc.include {
+				t.Fatalf("unexpected raw approvals: %+v", reviews)
 			}
 		})
 	}

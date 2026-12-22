@@ -36,13 +36,13 @@ func (o Options) Feedback(item *triage.TriagedPR) []triage.HumanEvent {
 // RenderMarkdown produces a token-efficient, coding-agent-ready Markdown prompt bundle.
 func RenderMarkdown(item triage.TriagedPR, opts Options) string {
 	var b strings.Builder
-	hasDiff := opts.IncludeDiff && strings.TrimSpace(opts.DiffText) != ""
+	includeDiff := opts.IncludeDiff && strings.TrimSpace(opts.DiffText) != ""
 	sections := splitDiffSections(opts.DiffText)
 	anchorDiff := sections
 	if opts.DisableAnchors {
 		anchorDiff = nil
 	}
-	if !hasDiff {
+	if !includeDiff {
 		sections = nil
 	}
 	kind := "PR"
@@ -57,11 +57,13 @@ func RenderMarkdown(item triage.TriagedPR, opts Options) string {
 	writeChangedFiles(&b, item.PR.ChangedFiles, buildFileStatsMap(item.PR.FileStats, sections), opts.Role)
 	writeFeedback(&b, opts.Feedback(&item), &item.PR, anchorDiff, opts.Role)
 	writeCIDiagnosis(&b, opts.Diagnoses, item.FailingChecks)
-	if hasDiff {
-		diff := filterDiff(sections, opts.MaxDiffLines, opts.FileFilters, opts.GeneratedFiles)
-		writeDiff(&b, kind, diff)
+	var diff *filteredDiff
+	if includeDiff {
+		filtered := filterDiff(sections, opts.MaxDiffLines, opts.FileFilters, opts.GeneratedFiles)
+		writeDiff(&b, kind, filtered)
+		diff = &filtered
 	}
-	writeNextSteps(&b, item, opts, kind, hasDiff)
+	writeNextSteps(&b, item, opts, kind, diff)
 	return b.String()
 }
 
@@ -409,13 +411,13 @@ func quoteFileList(files []string) string {
 	return strings.Join(quoted, ", ")
 }
 
-func writeNextSteps(b *strings.Builder, item triage.TriagedPR, opts Options, kind string, hasDiff bool) {
+func writeNextSteps(b *strings.Builder, item triage.TriagedPR, opts Options, kind string, diff *filteredDiff) {
 	if closedState := closedPRState(item.PR.State); closedState != "" {
 		writeClosedNextSteps(b, closedState, kind, len(item.UnaddressedFeedback))
 		return
 	}
 	if opts.Role == triage.RoleReviewer {
-		writeReviewerChecklist(b, kind, hasDiff, len(opts.FileWarnings)+len(opts.Warnings) > 0)
+		writeReviewerChecklist(b, kind, diff, len(opts.FileWarnings)+len(opts.Warnings) > 0)
 		return
 	}
 	pr := item.PR
@@ -459,12 +461,14 @@ func writeNextSteps(b *strings.Builder, item triage.TriagedPR, opts Options, kin
 	}
 }
 
-func writeReviewerChecklist(b *strings.Builder, kind string, hasDiff, incomplete bool) {
+func writeReviewerChecklist(b *strings.Builder, kind string, diff *filteredDiff, incomplete bool) {
 	b.WriteString("## Review Checklist (Reviewer Perspective)\n\n")
 	switch {
 	case incomplete:
 		b.WriteString("1. Review the available changes and inspect missing diffs in GitLab before drawing conclusions.\n")
-	case hasDiff:
+	case kind == "MR" && diff != nil && diff.content == "":
+		b.WriteString("1. Select a changed file with `--file <path>` or inspect the diff in GitLab.\n")
+	case diff != nil:
 		b.WriteString("1. Verify correctness, edge cases, error handling, and security/concurrency implications in the diff above.\n")
 	default:
 		fmt.Fprintf(b, "1. Review the %s description and changed files above (omit `--diff=false` to inspect the full diff).\n", kind)

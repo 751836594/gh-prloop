@@ -20,6 +20,7 @@ import (
 	"github.com/751836594/gh-prloop/internal/i18n"
 	"github.com/751836594/gh-prloop/internal/render"
 	"github.com/751836594/gh-prloop/internal/review"
+	"github.com/751836594/gh-prloop/internal/triage"
 )
 
 // Version is the CLI version string, injected at build time via -ldflags.
@@ -59,8 +60,8 @@ type app struct {
 	stdout        io.Writer
 	stderr        io.Writer
 	service       func(context.Context) (githubService, error)
-	gitlabInbox   func(ctx context.Context, host string, stars bool) (inboxReader, error)
-	gitlabPack    func(context.Context, string) (gitlabPackReader, error)
+	gitlabInbox   func(context.Context, string, bool, *triage.BotFilter) (inboxReader, error)
+	gitlabPack    func(context.Context, string, *triage.BotFilter) (gitlabPackReader, error)
 	tokenSource   func(context.Context) (string, error)
 	currentPR     func(context.Context, githubService) (github.PRRef, error)
 	configDir     func() (string, error)
@@ -82,6 +83,15 @@ func (a *app) style(noColor bool) render.Style {
 }
 
 func defaultApp() *app {
+	gitlabClient := func(ctx context.Context, host string, stars bool, filter *triage.BotFilter) (*gitlab.Client, error) {
+		c, err := gitlab.NewClient(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		c.IncludeStars = stars
+		c.SkipReviewTime = filter.IsGitLabBot
+		return c, nil
+	}
 	return &app{
 		stdin:  os.Stdin,
 		stdout: os.Stdout,
@@ -94,16 +104,11 @@ func defaultApp() *app {
 			github.UserAgent = "gh-prloop/" + buildVersion()
 			return github.NewClient(tok), nil
 		},
-		gitlabInbox: func(ctx context.Context, host string, stars bool) (inboxReader, error) {
-			c, err := gitlab.NewClient(ctx, host)
-			if err != nil {
-				return nil, err
-			}
-			c.IncludeStars = stars
-			return c, nil
+		gitlabInbox: func(ctx context.Context, host string, stars bool, filter *triage.BotFilter) (inboxReader, error) {
+			return gitlabClient(ctx, host, stars, filter)
 		},
-		gitlabPack: func(ctx context.Context, host string) (gitlabPackReader, error) {
-			return gitlab.NewClient(ctx, host)
+		gitlabPack: func(ctx context.Context, host string, filter *triage.BotFilter) (gitlabPackReader, error) {
+			return gitlabClient(ctx, host, false, filter)
 		},
 		tokenSource: func(ctx context.Context) (string, error) {
 			_, src, err := github.ResolveTokenWithSource(ctx)

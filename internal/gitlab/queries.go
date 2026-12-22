@@ -256,6 +256,12 @@ func (c *Client) dateReviews(ctx context.Context, mr *mergeRequest, reviews []re
 	var before string
 	for len(pending) > 0 {
 		page.setReviewTimes(pending)
+		// Keep every date we already have. Only visible reviews need older pages.
+		for login, r := range pending {
+			if !r.SubmittedAt.IsZero() || (c.SkipReviewTime != nil && c.SkipReviewTime(r.Author)) {
+				delete(pending, login)
+			}
+		}
 		if len(pending) == 0 || !page.PageInfo.HasPreviousPage {
 			return nil
 		}

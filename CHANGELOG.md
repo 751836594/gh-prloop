@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Keep GitLab commits made after approval visible to reviewers, honor bot filters for approvals, and fetch older system activity only for undated reviews.
-- Include existing comments and open discussions in GitLab reviewer packs. Skip generated diffs by default and avoid attaching snippets from unrelated projects or revisions.
+- Keep GitLab commits made after approval and pending discussion replies visible after unrelated comments. Avoid filtering human usernames by GitHub service names or fetching older activity solely for filtered reviews.
+- Include both sides of open discussions in GitLab reviewer packs. Use Markdown link destinations for snippets, skip generated diffs by default, and handle empty feedback and filtered diffs in the suggested next steps.
 - Restore GitLab `inbox` and `pack` on instances without `approvedAt`. Use system events to date current reviews and give change requests precedence over a retained approval by the same reviewer.
 - Improve GitLab credential and reference errors, preserve file positions in discussions, and summarize omitted diffs in Markdown while keeping all warnings in JSON.
 

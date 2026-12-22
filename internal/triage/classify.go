@@ -87,7 +87,10 @@ func (t TriagedPR) IsActionable() bool {
 	return t.Bucket == BucketActionRequired || t.Bucket == BucketConflicting || t.Bucket == BucketCIFailed
 }
 
-func (t *TriagedPR) setLastHuman(events []HumanEvent) {
+func (t *TriagedPR) setLastHuman(events []HumanEvent, selfLogin string) {
+	for len(events) > 0 && strings.EqualFold(events[len(events)-1].Author, selfLogin) {
+		events = events[:len(events)-1]
+	}
 	if len(events) == 0 {
 		return
 	}
@@ -131,6 +134,10 @@ func (tl *prTimeline) recordDecision(login, state string, at time.Time) {
 		return
 	}
 	tl.reviewerDecisions[key] = reviewerDecision{state: state, at: at}
+}
+
+func (tl prTimeline) decisionFor(login string) reviewerDecision {
+	return tl.reviewerDecisions[strings.ToLower(strings.TrimSpace(login))]
 }
 
 func (tl prTimeline) effectiveReview(pr *review.Change) (string, time.Time) {
@@ -222,7 +229,7 @@ func ClassifyWithAckInfo(pr review.Change, selfLogin string, filter *BotFilter, 
 		FailingChecks:       failing,
 		LastSelfActionAt:    tl.lastSelf,
 	}
-	res.setLastHuman(tl.allHumans)
+	res.setLastHuman(tl.allHumans, selfLogin)
 
 	res.Bucket, res.Reason = decideBucket(pr, approved, ackedLocally, ciFailed, ciAcked, res.LastHumanBy, len(tl.allHumans) > 0, unaddressed, failing)
 	res.CIAckedLocally = ciAcked && (res.Bucket == BucketApproved || res.Bucket == BucketAwaitingReReview)
@@ -235,9 +242,13 @@ func collectTimeline(pr review.Change, selfLogin string, filter *BotFilter, role
 	if role == RoleAuthor {
 		tl.lastSelf = lastSelfCommitDate(pr, selfLogin)
 	}
-	collectCommentEvents(&tl, pr.Comments, selfLogin, filter)
-	collectReviewEvents(&tl, &pr, selfLogin, filter, role)
-	collectThreadEvents(&tl, pr.ReviewThreads, selfLogin, filter, pr.Platform == review.GitLab && role == RoleReviewer)
+	isBot := filter.IsBot
+	if pr.Platform == review.GitLab {
+		isBot = filter.IsGitLabBot
+	}
+	collectCommentEvents(&tl, pr.Comments, selfLogin, isBot)
+	collectReviewEvents(&tl, &pr, selfLogin, isBot, role)
+	collectThreadEvents(&tl, pr.ReviewThreads, selfLogin, isBot, pr.Platform == review.GitLab && role == RoleReviewer)
 
 	sort.Slice(tl.allHumans, func(i, j int) bool { return tl.allHumans[i].Time.Before(tl.allHumans[j].Time) })
 	sort.Slice(tl.actionable, func(i, j int) bool { return tl.actionable[i].Time.Before(tl.actionable[j].Time) })
@@ -267,13 +278,13 @@ func isSelfCommit(commitAuthor, selfLogin, platform string) bool {
 	return strings.EqualFold(commitAuthor, selfLogin)
 }
 
-func collectCommentEvents(tl *prTimeline, comments []review.Comment, selfLogin string, filter *BotFilter) {
+func collectCommentEvents(tl *prTimeline, comments []review.Comment, selfLogin string, isBot func(*review.Author) bool) {
 	for _, c := range comments {
 		if isSameUser(c.Author, selfLogin) {
 			tl.bumpSelf(c.CreatedAt)
 			continue
 		}
-		if filter.IsBot(c.Author) || isBotCommandComment(c.Body) {
+		if isBot(c.Author) || isBotCommandComment(c.Body) {
 			continue
 		}
 		ev := HumanEvent{
@@ -289,23 +300,20 @@ func collectCommentEvents(tl *prTimeline, comments []review.Comment, selfLogin s
 	}
 }
 
-func collectReviewEvents(tl *prTimeline, pr *review.Change, selfLogin string, filter *BotFilter, role Role) {
+func collectReviewEvents(tl *prTimeline, pr *review.Change, selfLogin string, isBot func(*review.Author) bool, role Role) {
 	for _, r := range pr.Reviews {
-		if isSameUser(r.Author, selfLogin) {
+		self := isSameUser(r.Author, selfLogin)
+		ownGitHubReview := self && pr.Platform != review.GitLab
+		if !ownGitHubReview && isBot(r.Author) {
+			continue
+		}
+		if !ownGitHubReview || role == RoleReviewer {
+			tl.recordDecision(r.Author.Login, r.State, r.SubmittedAt)
+		}
+		if self {
 			tl.bumpSelf(r.SubmittedAt)
-			count := role == RoleReviewer
-			if pr.Platform == review.GitLab {
-				count = !filter.IsBot(r.Author)
-			}
-			if count {
-				tl.recordDecision(r.Author.Login, r.State, r.SubmittedAt)
-			}
 			continue
 		}
-		if filter.IsBot(r.Author) {
-			continue
-		}
-		tl.recordDecision(r.Author.Login, r.State, r.SubmittedAt)
 		ev := HumanEvent{
 			ID:     r.DatabaseID,
 			URL:    r.URL,
@@ -318,48 +326,43 @@ func collectReviewEvents(tl *prTimeline, pr *review.Change, selfLogin string, fi
 		if r.State == "APPROVED" || r.State == "DISMISSED" {
 			continue
 		}
-		// Empty COMMENTED reviews are wrapper envelopes for inline threads.
-		if r.State == "CHANGES_REQUESTED" || ev.Body != "" {
+		// GitLab reports the decision separately from the actual notes.
+		if ev.Body != "" || (pr.Platform != review.GitLab && r.State == "CHANGES_REQUESTED") {
 			tl.actionable = append(tl.actionable, ev)
 		}
 	}
 }
 
-func collectThreadEvents(tl *prTimeline, threads []review.Thread, selfLogin string, filter *BotFilter, gitLabReviewer bool) {
-	generalReviewAt := tl.lastSelf
+func collectThreadEvents(tl *prTimeline, threads []review.Thread, selfLogin string, isBot func(*review.Author) bool, gitLabReviewer bool) {
+	// Only a formal review applies to every discussion. General comments do not.
+	var reviewedAt time.Time
+	if gitLabReviewer {
+		reviewedAt = tl.decisionFor(selfLogin).at
+	}
 	for _, th := range threads {
 		if th.IsResolved && !gitLabReviewer {
 			continue
 		}
-		var (
-			threadSelfAt time.Time
-			threadHumans []HumanEvent
-		)
+		threadSelfAt := reviewedAt
+		start := len(tl.allHumans)
 		for _, c := range th.Comments {
-			if isSameUser(c.Author, selfLogin) {
+			self := isSameUser(c.Author, selfLogin)
+			if self {
 				if c.CreatedAt.After(threadSelfAt) {
 					threadSelfAt = c.CreatedAt
 				}
 				tl.bumpSelf(c.CreatedAt)
+			}
+			if th.IsResolved || (self && !gitLabReviewer) || isBot(c.Author) {
 				continue
 			}
-			if th.IsResolved || filter.IsBot(c.Author) {
-				continue
-			}
-			ev := makeThreadEvent(th, c)
-			tl.allHumans = append(tl.allHumans, ev)
-			threadHumans = append(threadHumans, ev)
+			tl.allHumans = append(tl.allHumans, makeThreadEvent(th, c))
 		}
-		// A re-review needs a dated reviewer action in this discussion or on the MR.
-		if gitLabReviewer {
-			if generalReviewAt.After(threadSelfAt) {
-				threadSelfAt = generalReviewAt
-			}
-			if threadSelfAt.IsZero() {
-				continue
-			}
+		if gitLabReviewer && threadSelfAt.IsZero() {
+			continue
 		}
-		for _, ev := range threadHumans {
+		// The reviewer's own questions give context, but cannot be later than their last reply.
+		for _, ev := range tl.allHumans[start:] {
 			if ev.Time.After(threadSelfAt) {
 				tl.actionable = append(tl.actionable, ev)
 			}

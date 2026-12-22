@@ -35,7 +35,7 @@ func (a *app) packGitLab(ctx context.Context, f packFlags, projects map[string]s
 			return 1
 		}
 	}
-	svc, err := a.gitlabPack(ctx, f.cfg.GitLabHost)
+	svc, err := a.gitlabPack(ctx, f.cfg.GitLabHost, f.filter)
 	if err != nil {
 		a.errf("error: %v\n", err)
 		return 1

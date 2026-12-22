@@ -47,7 +47,7 @@ var defaultBotSubstrings = []string{
 	"prow",
 }
 
-// BotFilter decides whether a GitHub author should be treated as an automated bot.
+// BotFilter decides whether an account should be treated as an automated bot.
 type BotFilter struct {
 	IncludeBots bool
 	ExtraBots   map[string]struct{}
@@ -64,6 +64,16 @@ func NewBotFilter(includeBots bool, extraLogins []string) *BotFilter {
 }
 
 func (f *BotFilter) IsBot(a *review.Author) bool {
+	return f.isBot(a, true)
+}
+
+// IsGitLabBot trusts the account type, explicit bot suffixes and configured logins.
+// GitHub service names can be part of a person's GitLab username.
+func (f *BotFilter) IsGitLabBot(a *review.Author) bool {
+	return f.isBot(a, false)
+}
+
+func (f *BotFilter) isBot(a *review.Author, matchGitHubNames bool) bool {
 	if a == nil {
 		return true
 	}
@@ -84,6 +94,9 @@ func (f *BotFilter) IsBot(a *review.Author) bool {
 		if _, ok := f.ExtraBots[login]; ok {
 			return true
 		}
+	}
+	if !matchGitHubNames {
+		return false
 	}
 	for _, hint := range defaultBotSubstrings {
 		if strings.Contains(login, hint) {

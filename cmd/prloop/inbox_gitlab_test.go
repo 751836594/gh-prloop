@@ -34,7 +34,7 @@ func TestGitLabInboxIsolatesGitHubState(t *testing.T) {
 	}}}
 	h := newTestHarness(nil, errors.New("unexpected GitHub authentication"))
 	h.app.configDir = func() (string, error) { return dir, nil }
-	h.app.gitlabInbox = func(_ context.Context, host string, stars bool) (inboxReader, error) {
+	h.app.gitlabInbox = func(_ context.Context, host string, stars bool, _ *triage.BotFilter) (inboxReader, error) {
 		if host != "gitlab.example.test:8443" || stars {
 			t.Errorf("unexpected GitLab options: %q, stars %v", host, stars)
 		}
@@ -69,9 +69,12 @@ func TestGitLabInboxUsesSharedFilters(t *testing.T) {
 		})
 	}
 	h := newTestHarness(nil, errors.New("unexpected GitHub request"))
-	h.app.gitlabInbox = func(_ context.Context, _ string, stars bool) (inboxReader, error) {
+	h.app.gitlabInbox = func(_ context.Context, _ string, stars bool, filter *triage.BotFilter) (inboxReader, error) {
 		if !stars {
 			t.Error("expected project stars for --sort stars")
+		}
+		if !filter.IsGitLabBot(&review.Author{Login: "automation"}) {
+			t.Error("expected --ignore-bots to apply to activity pagination")
 		}
 		return svc, nil
 	}
@@ -103,7 +106,7 @@ func TestGitLabReviewerInboxRendering(t *testing.T) {
 	} {
 		t.Run(tc.format+"/"+tc.group, func(t *testing.T) {
 			h := newTestHarness(nil, errors.New("unexpected GitHub request"))
-			h.app.gitlabInbox = func(context.Context, string, bool) (inboxReader, error) { return svc, nil }
+			h.app.gitlabInbox = func(context.Context, string, bool, *triage.BotFilter) (inboxReader, error) { return svc, nil }
 			args := []string{"inbox", "--platform=gitlab", "--role", "reviewer", "--format", tc.format, "--lang", tc.lang, "--group-by", tc.group, "--no-color"}
 			if code := h.app.run(context.Background(), args); code != 0 {
 				t.Fatalf("exit %d: %s", code, h.stderr)
@@ -130,7 +133,7 @@ func TestGitLabInboxReviewStates(t *testing.T) {
 		{"md", "repo", "zh", "等待流水线完成", "有人要求修改此 MR"},
 	} {
 		h := newTestHarness(nil, errors.New("unexpected GitHub request"))
-		h.app.gitlabInbox = func(context.Context, string, bool) (inboxReader, error) { return svc, nil }
+		h.app.gitlabInbox = func(context.Context, string, bool, *triage.BotFilter) (inboxReader, error) { return svc, nil }
 		args := []string{"inbox", "--platform=gitlab", "--all", "--verbose", "--format", tc.format, "--group-by", tc.group, "--lang", tc.lang}
 		if code := h.app.run(context.Background(), args); code != 0 {
 			t.Fatalf("exit %d: %s", code, h.stderr)
@@ -144,7 +147,7 @@ func TestGitLabInboxReviewStates(t *testing.T) {
 
 func TestGitLabInboxInvalidOptionsSkipAuthentication(t *testing.T) {
 	h := newTestHarness(nil, errors.New("unexpected GitHub authentication"))
-	h.app.gitlabInbox = func(context.Context, string, bool) (inboxReader, error) {
+	h.app.gitlabInbox = func(context.Context, string, bool, *triage.BotFilter) (inboxReader, error) {
 		t.Fatal("invalid options triggered authentication")
 		return nil, nil
 	}

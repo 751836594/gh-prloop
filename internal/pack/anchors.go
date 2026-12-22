@@ -24,10 +24,11 @@ const (
 )
 
 var (
-	blobAnchorRe       = regexp.MustCompile(`https?://github\.com/[^/\s]+/[^/\s]+/blob/[^/\s]+/([^\s#?]+)#L(\d+)(?:-L?(\d+))?`)
-	gitLabBlobAnchorRe = regexp.MustCompile(`(?i:https?)://[^/\s?#]+/[^?#\s]+?/-/blob/[^#\s]*#L(\d+)(?:-L?(\d+))?`)
-	inlineAnchorRe     = regexp.MustCompile(`([\w./-]+\.\w+)(?::L?|#L)(\d+)(?:-L?(\d+))?`)
-	hunkHeaderRe       = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+	blobAnchorRe        = regexp.MustCompile(`https?://github\.com/[^/\s]+/[^/\s]+/blob/[^/\s]+/([^\s#?]+)#L(\d+)(?:-L?(\d+))?`)
+	gitLabBlobAnchorRe  = regexp.MustCompile(`(?i:https?)://[^/\s?#]+/[^?#\s]+?/-/blob/[^#\s]*#L(\d+)(?:-L?(\d+))?`)
+	markdownLinkLabelRe = regexp.MustCompile(`\[[^]\r\n]*\]\([ \t]*<?((?i:https?)://)`)
+	inlineAnchorRe      = regexp.MustCompile(`([\w./-]+\.\w+)(?::L?|#L)(\d+)(?:-L?(\d+))?`)
+	hunkHeaderRe        = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
 )
 
 var anchorCodeExts = map[string]struct{}{
@@ -107,6 +108,8 @@ func ExtractEventAnchors(ev triage.HumanEvent, pr *review.Change) []CodeAnchor {
 
 	stripped := ev.Body
 	if pr.Platform == review.GitLab {
+		// A Markdown link's destination, not its label, identifies the file and line.
+		stripped = markdownLinkLabelRe.ReplaceAllString(stripped, " $1")
 		for _, m := range gitLabBlobAnchorRe.FindAllStringSubmatch(stripped, -1) {
 			if file := gitLabBlobPath(m[0], pr); file != "" {
 				add(file, m[1], m[2], newDiffSide, pr.ChangedFiles)

@@ -165,7 +165,8 @@ func TestClassifyGitLabReviewerDiscussions(t *testing.T) {
 	reviewer := &review.Author{Login: "dev"}
 	mr := review.Change{
 		Platform: review.GitLab, Author: author.Login,
-		Reviews: []review.Review{{Author: reviewer, State: "CHANGES_REQUESTED"}},
+		Reviews:  []review.Review{{Author: reviewer, State: "CHANGES_REQUESTED"}},
+		Comments: []review.Comment{{Author: reviewer, CreatedAt: at.Add(30 * time.Minute), Body: "When is the release?"}},
 		ReviewThreads: []review.Thread{
 			{Path: "one.go", Comments: []review.Comment{
 				{DatabaseID: 1, Author: author, CreatedAt: at.Add(time.Minute)},
@@ -188,11 +189,33 @@ func TestClassifyGitLabReviewerDiscussions(t *testing.T) {
 	if pending := got.UnaddressedFeedback; len(pending) != 1 || pending[0].ID != 4 {
 		t.Fatalf("feedback = %+v, want only the reply in the other discussion", pending)
 	}
+	if got.LastHumanBy != author.Login || !got.LastSelfActionAt.Equal(at.Add(time.Hour)) {
+		t.Fatalf("reviewer's question changed the last participant: %s at %v", got.LastHumanBy, got.LastSelfActionAt)
+	}
 	mr.ReviewDecision = "APPROVED"
 	mr.Reviews = []review.Review{{Author: reviewer, State: "APPROVED", SubmittedAt: at.Add(time.Hour)}}
 	got = ClassifyReviewer(mr, reviewer.Login, nil)
 	if got.Bucket != BucketApproved || len(got.UnaddressedFeedback) != 0 {
 		t.Fatalf("approval after reply gave %s (%q), feedback %+v", got.Bucket, got.Reason, got.UnaddressedFeedback)
+	}
+}
+
+func TestGitLabHumanApprovals(t *testing.T) {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	for _, login := range []string{"devin.lee", "claude-martin"} {
+		dev := &review.Author{Login: login, TypeName: "User"}
+		mr := review.Change{
+			Platform: review.GitLab, Author: "alice", ReviewDecision: "APPROVED",
+			Reviews: []review.Review{{Author: dev, State: "APPROVED", SubmittedAt: at}},
+		}
+		if got := Classify(mr, "alice", nil); got.Bucket != BucketApproved {
+			t.Errorf("approval by %s: got %s", login, got.Bucket)
+		}
+		mr.HeadCommitAuthor, mr.HeadCommitDate = mr.Author, at.Add(time.Minute)
+		mr.Comments = []review.Comment{{Author: dev, CreatedAt: at.Add(2 * time.Minute), Body: "See also the docs"}}
+		if got := ClassifyReviewer(mr, login, nil); got.Bucket != BucketActionRequired {
+			t.Errorf("push after %s approved: got %s", login, got.Bucket)
+		}
 	}
 }
 

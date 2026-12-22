@@ -36,6 +36,17 @@ func TestExtractEventAnchors(t *testing.T) {
 		}
 	})
 
+	t.Run("keeps GitHub Markdown link and label anchors", func(t *testing.T) {
+		ev := triage.HumanEvent{Body: "[pkg/auth/token.go:8](https://github.com/org/repo/blob/deadbeef/pkg/auth/token.go#L12)"}
+		want := []CodeAnchor{
+			{Path: "pkg/auth/token.go", StartLine: 12, EndLine: 12, matchExactPath: true},
+			{Path: "pkg/auth/token.go", StartLine: 8, EndLine: 8, matchExactPath: true},
+		}
+		if got := ExtractEventAnchors(ev, pr); !slices.Equal(got, want) {
+			t.Fatalf("anchors = %+v, want %+v", got, want)
+		}
+	})
+
 	t.Run("skips duplicate anchor already covered by inline review DiffHunk", func(t *testing.T) {
 		ev := triage.HumanEvent{
 			Author:   "rev",
@@ -158,6 +169,57 @@ func TestExtractGitLabBlobAnchors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExtractGitLabMarkdownBlobAnchors(t *testing.T) {
+	const (
+		origin       = "https://gitlab.example.test"
+		project      = origin + "/group/project"
+		blob         = project + "/-/blob/"
+		label        = "pkg/foo.go:8"
+		rejectedURL  = origin + "/other/project/-/blob/main/pkg/foo.go#L8"
+		rejectedLink = "[" + label + "](" + rejectedURL + ")"
+		validURL     = blob + "topic/pkg/bar.go#L15-L17"
+	)
+	mr := &review.Change{
+		Platform: review.GitLab, URL: project + "/-/merge_requests/12",
+		Repo: "group/project", HeadRepo: "group/project", HeadRef: "topic", BaseRef: "main",
+		HeadSHA: "0123456789abcdef0123456789abcdef01234567", ChangedFiles: []string{"pkg/foo.go", "pkg/bar.go"},
+	}
+	fromLink := CodeAnchor{Path: "pkg/bar.go", StartLine: 15, EndLine: 17, diffSide: newDiffSide, matchExactPath: true}
+	fromProse := CodeAnchor{Path: "pkg/foo.go", StartLine: 8, EndLine: 8, matchExactPath: true}
+	for _, tt := range []struct {
+		name, body string
+		want       []CodeAnchor
+	}{
+		{name: "other project", body: rejectedLink},
+		{name: "link with title", body: "[" + label + "](" + rejectedURL + ` "old implementation")`},
+		{name: "GitHub link on GitLab", body: "[" + label + "](https://github.com/org/repo/blob/main/pkg/foo.go#L8)"},
+		{name: "historical commit", body: "[" + label + "](" + blob + "deadbeef/pkg/foo.go#L8)"},
+		{name: "target branch", body: "[" + label + "](" + blob + "main/pkg/foo.go#L8)"},
+		{name: "file link without line", body: "[" + label + "](" + blob + "topic/pkg/foo.go)"},
+		{name: "label also appears in prose", body: rejectedLink + " and `" + label + "`", want: []CodeAnchor{fromProse}},
+		{name: "destination supplies path and lines", body: "[" + label + "](" + validURL + ")", want: []CodeAnchor{fromLink}},
+		{name: "URL in label", body: "[" + validURL + "](" + rejectedURL + ")"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ev := triage.HumanEvent{Body: tt.body}
+			if got := ExtractEventAnchors(ev, mr); !slices.Equal(got, tt.want) {
+				t.Fatalf("anchors = %+v, want %+v", got, tt.want)
+			}
+			if got := HasCommentAnchors([]triage.HumanEvent{ev}, mr); got != (len(tt.want) > 0) {
+				t.Fatalf("HasCommentAnchors = %t", got)
+			}
+		})
+	}
+
+	t.Run("preserves rejected link in pack output", func(t *testing.T) {
+		item := triage.TriagedPR{PR: *mr, UnaddressedFeedback: []triage.HumanEvent{{Body: rejectedLink}}}
+		const diff = "diff --git a/pkg/foo.go b/pkg/foo.go\n--- a/pkg/foo.go\n+++ b/pkg/foo.go\n@@ -8 +8 @@\n-old\n+current\n"
+		if got := RenderMarkdown(item, Options{DiffText: diff}); !strings.Contains(got, rejectedLink) || strings.Contains(got, "Referenced diff context") {
+			t.Fatalf("expected original link without diff context:\n%s", got)
+		}
+	})
 }
 
 func TestExtractAnchorDiffSnippetAndRender(t *testing.T) {

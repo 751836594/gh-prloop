@@ -45,7 +45,7 @@ func (s *fakeGitLabPack) FetchMRDiff(_ context.Context, ref gitlab.MRRef) ([]git
 
 func gitLabPackHarness(s *fakeGitLabPack) testHarness {
 	h := newTestHarness(nil, errors.New("unexpected GitHub authentication"))
-	h.app.gitlabPack = func(context.Context, string) (gitlabPackReader, error) { return s, nil }
+	h.app.gitlabPack = func(context.Context, string, *triage.BotFilter) (gitlabPackReader, error) { return s, nil }
 	return h
 }
 
@@ -69,7 +69,7 @@ func TestGitLabPackMatchesInbox(t *testing.T) {
 	}
 	s := &fakeGitLabPack{mr: mr, diffs: []gitlab.Diff{{OldPath: "old name.go", NewPath: "new name.go", RenamedFile: true, Patch: "@@ -8 +1 @@\n-old value\n+replacement\n"}}}
 	h := gitLabPackHarness(s)
-	h.app.gitlabInbox = func(context.Context, string, bool) (inboxReader, error) {
+	h.app.gitlabInbox = func(context.Context, string, bool, *triage.BotFilter) (inboxReader, error) {
 		return &fakeService{viewer: "me", openPRs: []review.Change{mr}}, nil
 	}
 	var inbox []triage.TriagedPR
@@ -132,6 +132,33 @@ func TestGitLabPackInitialReviewDiscussion(t *testing.T) {
 		if strings.Contains(got.Markdown, unexpected) {
 			t.Errorf("unexpected %q in reviewer pack", unexpected)
 		}
+	}
+}
+
+func TestGitLabReviewerPackKeepsBothSidesOfOpenDiscussion(t *testing.T) {
+	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	me, author := &review.Author{Login: "me"}, &review.Author{Login: "alice"}
+	mr := review.Change{
+		Platform: review.GitLab, Repo: "g/p", Number: 1, Author: author.Login,
+		ReviewThreads: []review.Thread{
+			{DiscussionID: "open", Comments: []review.Comment{
+				{Author: me, CreatedAt: at, Body: "Should we retry?"},
+				{Author: author, CreatedAt: at.Add(time.Minute), Body: "Yes, updated."},
+			}},
+			{IsResolved: true, Comments: []review.Comment{{Author: me, CreatedAt: at, Body: "Resolved question"}}},
+		},
+	}
+	h := gitLabPackHarness(&fakeGitLabPack{mr: mr})
+	if code := h.app.run(context.Background(), []string{"pack", "g/p!1", "--role=reviewer", "--json"}); code != 0 {
+		t.Fatal(h.stderr.String())
+	}
+	var got packJSONBundle
+	if err := json.Unmarshal(h.stdout.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	assertContainsAll(t, got.Markdown, "Should we retry?", "Yes, updated.")
+	if strings.Contains(got.Markdown, "Resolved question") || len(got.UnaddressedFeedback) != 1 || got.UnaddressedFeedback[0].Author != author.Login {
+		t.Fatalf("expected only the author's reply to be pending: %+v", got.UnaddressedFeedback)
 	}
 }
 
@@ -265,6 +292,7 @@ func TestGitLabPackCopyAndWarnings(t *testing.T) {
 func TestGitLabPackMissingFeedbackAndDiff(t *testing.T) {
 	s := &fakeGitLabPack{mr: review.Change{
 		Platform: review.GitLab, Repo: "g/p", Number: 2, ReviewDecision: "CHANGES_REQUESTED",
+		Reviews:      []review.Review{{Author: &review.Author{Login: "alice"}, State: "CHANGES_REQUESTED", SubmittedAt: time.Unix(10, 0)}},
 		ChangedFiles: []string{"a.go", "b.go"},
 	}, diffs: []gitlab.Diff{{NewPath: "a.go", Patch: "@@ -0,0 +1 @@\n+added\n"}}}
 	h := gitLabPackHarness(s)
@@ -272,6 +300,9 @@ func TestGitLabPackMissingFeedbackAndDiff(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, h.stderr)
 	}
 	assertContainsAll(t, h.stdout.String(), "1 of 2 changed files", "Check the change request on the MR", "+added")
+	if strings.Contains(h.stdout.String(), "Push the commit") || strings.Contains(h.stdout.String(), "Unaddressed Human Feedback") {
+		t.Fatal("a change request without a note must not invent feedback or suggest pushing")
+	}
 }
 
 func TestGitLabPackKeepsAllWarningsInJSON(t *testing.T) {
@@ -303,7 +334,7 @@ func TestPackPlatformSelection(t *testing.T) {
 	h.app.configDir = func() (string, error) { return dir, nil }
 	s := &fakeGitLabPack{mr: review.Change{Platform: review.GitLab, Repo: "g/sub/p", Number: 8, ChangedFiles: []string{"src.go"}}}
 	authCalls := 0
-	h.app.gitlabPack = func(_ context.Context, host string) (gitlabPackReader, error) {
+	h.app.gitlabPack = func(_ context.Context, host string, _ *triage.BotFilter) (gitlabPackReader, error) {
 		authCalls++
 		if host != cfg.GitLabHost {
 			t.Fatalf("unexpected API host %q", host)
@@ -351,7 +382,7 @@ func TestPackUnreadableGitLabConfig(t *testing.T) {
 	}
 	h := newTestHarness(nil, errors.New("unexpected GitHub authentication"))
 	h.app.configDir = func() (string, error) { return dir, nil }
-	h.app.gitlabPack = func(context.Context, string) (gitlabPackReader, error) {
+	h.app.gitlabPack = func(context.Context, string, *triage.BotFilter) (gitlabPackReader, error) {
 		t.Fatal("must not fall back to gitlab.com when the host configuration is unreadable")
 		return nil, nil
 	}
@@ -363,7 +394,7 @@ func TestPackUnreadableGitLabConfig(t *testing.T) {
 func TestGitLabPackChecksLocalSourceBeforeAuth(t *testing.T) {
 	testFetchRemotes(t, []string{"remote", "add", "origin", "git@github.com:org/repo.git"})
 	h := newTestHarness(nil, nil)
-	h.app.gitlabPack = func(context.Context, string) (gitlabPackReader, error) {
+	h.app.gitlabPack = func(context.Context, string, *triage.BotFilter) (gitlabPackReader, error) {
 		t.Fatal("unusable local source should not trigger authentication")
 		return nil, nil
 	}

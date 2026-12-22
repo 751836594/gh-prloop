@@ -192,11 +192,6 @@ func (page *activityPage) setReviewTimes(pending map[string]*review.Review) {
 			r.SubmittedAt = n.CreatedAt
 		}
 	}
-	for login, r := range pending {
-		if !r.SubmittedAt.IsZero() {
-			delete(pending, login)
-		}
-	}
 }
 
 func (mr *mergeRequest) applyNotes(pr *review.Change) error {

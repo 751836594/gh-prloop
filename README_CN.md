@@ -111,7 +111,9 @@ gh-prloop inbox --platform gitlab --role reviewer --repo group/subgroup/project
 
 合并请求显示为 `group/subgroup/project!123`。GitLab 收件箱沿用筛选、排序、分组和中英文输出。使用 `--format md` 导出 Markdown，或使用 `--json` 输出数组，每个元素都包含 `"platform": "gitlab"` 和 `pr` 字段。
 
-评审人视角会用批准时间判断作者是否提交了新代码，之后的普通留言不会更新批准时间。如果 GitLab 没有提供批准时间，请核对最新提交。Bot 筛选也适用于审批记录，GitLab 的审批要求仍然有效。
+评审人视角会用批准时间判断作者是否提交了新代码。在 MR 首页留言不会更新批准时间，也不会清除其他讨论中待处理的回复。如果 GitLab 没有提供批准时间，请核对最新提交。
+
+工具根据 GitLab 账户类型、机器人后缀（`[bot]`、`-bot`、`_bot`）以及 `--ignore-bots` 或 `ignoreBots` 指定的名单过滤机器人，审批记录也适用。用 `--include-bots` 可以包含这些账号。GitLab 的审批要求仍然有效。
 
 GitLab 收件箱跳过 GitHub 的本地状态文件，默认按 `--no-acks` 运行。它会忽略 `cacheTTL`，显式传入 `--cache` 或 `--changes` 会报错。`ack`、`watch`、`ci`、`stats` 和 `doctor` 仅支持 GitHub。
 
@@ -155,9 +157,9 @@ gh prloop pack --platform gitlab
 
 要查找当前分支对应的开放 MR，省略引用并传入 `--platform gitlab`，也可以将 `defaultPlatform` 设为 `gitlab`。设为 `auto` 时会根据 Git 远程仓库的拉取地址选择平台。支持 `origin` 指向 fork、`upstream` 指向目标项目的工作流。若同一分支匹配到多个 MR，请传入完整的 MR 引用或链接。
 
-`--role reviewer` 默认附带 MR 描述、已有评论、未解决的讨论和过滤后的 diff，首次评审也能看到这些内容。JSON 中的 `unaddressedFeedback` 只列出等待你回复的反馈。用 `--diff=false` 省略完整 diff，用 `--file` 查看 GitLab 标记为自动生成的文件。
+`--role reviewer` 默认附带 MR 描述、已有评论、未解决讨论中的双方对话和过滤后的 diff。JSON 中的 `unaddressedFeedback` 只列出等待你回复的反馈。如果 GitLab 显示有人要求修改但没有具体留言，请打开 MR 查看详情。用 `--diff=false` 省略完整 diff，用 `--file` 查看自动生成的文件。
 
-对于评论中的 GitLab 文件链接，只有指向源项目的当前源分支，或指向源项目、目标项目中与 MR 最新提交完全匹配的 SHA 时，Pack 才会附上代码片段。其他链接保留原文。
+Pack 根据 Markdown 链接的目标地址定位代码。只有链接指向源项目的当前源分支，或指向源项目、目标项目中与 MR 最新提交完全匹配的 SHA 时，才会附上代码片段。其他链接保留原文。
 
 GitLab 提供流水线信息时，CI 部分会显示其状态和链接。用 `--ci=false` 跳过流水线详情。如果 GitLab 省略了部分 diff，Markdown 最多列出 5 个受影响的文件，并汇总其余数量。GitLab 的 JSON 输出保留完整的 `warnings` 列表和 `pr` 字段，并带有 `"platform": "gitlab"`。
 
