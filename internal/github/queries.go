@@ -590,7 +590,7 @@ func (c *Client) ListOpenPRs(
 	limit int,
 	onProgress func(loaded int),
 ) (review.Viewer, []review.Change, error) {
-	repos, err := parseRepoFilters(repoFilter)
+	repos, err := ParseRepoFilters(repoFilter)
 	if err != nil {
 		return review.Viewer{}, nil, err
 	}
@@ -612,7 +612,7 @@ func (c *Client) ListReviewRequestedPRs(
 	limit int,
 	onProgress func(loaded int),
 ) (review.Viewer, []review.Change, error) {
-	repos, err := parseRepoFilters(repoFilter)
+	repos, err := ParseRepoFilters(repoFilter)
 	if err != nil {
 		return review.Viewer{}, nil, err
 	}
@@ -627,7 +627,8 @@ func (c *Client) ListReviewRequestedPRs(
 	return c.listSearchOpenPRs(ctx, searchQuery, false, limit, pageSize, onProgress)
 }
 
-func parseRepoFilters(raw string) ([]string, error) {
+// ParseRepoFilters validates and deduplicates comma-separated owner/repo names.
+func ParseRepoFilters(raw string) ([]string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, nil
 	}

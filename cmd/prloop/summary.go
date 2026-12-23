@@ -55,28 +55,33 @@ type inboxScope struct {
 	FromCache       bool            `json:"fromCache,omitempty"`
 }
 
+// Review evidence can differ between the author and reviewer of the same change.
+type reviewEvidence struct {
+	EffectiveReview    string     `json:"effectiveReview,omitempty"`
+	ChangesRequestedAt *time.Time `json:"changesRequestedAt,omitempty"`
+	AuthorCommentAt    *time.Time `json:"authorCommentAt,omitempty"`
+}
+
 type changeSummary struct {
-	Ref                string                `json:"ref"`
-	Title              string                `json:"title"`
-	URL                string                `json:"url"`
-	State              string                `json:"state"`
-	Author             string                `json:"author,omitempty"`
-	HeadSHA            string                `json:"headSha,omitempty"`
-	Mergeable          string                `json:"mergeable,omitempty"`
-	IsDraft            bool                  `json:"isDraft,omitempty"`
-	UpdatedAt          *time.Time            `json:"updatedAt,omitempty"`
-	Bucket             triage.Bucket         `json:"bucket,omitempty"`
-	ReviewDecision     string                `json:"reviewDecision"`
-	EffectiveReview    string                `json:"effectiveReview,omitempty"`
-	ChangesRequestedAt *time.Time            `json:"changesRequestedAt,omitempty"`
-	AuthorCommentAt    *time.Time            `json:"authorCommentAt,omitempty"`
-	FeedbackCount      int                   `json:"feedbackCount,omitempty"`
-	LatestFeedback     *triage.ProgressEvent `json:"latestFeedback,omitempty"`
-	CIState            string                `json:"ciState"`
-	FailingChecks      []string              `json:"failingChecks,omitempty"`
-	AckedLocally       bool                  `json:"ackedLocally,omitempty"`
-	CIAckedLocally     bool                  `json:"ciAckedLocally,omitempty"`
-	NextAction         string                `json:"nextAction"`
+	Ref            string        `json:"ref"`
+	Title          string        `json:"title"`
+	URL            string        `json:"url"`
+	State          string        `json:"state"`
+	Author         string        `json:"author,omitempty"`
+	HeadSHA        string        `json:"headSha,omitempty"`
+	Mergeable      string        `json:"mergeable,omitempty"`
+	IsDraft        bool          `json:"isDraft,omitempty"`
+	UpdatedAt      *time.Time    `json:"updatedAt,omitempty"`
+	Bucket         triage.Bucket `json:"bucket,omitempty"`
+	ReviewDecision string        `json:"reviewDecision"`
+	reviewEvidence
+	FeedbackCount  int                   `json:"feedbackCount,omitempty"`
+	LatestFeedback *triage.ProgressEvent `json:"latestFeedback,omitempty"`
+	CIState        string                `json:"ciState"`
+	FailingChecks  []string              `json:"failingChecks,omitempty"`
+	AckedLocally   bool                  `json:"ackedLocally,omitempty"`
+	CIAckedLocally bool                  `json:"ciAckedLocally,omitempty"`
+	NextAction     string                `json:"nextAction"`
 }
 
 func summarizeScope(opts inboxOptions, fetched inboxFetchResult, showAll bool) inboxScope {
@@ -99,17 +104,22 @@ func summarizeScope(opts inboxOptions, fetched inboxFetchResult, showAll bool) i
 	return scope
 }
 
+func inboxLimitations(role triage.Role) []string {
+	limitations := []string{"recent_history"}
+	if role == triage.RoleReviewer {
+		limitations = append(limitations, "historical_reviews_not_included")
+	}
+	return limitations
+}
+
 func summarizeInbox(opts inboxOptions, fetched inboxFetchResult, showAll bool) inboxSummary {
 	scope := summarizeScope(opts, fetched, showAll)
 	res := inboxSummary{
 		summarySource: newSummarySource(opts.platform, opts.gitlabHost, fetched.viewer),
 		BucketCounts:  make(map[triage.Bucket]int, len(allBucketsOrdered)),
 		Items:         []changeSummary{},
-		Limitations:   []string{"recent_history"},
+		Limitations:   inboxLimitations(opts.role),
 		Warnings:      append([]string{}, fetched.warnings...),
-	}
-	if opts.role == triage.RoleReviewer {
-		res.Limitations = append(res.Limitations, "historical_reviews_not_included")
 	}
 	for _, b := range allBucketsOrdered {
 		res.BucketCounts[b] = 0

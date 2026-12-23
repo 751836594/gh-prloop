@@ -255,7 +255,7 @@ func diagnoseSinglePR(ctx context.Context, svc githubService, ref github.PRRef, 
 		Files:         len(pr.ChangedFiles),
 		Diagnoses:     jobs,
 		headSHA:       pr.HeadSHA,
-		failingChecks: item.FailingChecks,
+		failingChecks: triage.FailingCheckKeys(pr.Checks),
 		partialChecks: pr.ChecksTruncated,
 		viewer:        viewer,
 	}

@@ -285,9 +285,7 @@ func ClassifyWithAckInfo(pr review.Change, selfLogin string, filter *BotFilter, 
 		cutoff = later(cutoff, lastApproval.Add(approvalGraceWindow))
 	}
 	unaddressed := tl.unaddressed(&pr, RoleAuthor, cutoff, ack.At)
-	failing := FailingCheckNames(pr.Checks)
-	ciFailed := IsCIFailed(pr.CIState, failing)
-	ciAcked := ciFailed && ack.MatchesCI(pr.HeadSHA, failing)
+	failing, ciFailed, ciAcked := classifyCI(&pr, ack)
 
 	res := TriagedPR{
 		PR:                  pr,
@@ -545,13 +543,35 @@ func (tl *prTimeline) unaddressed(pr *review.Change, role Role, cutoff, ackAt ti
 	return out
 }
 
+func classifyCI(pr *review.Change, ack AckInfo) (failing []string, failed, acked bool) {
+	failing = FailingCheckNames(pr.Checks)
+	failed = IsCIFailed(pr.CIState, failing)
+	acked = failed && ack.CIHeadSHA != "" && ack.MatchesCI(pr.HeadSHA, FailingCheckKeys(pr.Checks))
+	return failing, failed, acked
+}
+
 // FailingCheckNames returns the names of all failing check runs/contexts on a PR.
 func FailingCheckNames(checks []review.Check) []string {
+	return failingChecks(checks, false)
+}
+
+// FailingCheckKeys distinguishes retries of the same job without changing display names.
+// Checks without a job ID retain their name-only key.
+func FailingCheckKeys(checks []review.Check) []string {
+	return failingChecks(checks, true)
+}
+
+func failingChecks(checks []review.Check, withJobID bool) []string {
 	var names []string
 	for _, ch := range checks {
-		if IsFailingConclusion(ch.Conclusion) || IsFailingConclusion(ch.Status) {
-			names = append(names, ch.Name)
+		if !IsFailingConclusion(ch.Conclusion) && !IsFailingConclusion(ch.Status) {
+			continue
 		}
+		name := ch.Name
+		if withJobID && ch.JobID > 0 {
+			name = fmt.Sprintf("%s@%d", strings.TrimSpace(name), ch.JobID)
+		}
+		names = append(names, name)
 	}
 	return names
 }

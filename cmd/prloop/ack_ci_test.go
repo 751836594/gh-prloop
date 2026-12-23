@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/junwen-lu/gh-prloop/internal/github"
+	"github.com/junwen-lu/gh-prloop/internal/triage"
 )
 
 func TestAckCIFlakeSnoozeEndToEnd(t *testing.T) {
@@ -79,6 +80,45 @@ func TestAckCIFlakeSnoozeEndToEnd(t *testing.T) {
 
 	// 5. inbox --no-acks bypasses the CI snooze and surfaces APPROVED_CI_FAIL again.
 	assertInboxContains(t, &h, []string{"inbox", "--no-acks", "--no-color"}, "APPROVED_CI_FAIL")
+
+	// A legacy name-only ACK cannot identify this GitHub Actions job.
+	svc.openPRs[0].Checks[0].JobID = 101
+	assertInboxContains(t, &h, []string{"inbox", "--cache=0", "--no-color"}, "APPROVED_CI_FAIL")
+}
+
+func TestAckCIResurfacesSameSHAJobRetry(t *testing.T) {
+	const checkName = "unit tests"
+	pr := github.PullRequest{
+		Repo: "org/repo", Number: 5, HeadSHA: "abc123456789", ReviewDecision: "APPROVED", CIState: "FAILURE",
+		Checks: []github.CheckContext{{Name: checkName, Conclusion: "FAILURE", JobID: 101}},
+	}
+	svc := &fakeService{viewer: "me", pr: pr, openPRs: []github.PullRequest{pr}}
+	h := newTestHarness(svc, nil)
+	cfgDir := t.TempDir()
+	h.app.configDir = func() (string, error) { return cfgDir, nil }
+
+	h.followUp(t, "ack", pr.Ref(), "--ci")
+	if original := h.compactInbox(t, "--platform=github"); len(original.Items) != 0 {
+		t.Fatalf("acknowledged job should stay hidden: %+v", original.Items)
+	}
+
+	svc.openPRs[0].Checks[0].JobID = 102
+	items := h.compactInbox(t, "--platform=github").Items
+	if len(items) != 1 {
+		t.Fatalf("expected the failed retry on the same SHA in the inbox, got %+v", items)
+	}
+	item := items[0]
+	if item.Ref != pr.Ref() || item.Bucket != triage.BucketApprovedCIFail || item.NextAction != "inspect_ci" || item.CIAckedLocally {
+		t.Fatalf("unexpected inbox item for failed retry: %+v", item)
+	}
+	if checks := item.FailingChecks; len(checks) != 1 || checks[0] != checkName {
+		t.Fatalf("failing checks = %q, want [%q]", checks, checkName)
+	}
+
+	h.followUp(t, "ack", pr.Ref(), "--ci")
+	if got := h.compactInbox(t, "--platform=github"); len(got.Items) != 0 {
+		t.Fatalf("acknowledging the retry should snooze it: %+v", got.Items)
+	}
 }
 
 func assertInboxContains(t *testing.T, h *testHarness, args []string, wants ...string) {

@@ -113,22 +113,21 @@ func sortTriagedPRs(triaged []triage.TriagedPR, sortBy inboxSort) {
 		return
 	}
 	sort.SliceStable(triaged, func(i, j int) bool {
-		oi, oj := triage.BucketOrder(triaged[i].Bucket), triage.BucketOrder(triaged[j].Bucket)
-		if oi != oj {
-			return oi < oj
-		}
-		switch sortBy {
-		case inboxSortStars:
-			if triaged[i].PR.RepoStars != triaged[j].PR.RepoStars {
-				return triaged[i].PR.RepoStars > triaged[j].PR.RepoStars
-			}
-			return triaged[i].PR.UpdatedAt.After(triaged[j].PR.UpdatedAt)
-		case inboxSortAge:
-			return triaged[i].PR.UpdatedAt.Before(triaged[j].PR.UpdatedAt)
-		default:
-			return triaged[i].PR.UpdatedAt.After(triaged[j].PR.UpdatedAt)
-		}
+		return inboxLess(&triaged[i], &triaged[j], sortBy)
 	})
+}
+
+func inboxLess(a, b *triage.TriagedPR, sortBy inboxSort) bool {
+	if a.Bucket != b.Bucket {
+		return triage.BucketOrder(a.Bucket) < triage.BucketOrder(b.Bucket)
+	}
+	if sortBy == inboxSortStars && a.PR.RepoStars != b.PR.RepoStars {
+		return a.PR.RepoStars > b.PR.RepoStars
+	}
+	if sortBy == inboxSortAge {
+		return a.PR.UpdatedAt.Before(b.PR.UpdatedAt)
+	}
+	return a.PR.UpdatedAt.After(b.PR.UpdatedAt)
 }
 
 func formatCompactStars(stars int) string {

@@ -12,7 +12,7 @@ import (
 	"github.com/junwen-lu/gh-prloop/internal/github"
 )
 
-func newAckFlakesFixture(t *testing.T) (h testHarness, cfgDir, flakyHeadSHA string) {
+func newAckFlakesFixture(t *testing.T) (h testHarness, cfgDir string, svc *fakeService) {
 	t.Helper()
 	t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
 	flakyPR := github.PullRequest{
@@ -47,7 +47,7 @@ func newAckFlakesFixture(t *testing.T) (h testHarness, cfgDir, flakyHeadSHA stri
 	partialDetail.ChecksTruncated = true
 	conflict := flakyPR
 	conflict.Number, conflict.Mergeable = 404, "CONFLICTING"
-	svc := &fakeService{
+	svc = &fakeService{
 		viewer:  "me",
 		openPRs: []github.PullRequest{flakyPR, regressionPR, partialPR, conflict},
 		prsByRef: map[string]github.PullRequest{
@@ -65,7 +65,7 @@ func newAckFlakesFixture(t *testing.T) (h testHarness, cfgDir, flakyHeadSHA stri
 	h = newTestHarness(svc, nil)
 	h.app.configDir = func() (string, error) { return cfgDir, nil }
 	h.app.now = func() time.Time { return t0.Add(time.Hour) }
-	return h, cfgDir, flakyPR.HeadSHA
+	return h, cfgDir, svc
 }
 
 func TestAckCIAllFlakesDryRun(t *testing.T) {
@@ -100,7 +100,9 @@ func TestAckCIAllFlakesDryRun(t *testing.T) {
 }
 
 func TestAckCIAllFlakesApply(t *testing.T) {
-	h, cfgDir, flakyHeadSHA := newAckFlakesFixture(t)
+	h, cfgDir, svc := newAckFlakesFixture(t)
+	const flakyRef = "org/flaky#101"
+	flakyPR := svc.prsByRef[flakyRef]
 
 	if code := h.app.run(context.Background(), []string{
 		"ack", "--ci", "--all-flakes", "--note", "runner flake", "--until", "7d", "--lang", "zh", "--no-color",
@@ -112,7 +114,7 @@ func TestAckCIAllFlakesApply(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadState: %v", err)
 	}
-	if _, ok := st.Acks["org/flaky#101"]; !ok {
+	if _, ok := st.Acks[flakyRef]; !ok {
 		t.Fatalf("expected org/flaky#101 in state.json: %+v", st)
 	}
 	if _, ok := st.Acks["org/real#202"]; ok {
@@ -121,10 +123,23 @@ func TestAckCIAllFlakesApply(t *testing.T) {
 	if _, ok := st.Acks["org/flaky#303"]; ok {
 		t.Fatalf("PR with truncated checks must not be snoozed: %+v", st)
 	}
-	meta := st.AckMeta["org/flaky#101"]
-	if meta.CIHeadSHA != flakyHeadSHA || meta.Note != "runner flake" || meta.Until == nil {
+	meta := st.AckMeta[flakyRef]
+	if meta.CIHeadSHA != flakyPR.HeadSHA || meta.Note != "runner flake" || meta.Until == nil {
 		t.Fatalf("unexpected ack meta: %+v", meta)
 	}
+
+	inboxArgs := []string{"inbox", "--unified", "--platform=github", "--role=author", "--cache=0", "--no-color"}
+	assertInboxContains(t, &h, inboxArgs, "org/real#202")
+	if strings.Contains(h.stdout.String(), flakyRef) {
+		t.Fatalf("inbox shows the acknowledged job:\n%s", h.stdout.String())
+	}
+
+	flakyPR.Checks = slices.Clone(flakyPR.Checks)
+	flakyPR.Checks[0].JobID = 1002
+	flakyPR.Checks[0].DetailsURL = "https://github.com/org/flaky/actions/runs/1/job/1002"
+	svc.openPRs[0] = flakyPR
+	svc.prsByRef[flakyRef] = flakyPR
+	assertInboxContains(t, &h, inboxArgs, flakyRef)
 }
 
 func TestAckCIAllFlakesValidationAndEmpty(t *testing.T) {

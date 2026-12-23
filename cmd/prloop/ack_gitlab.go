@@ -99,7 +99,7 @@ func gitlabCIAckSnapshot(ctx context.Context, svc gitlabCIReader, ref gitlab.MRR
 	snap.PR = ref.String()
 	if len(checks) > 0 {
 		snap.HeadSHA = p.SHA
-		snap.FailingChecks = gitlabCheckKeys(checks)
+		snap.FailingChecks = triage.FailingCheckKeys(checks)
 	}
 	return snap
 }

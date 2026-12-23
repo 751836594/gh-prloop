@@ -159,7 +159,7 @@ func TestAppInboxMarkdownExport(t *testing.T) {
 	zhOut := h.stdout.String()
 	for _, want := range []string{
 		"# PR 进展摘要（@me）",
-		"## 待处理反馈 (1)",
+		"## 新反馈 (1)",
 		"[@maint 评论 · 2026-12-20 11:00 UTC]",
 		"## 已审批 (1)",
 		"## 等待复审 (1)",

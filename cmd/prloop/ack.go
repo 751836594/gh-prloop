@@ -441,7 +441,7 @@ func fetchCIAckSnapshots(ctx context.Context, svc githubService, refs []github.P
 			snap.err = errors.New("PR has no head commit SHA")
 			return
 		}
-		snap.FailingChecks = triage.FailingCheckNames(pr.Checks)
+		snap.FailingChecks = triage.FailingCheckKeys(pr.Checks)
 		if len(snap.FailingChecks) > 0 || pr.CIState == "FAILURE" || pr.CIState == "ERROR" {
 			snap.HeadSHA = pr.HeadSHA
 		}

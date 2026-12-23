@@ -79,6 +79,32 @@ func TestBilingualSubcommandHelpAndRouting(t *testing.T) {
 	}
 }
 
+func TestUnifiedInboxHelp(t *testing.T) {
+	for _, tc := range []struct {
+		lang    string
+		copy    string
+		limit   string
+		example string
+	}{
+		{"en", "incoming review requests", "per platform and role", "gh prloop inbox --unified --json --compact"},
+		{"zh", "收到的评审请求", "按平台和角色", "gh prloop inbox --unified --json --compact --lang zh"},
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			h := newTestHarness(&fakeService{viewer: "me"}, nil)
+			args := []string{"inbox", "--help", "--lang", tc.lang}
+			if code := h.app.run(context.Background(), args); code != 0 {
+				t.Fatalf("%v code=%d err=%q", args, code, h.stderr.String())
+			}
+			out := h.stdout.String()
+			for _, want := range []string{"\n  --unified ", "GitHub.com", "gitlabHost", "gitlab.com", "defaultPlatform", tc.copy, tc.limit, tc.example} {
+				if !strings.Contains(out, want) {
+					t.Errorf("inbox help missing %q:\n%s", want, out)
+				}
+			}
+		})
+	}
+}
+
 func TestCompletionGenerationAndFlagParity(t *testing.T) {
 	h := newTestHarness(&fakeService{viewer: "me"}, nil)
 
@@ -223,6 +249,8 @@ printf '%s\n' "${COMPREPLY[@]}"
 	}{
 		{[]string{"gh-prloop", "inbox", "--platform", "="}, "github gitlab auto"},
 		{[]string{"gh", "prloop", "inbox", "--platform", "=", "gitl"}, "gitlab"},
+		{[]string{"gh-prloop", "inbox", "--uni"}, "--unified"},
+		{[]string{"gh", "prloop", "inbox", "--uni"}, "--unified"},
 		{[]string{"gh-prloop", "status", "--platform", ""}, "github gitlab auto"},
 		{[]string{"gh-prloop", "pack", "--platform", ""}, "github gitlab auto"},
 		{[]string{"gh", "prloop", "pack", "--platform", "gitl"}, "gitlab"},
@@ -273,6 +301,9 @@ _gh_prloop
 		if !strings.HasPrefix(string(out), command+" 3\n") {
 			t.Errorf("zsh completion did not pass the %s words to _arguments:\n%s", command, out)
 		}
+		if command == "inbox" && !strings.Contains(string(out), "\n--unified[") {
+			t.Errorf("zsh completion for inbox did not pass --unified to _arguments:\n%s", out)
+		}
 		if (command == "pack" || command == "ci") && !strings.Contains(string(out), "\n--compact[") {
 			t.Errorf("zsh completion for %s did not pass --compact to _arguments:\n%s", command, out)
 		}
@@ -306,6 +337,8 @@ for subcmd in pack ci
     complete -C "gh prloop $subcmd --json --com"
     complete -C "gh-prloop $subcmd --json --com"
 end
+complete -C "gh prloop inbox --uni"
+complete -C "gh-prloop inbox --uni"
 complete -C "gh prloop ack --platform github --impo"
 complete -C "gh-prloop ack --impo"
 `
@@ -318,7 +351,7 @@ complete -C "gh-prloop ack --impo"
 		choices = append(choices, value)
 	}
 	want := "existing-command " + strings.Repeat("gitlab --platform=auto ", 9) +
-		"--compact --compact --compact --compact --import-legacy --import-legacy"
+		"--compact --compact --compact --compact --unified --unified --import-legacy --import-legacy"
 	if err != nil || strings.Join(choices, " ") != want {
 		t.Fatalf("fish flag completion got %q, want %q (err=%v)", out, want, err)
 	}
