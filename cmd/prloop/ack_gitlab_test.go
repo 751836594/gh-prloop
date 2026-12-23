@@ -143,10 +143,14 @@ func TestGitLabAckCIAllFlakesDryRunAndApply(t *testing.T) {
 	h, svc := gitLabAckCIFixture(t, dir)
 	svc.openPRs = []review.Change{{Platform: review.GitLab, Repo: "g/team/api", Number: 2,
 		Author: "me", HeadSHA: svc.pipeline.SHA, CIState: "FAILURE", Mergeable: "MERGEABLE"}}
+	feedback, conflict := svc.openPRs[0], svc.openPRs[0]
+	feedback.Number, feedback.ReviewDecision = 3, "CHANGES_REQUESTED"
+	conflict.Number, conflict.Mergeable = 4, "CONFLICTING"
+	svc.openPRs = append(svc.openPRs, feedback, conflict)
 	svc.mr.ChangedFiles = []string{"main.go"}
 	svc.traces = map[int64]string{17: "Error: HTTP 429 Too Many Requests: rate limit exceeded while downloading runner package\n"}
 	ciDir := gitLabAckCITestDir(t, dir)
-	args := []string{"ack", "--ci", "--all-flakes", "--repo", "g/team/api", "--limit", "1", "--json"}
+	args := []string{"ack", "--ci", "--all-flakes", "--repo", "g/team/api", "--limit", "3", "--json"}
 	out := h.followUp(t, append(args, "--dry-run")...)
 	var rep ackAllFlakesReport
 	if err := json.Unmarshal([]byte(out), &rep); err != nil || !rep.DryRun || rep.Scanned != 1 || len(rep.Snoozed) != 1 || len(rep.Skipped) != 0 {

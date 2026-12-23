@@ -57,15 +57,12 @@ func (a *app) runAckAllFlakes(ctx context.Context, svc githubService, root strin
 	acks := activeAckInfoMap(st, opts.now)
 	botFilter := triage.NewBotFilter(false, cfg.IgnoreBots)
 	triaged := triage.TriageAllForRoleWithAckInfo(triage.RoleAuthor, prs, fetched.viewer, botFilter, acks)
-	refs := failingPRRefs(triaged, map[triage.Bucket]struct{}{
-		triage.BucketCIFailed:       {},
-		triage.BucketApprovedCIFail: {},
-	})
+	refs := failingPRRefs(triaged, ciOnlyBuckets())
 	if len(refs) == 0 {
 		return a.renderAckFlakesEmpty(opts.dryRun, opts.jsonOut, style, tr)
 	}
 
-	results := diagnosePRs(ctx, svc, refs, botFilter, false)
+	results := diagnosePRs(ctx, svc, refs, botFilter, ciOptions{})
 	return a.finishAckAllFlakes(dir, results, opts, style, tr)
 }
 

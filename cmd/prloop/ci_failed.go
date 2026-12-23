@@ -2,6 +2,7 @@ package prloop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -23,14 +24,16 @@ type ciFailedReport struct {
 	Reruns   *[]ciRerunResult        `json:"reruns,omitempty"`
 }
 
-func parseFailingBucketFilter(raw string) (map[triage.Bucket]struct{}, error) {
-	parts := splitCSV(raw)
-	if len(parts) == 0 {
-		return map[triage.Bucket]struct{}{
-			triage.BucketCIFailed:       {},
-			triage.BucketApprovedCIFail: {},
-		}, nil
+// Batch reruns and acknowledgments stay limited to the two CI buckets.
+func ciOnlyBuckets() map[triage.Bucket]struct{} {
+	return map[triage.Bucket]struct{}{
+		triage.BucketCIFailed:       {},
+		triage.BucketApprovedCIFail: {},
 	}
+}
+
+func parseFailingBuckets(raw string) (map[triage.Bucket]struct{}, error) {
+	parts := splitCSV(raw)
 	out := make(map[triage.Bucket]struct{}, len(parts))
 	for _, p := range parts {
 		b := triage.Bucket(strings.ToUpper(strings.TrimSpace(p)))
@@ -42,16 +45,13 @@ func parseFailingBucketFilter(raw string) (map[triage.Bucket]struct{}, error) {
 		}
 		out[b] = struct{}{}
 	}
+	if len(out) == 0 {
+		return nil, errors.New("--bucket requires CI_FAILED, APPROVED_CI_FAIL, or both")
+	}
 	return out, nil
 }
 
 func (a *app) runCIFailed(ctx context.Context, cfg config.Config, opts ciOptions, tr i18n.Bundle) int {
-	buckets, err := parseFailingBucketFilter(opts.bucketArg)
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return 2
-	}
-
 	q, code := a.buildInboxQuery(ctx, cfg, inboxOptions{
 		platform: platformGitHub, role: triage.RoleAuthor, repoFilter: opts.repoFilter, limit: opts.limit,
 		cacheTTL: opts.cacheTTL, cacheSet: opts.cacheProvided, noAcks: true,
@@ -64,71 +64,43 @@ func (a *app) runCIFailed(ctx context.Context, cfg config.Config, opts ciOptions
 		return code
 	}
 
+	opts.noDrafts = q.noDrafts
 	prs := fetched.prs
-	if cfg.ExcludeDrafts {
+	if opts.noDrafts {
 		prs = filterNonDrafts(prs)
 	}
-	botFilter := q.filter
-	fetched.triaged = triage.TriageAll(prs, fetched.viewer, botFilter)
-	refs := failingPRRefs(fetched.triaged, buckets)
-	if len(refs) == 0 && !opts.compact {
-		return a.renderCIFailedEmpty(opts, tr)
-	}
-
-	var (
-		results   []ciPRResult
-		reruns    []ciRerunResult
-		untouched int
-	)
-	if len(refs) > 0 {
-		svc := q.github
-		results = diagnosePRs(ctx, svc, refs, botFilter, opts.compact)
-		if opts.rerunFlakes {
-			reruns, untouched = executeFlakeReruns(ctx, svc, results, opts.dryRun)
-		}
-	}
-	if opts.compact {
-		return a.writeGitHubFailures(fetched, results, inboxOptions{
-			role: triage.RoleAuthor, bucketFilter: buckets, noAcks: true, customBots: len(botFilter.ExtraBots) > 0,
-			repoFilter: opts.repoFilter, limit: opts.limit, noDrafts: cfg.ExcludeDrafts,
-		}, opts.warnings)
-	}
-	return a.renderCIFailedOutput(results, buildCIGroups(results), reruns, untouched, opts, tr)
-}
-
-func (a *app) writeGitHubFailures(fetched inboxFetchResult, results []ciPRResult, opts inboxOptions, warnings []string) int {
-	if fetched.fromCache && slices.ContainsFunc(results, func(r ciPRResult) bool {
+	fetched.triaged = triage.TriageAll(prs, fetched.viewer, q.filter)
+	refs := failingPRRefs(fetched.triaged, opts.buckets)
+	results := diagnosePRs(ctx, q.github, refs, q.filter, opts)
+	if !opts.rerunFlakes && fetched.fromCache && slices.ContainsFunc(results, func(r ciPRResult) bool {
 		return r.viewer != "" && !strings.EqualFold(r.viewer, fetched.viewer)
 	}) {
 		a.errln("error: GitHub account differs from the cached inbox. Retry with --cache=0")
 		return 1
 	}
-
-	// The inbox selects candidates. Recheck the current bucket before grouping.
-	// Failed lookups have no summary and must still be reported.
-	results = slices.DeleteFunc(results, func(r ciPRResult) bool {
-		item := r.compactItem
-		if item == nil {
-			return false
-		}
-		_, selected := opts.bucketFilter[item.Bucket]
-		return !selected || (opts.noDrafts && item.IsDraft)
-	})
-	source := newSummarySource(platformGitHub, "", fetched.viewer)
-	return a.writeCompactCI(source, summarizeScope(opts, fetched, false), results, warnings...)
+	results = slices.DeleteFunc(results, func(r ciPRResult) bool { return r.PR == "" })
+	if opts.compact {
+		scope := summarizeScope(inboxOptions{
+			role: triage.RoleAuthor, bucketFilter: opts.buckets, noAcks: true, customBots: q.customBots,
+			repoFilter: opts.repoFilter, limit: opts.limit, noDrafts: opts.noDrafts,
+		}, fetched, false)
+		return a.writeCompactCI(newSummarySource(platformGitHub, "", fetched.viewer), scope, results, opts.warnings...)
+	}
+	if len(results) == 0 {
+		return a.renderCIFailedEmpty(opts, tr)
+	}
+	var reruns []ciRerunResult
+	var untouched int
+	if opts.rerunFlakes {
+		reruns, untouched = executeFlakeReruns(ctx, q.github, results, opts.dryRun)
+	}
+	return a.renderBatchCIResults(results, reruns, untouched, opts, tr)
 }
 
 func (a *app) renderCIFailedEmpty(opts ciOptions, tr i18n.Bundle) int {
 	if opts.jsonOut {
-		rep := ciFailedReport{Results: []ciPRResult{}, Groups: []triage.CIFailureGroup{}}
-		if tr.GitLab {
-			rep.Platform = review.GitLab
-		}
-		if opts.rerunFlakes {
-			empty := []ciRerunResult{}
-			rep.DryRun = opts.dryRun
-			rep.Reruns = &empty
-		}
+		rep := failedCIReport([]ciPRResult{}, []ciRerunResult{}, opts, tr)
+		rep.Groups = []triage.CIFailureGroup{}
 		return a.writeJSON(rep)
 	}
 	st := render.NewStyleFor(a.stdout, opts.noColor)
@@ -136,62 +108,46 @@ func (a *app) renderCIFailedEmpty(opts ciOptions, tr i18n.Bundle) int {
 	return 0
 }
 
-func (a *app) renderCIFailedOutput(
-	results []ciPRResult,
-	groups []triage.CIFailureGroup,
-	reruns []ciRerunResult,
-	untouched int,
-	opts ciOptions,
-	tr i18n.Bundle,
-) int {
-	hasErr := hasBatchCIErrors(results) || hasRerunErrors(reruns)
-	if opts.jsonOut {
-		// Only compact JSON exposes job IDs on group members.
-		for _, group := range groups {
-			for i := range group.Items {
-				group.Items[i].JobID = 0
-			}
+func failedCIReport(results []ciPRResult, reruns []ciRerunResult, opts ciOptions, tr i18n.Bundle) ciFailedReport {
+	groups := buildCIGroups(results)
+	// Only compact JSON exposes job IDs on group members.
+	for _, group := range groups {
+		for i := range group.Items {
+			group.Items[i].JobID = 0
 		}
-		rep := ciFailedReport{TotalPRs: len(results), Results: results, Groups: groups}
-		if tr.GitLab {
-			rep.Platform = review.GitLab
-		}
-		if opts.rerunFlakes {
-			rep.DryRun = opts.dryRun
-			rep.Reruns = &reruns
-		}
-		if code := a.writeJSON(rep); code != 0 {
-			return code
-		}
-		if hasErr {
-			return 1
-		}
-		return 0
 	}
-
-	st := render.NewStyleFor(a.stdout, opts.noColor)
-	printedFooter := a.renderCIRootCauseSummary(results, groups, opts.summaryOnly, st, tr)
-	if opts.summaryOnly {
-		a.logBatchCIErrors(results)
-	} else {
-		if printedFooter || len(groups) == 0 {
-			a.outln()
-		}
-		a.renderCIResultList(results, st, tr)
+	rep := ciFailedReport{TotalPRs: len(results), Results: results, Groups: groups}
+	if tr.GitLab {
+		rep.Platform = review.GitLab
 	}
 	if opts.rerunFlakes {
-		a.renderFlakeReruns(reruns, untouched, opts.dryRun, st, tr)
+		rep.DryRun = opts.dryRun
+		rep.Reruns = &reruns
 	}
-	if hasErr {
-		return 1
+	return rep
+}
+
+// Feedback and conflicts take priority over failing CI in the inbox.
+func matchesFailedCI(item *triage.TriagedPR, buckets map[triage.Bucket]struct{}) bool {
+	if buckets == nil {
+		return triage.IsCIFailed(item.PR.CIState, item.FailingChecks)
 	}
-	return 0
+	_, ok := buckets[item.Bucket]
+	return ok
+}
+
+func (opts ciOptions) matchesCurrentFailure(item *triage.TriagedPR) bool {
+	if item.PR.TerminalState() != "" || (opts.noDrafts && item.PR.IsDraft) {
+		return false
+	}
+	return matchesFailedCI(item, opts.buckets)
 }
 
 func failingPRRefs(triaged []triage.TriagedPR, buckets map[triage.Bucket]struct{}) []github.PRRef {
 	var refs []github.PRRef
-	for _, item := range triaged {
-		if _, ok := buckets[item.Bucket]; !ok {
+	for i := range triaged {
+		item := &triaged[i]
+		if !matchesFailedCI(item, buckets) {
 			continue
 		}
 		owner, repo, ok := strings.Cut(item.PR.Repo, "/")
@@ -227,10 +183,18 @@ func hasBatchCIErrors(results []ciPRResult) bool {
 	return false
 }
 
-func (a *app) logBatchCIErrors(results []ciPRResult) {
+func (a *app) renderCISummary(results []ciPRResult, groups []triage.CIFailureGroup, st render.Style, tr i18n.Bundle) {
+	// An empty summary card says all checks passed. Only show it for a clean scan.
+	if len(groups) > 0 || !slices.ContainsFunc(results, func(r ciPRResult) bool {
+		return r.Error != "" || r.missingCheckDetails()
+	}) {
+		a.renderCIRootCauseSummary(results, groups, true, st, tr)
+	}
 	for _, r := range results {
 		if r.Error != "" {
 			a.errf("error fetching %s: %s\n", r.PR, r.Error)
+		} else if r.missingCheckDetails() {
+			a.outf("  %s  %s\n", r.PR, st.Yellow("! "+tr.CIMissingCheckDetails()))
 		}
 	}
 }

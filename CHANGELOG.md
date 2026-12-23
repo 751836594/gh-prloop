@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-23
+
+### Fixed
+
+- Report CI failures on GitHub PRs and GitLab MRs in `ACTION_REQUIRED` or `CONFLICTING` with the default read-only `ci --failed` scan.
+- Recheck GitHub candidates before fetching logs in all read-only `ci --failed` formats. Reject empty `--bucket` filters.
+- Warn about CI failures without check details in terminal output and `--summary`.
+
 ## [0.11.0] - 2026-12-23
 
 ### Added
@@ -224,7 +232,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/751836594/gh-prloop/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/751836594/gh-prloop/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/751836594/gh-prloop/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/751836594/gh-prloop/compare/v0.8.0...v0.9.0

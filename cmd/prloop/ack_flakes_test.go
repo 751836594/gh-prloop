@@ -45,13 +45,16 @@ func newAckFlakesFixture(t *testing.T) (h testHarness, cfgDir, flakyHeadSHA stri
 	partialPR.Number = 303
 	partialDetail := partialPR
 	partialDetail.ChecksTruncated = true
+	conflict := flakyPR
+	conflict.Number, conflict.Mergeable = 404, "CONFLICTING"
 	svc := &fakeService{
 		viewer:  "me",
-		openPRs: []github.PullRequest{flakyPR, regressionPR, partialPR},
+		openPRs: []github.PullRequest{flakyPR, regressionPR, partialPR, conflict},
 		prsByRef: map[string]github.PullRequest{
 			"org/flaky#101": flakyPR,
 			"org/real#202":  regressionPR,
 			"org/flaky#303": partialDetail,
+			"org/flaky#404": conflict,
 		},
 		jobLogs: map[int64]string{
 			1001: "Error: HTTP 429 Too Many Requests: rate limit exceeded while downloading runner package\n",

@@ -15,7 +15,7 @@ func (t *TriagedPR) NextAction(timeline bool) string {
 		return "none"
 	case t.PR.Mergeable == "CONFLICTING":
 		return "resolve_conflicts"
-	case !t.CISnoozed() && isCIFailed(t.PR, t.FailingChecks):
+	case !t.CISnoozed() && IsCIFailed(t.PR.CIState, t.FailingChecks):
 		return "inspect_ci"
 	case timeline && t.Bucket == BucketAwaitingReReview && t.followedUpOnRequest():
 		return "wait_for_review"

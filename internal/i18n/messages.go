@@ -652,6 +652,14 @@ func (b Bundle) CINoFailingChecks() string {
 	return "No failing CI checks found on current head."
 }
 
+// CIMissingCheckDetails reports a known failure without individual checks.
+func (b Bundle) CIMissingCheckDetails() string {
+	if b.IsZH() {
+		return "CI 失败，缺少检查明细，无法诊断原因。"
+	}
+	return "CI failed. Check details are unavailable."
+}
+
 // CISingleFlakesTitle returns the collapsed group header for single-PR flakes.
 func (b Bundle) CISingleFlakesTitle(count int) string {
 	if b.IsZH() {

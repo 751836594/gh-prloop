@@ -160,7 +160,7 @@ var commandSpecs = []CommandSpec{
 				DescZH:      "选择平台。省略引用时，auto 根据 Git 远程仓库的拉取地址判断",
 				Values:      platformValues,
 			},
-			{Name: "failed", IsBool: true, DescEN: "Scan open PRs or MRs you authored in CI_FAILED and APPROVED_CI_FAIL", DescZH: "扫描你发起的开放 PR 或 MR 中的 CI_FAILED 与 APPROVED_CI_FAIL 分组"},
+			{Name: "failed", IsBool: true, DescEN: "Scan open PRs or MRs you authored for failing CI checks across all buckets", DescZH: "跨分组查找你发起的、CI 失败的开放 PR 或 MR"},
 			{Name: "summary", IsBool: true, DescEN: "Show only root-cause groups in text output. Compact JSON includes items and groups", DescZH: "文本输出仅显示根因汇总。精简 JSON 包含各条目以及根因分组"},
 			{Name: "rerun-flakes", IsBool: true, DescEN: "Rerun LIKELY_EXTERNAL_OR_FLAKE jobs on GitHub Actions (write action, GitHub only)", DescZH: "重跑归类为 LIKELY_EXTERNAL_OR_FLAKE 的 GitHub Actions 任务（写操作，仅 GitHub）"},
 			{Name: "dry-run", IsBool: true, DescEN: "Preview --rerun-flakes on GitHub without making write requests", DescZH: "只读预览 GitHub 上 --rerun-flakes 将重跑的任务"},

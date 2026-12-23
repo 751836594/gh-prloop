@@ -127,6 +127,29 @@ func TestGitLabCIFailedScan(t *testing.T) {
 	}
 }
 
+func TestGitLabCIFailedIncludesFeedbackAndConflicts(t *testing.T) {
+	h, s := gitLabCIFixture(t)
+	feedback, conflict := s.mr, s.mr
+	feedback.Number = 3
+	feedback.Comments = []review.Comment{{
+		Author: &review.Author{Login: "dev"}, CreatedAt: h.app.now().Add(-time.Minute), Body: "Please clarify",
+	}}
+	conflict.Number, conflict.Mergeable = 4, "CONFLICTING"
+	s.openPRs = append(s.openPRs, feedback, conflict)
+
+	r := h.compactCI(t, 0, "--failed")
+	checkCompactFailures(t, r, map[string]triage.Bucket{
+		"g/team/api!2": triage.BucketCIFailed,
+		"g/team/api!3": triage.BucketActionRequired,
+		"g/team/api!4": triage.BucketConflicting,
+	})
+	r = h.compactCI(t, 0, "--failed", "--bucket=CI_FAILED")
+	checkCompactFailures(t, r, map[string]triage.Bucket{"g/team/api!2": triage.BucketCIFailed})
+	if s.pipelineCalls != 4 {
+		t.Fatalf("got %d pipeline lookups, want 3 default and 1 filtered", s.pipelineCalls)
+	}
+}
+
 func TestGitLabPartialLogs(t *testing.T) {
 	h, s := gitLabCIFixture(t)
 	s.traces[17] = "Error: HTTP 429 Too Many Requests: rate limit exceeded"
