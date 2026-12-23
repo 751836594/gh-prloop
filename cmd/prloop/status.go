@@ -26,6 +26,7 @@ type statusResult struct {
 
 type statusItem struct {
 	Ref                string                 `json:"ref"`
+	Author             string                 `json:"author,omitempty"`
 	Title              string                 `json:"title"`
 	URL                string                 `json:"url"`
 	State              string                 `json:"state"`
@@ -50,6 +51,7 @@ func (a *app) runStatus(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
 	platformFlag := fs.String("platform", "", "Platform: github, gitlab, or auto")
+	roleFlag := fs.String("role", "author", "Perspective: author or reviewer")
 	lang := fs.String("lang", "", "Output language (en, zh, auto)")
 	timeline := fs.Bool("timeline", false, "Include recent review activity")
 	jsonOut := fs.Bool("json", false, "Output concise JSON")
@@ -62,6 +64,11 @@ func (a *app) runStatus(ctx context.Context, args []string) int {
 		return 2
 	}
 	explicit, err := parsePlatformFlag(fs, *platformFlag)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 2
+	}
+	role, err := triage.ParseRole(*roleFlag)
 	if err != nil {
 		a.errf("error: %v\n", err)
 		return 2
@@ -85,7 +92,7 @@ func (a *app) runStatus(ctx context.Context, args []string) int {
 	if code != 0 {
 		return code
 	}
-	result := changeStatus(pr, viewer, cfg.GitLabHost, filter, *timeline)
+	result := changeStatus(pr, viewer, cfg.GitLabHost, role, filter, *timeline)
 	if *jsonOut {
 		if configErr != nil {
 			result.Warnings = append(result.Warnings, "config_unavailable")
@@ -127,17 +134,24 @@ func (a *app) fetchStatus(ctx context.Context, args []string, platform string, c
 	return viewer, pr, 0
 }
 
-func changeStatus(pr review.Change, viewer, gitlabHost string, filter *triage.BotFilter, timeline bool) statusResult {
+func classifyStatus(pr review.Change, viewer string, role triage.Role, filter *triage.BotFilter) triage.TriagedPR {
+	if role == triage.RoleReviewer {
+		return triage.ClassifyReviewer(pr, viewer, filter)
+	}
+	// Follow the actual author even when a reviewer is looking up the change in default author mode.
+	return triage.Classify(pr, pr.Author, filter)
+}
+
+func changeStatus(pr review.Change, viewer, gitlabHost string, role triage.Role, filter *triage.BotFilter, timeline bool) statusResult {
 	res := statusResult{
 		summarySource: newSummarySource(pr.Platform, gitlabHost, viewer),
 		CheckedScope:  map[string]string{"source": "change"}, Warnings: []string{},
 	}
-	// Follow the actual author even when a reviewer is looking up the change.
-	t := triage.Classify(pr, pr.Author, filter)
+	t := classifyStatus(pr, viewer, role, filter)
 	item := statusItem{
-		Ref: pr.Ref(), Title: pr.Title, URL: pr.URL, State: pr.State, IsDraft: pr.IsDraft, HeadSHA: pr.HeadSHA,
+		Ref: pr.Ref(), Author: pr.Author, Title: pr.Title, URL: pr.URL, State: pr.State, IsDraft: pr.IsDraft, HeadSHA: pr.HeadSHA,
 		ReviewDecision: pr.ReviewDecision, EffectiveReview: t.EffectiveReview, CIState: pr.CIState,
-		FailingChecks: t.FailingChecks, Mergeable: pr.Mergeable, NextAction: t.NextAction(timeline),
+		FailingChecks: t.FailingChecks, Mergeable: pr.Mergeable, NextAction: t.StatusAction(role, timeline),
 	}
 	if !pr.UpdatedAt.IsZero() {
 		item.UpdatedAt = &pr.UpdatedAt
@@ -162,8 +176,10 @@ func changeStatus(pr review.Change, viewer, gitlabHost string, filter *triage.Bo
 		}
 	}
 	incomplete := pr.HistoryTruncated
+	if timeline || role == triage.RoleReviewer {
+		res.CheckedScope["role"] = string(role)
+	}
 	if timeline {
-		res.CheckedScope["role"] = "author"
 		item.FeedbackTimeline, incomplete = triage.FeedbackTimeline(&t, filter)
 	}
 	if incomplete {
@@ -174,6 +190,13 @@ func changeStatus(pr review.Change, viewer, gitlabHost string, filter *triage.Bo
 	}
 	res.Items = []statusItem{item}
 	return res
+}
+
+func statusActionLabel(tr i18n.Bundle, action string) string {
+	if action == "review" {
+		return tr.StatusLabel("review_change")
+	}
+	return tr.StatusLabel(action)
 }
 
 func (a *app) renderStatus(res statusResult, tr i18n.Bundle, st render.Style) {
@@ -199,7 +222,7 @@ func (a *app) renderStatus(res statusResult, tr i18n.Bundle, st render.Style) {
 		a.outln(render.StripANSI(strings.Join(item.FailingChecks, ", ")))
 	}
 	if item.NextAction != "" && item.NextAction != "none" {
-		a.outln(tr.StatusLabel(item.NextAction))
+		a.outln(statusActionLabel(tr, item.NextAction))
 	}
 	for _, e := range item.FeedbackTimeline {
 		a.renderProgressEvent(e, tr, st)

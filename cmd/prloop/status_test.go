@@ -76,7 +76,7 @@ func checkMergedStatus(t *testing.T, res statusResult, pr review.Change) {
 		t.Fatalf("unexpected response: %+v", res)
 	}
 	row := res.Items[0]
-	if row.Ref != pr.Ref() || row.State != "MERGED" || row.NextAction != "none" || row.Bucket != "" ||
+	if row.Ref != pr.Ref() || row.Author != pr.Author || row.State != "MERGED" || row.NextAction != "none" || row.Bucket != "" ||
 		row.MergedAt == nil || !row.MergedAt.Equal(*pr.MergedAt) || row.MergedBy != "dev" || row.ClosedAt != nil {
 		t.Fatalf("terminal status: %+v", row)
 	}
@@ -88,7 +88,7 @@ func TestStatusReviewProgress(t *testing.T) {
 	pr.State, pr.ReviewDecision = "OPEN", "CHANGES_REQUESTED"
 	pr.Reviews = []review.Review{{Author: &review.Author{Login: "me"}, SubmittedAt: at, State: pr.ReviewDecision}}
 	pr.Comments = []review.Comment{{Author: &review.Author{Login: pr.Author}, CreatedAt: pr.UpdatedAt, Body: "Fixed."}}
-	row := changeStatus(pr, "me", "", nil, true).Items[0]
+	row := changeStatus(pr, "me", "", triage.RoleAuthor, nil, true).Items[0]
 	if row.Bucket != triage.BucketAwaitingReReview || row.NextAction != "wait_for_review" || row.MergedBy != "" ||
 		row.EffectiveReview != "CHANGES_REQUESTED" || len(row.FeedbackTimeline) != 2 || row.FeedbackTimeline[1].Kind != "author_comment" {
 		t.Fatalf("status should follow the author, not the viewer: %+v", row)
@@ -96,10 +96,54 @@ func TestStatusReviewProgress(t *testing.T) {
 	pr.CIState = "FAILURE"
 	pr.Checks = []review.Check{{Name: "test", Conclusion: "FAILURE"}}
 	pr.Comments = nil // Lightweight status has no author comment to infer progress from.
-	row = changeStatus(pr, "me", "", nil, false).Items[0]
+	row = changeStatus(pr, "me", "", triage.RoleAuthor, nil, false).Items[0]
 	if row.Bucket != "" || row.NextAction != "inspect_ci" || !slices.Equal(row.FailingChecks, []string{"test"}) {
 		t.Fatalf("lightweight CI status: %+v", row)
 	}
+}
+
+func TestStatusReviewerRole(t *testing.T) {
+	base := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	pr := review.Change{
+		Repo: "org/project", Number: 42, Author: "alice", Title: "Preserve JSON null",
+		URL: "https://github.com/org/project/pull/42", HeadSHA: strings.Repeat("a", 40),
+		State: "OPEN", UpdatedAt: base.Add(2 * time.Minute), CIState: "SUCCESS", Mergeable: "MERGEABLE",
+		ReviewDecision: "REVIEW_REQUIRED",
+		RecentCommits:  []review.Commit{{SHA: "12345678", AuthorLogin: "alice", CommittedDate: base}},
+		Reviews:        []review.Review{{Author: &review.Author{Login: "me"}, State: "COMMENTED", SubmittedAt: base.Add(time.Minute), Body: "Looks good."}},
+	}
+
+	h := newTestHarness(&fakeService{viewer: "me", pr: pr}, nil)
+	var res statusResult
+	if err := json.Unmarshal([]byte(h.followUp(t, "status", pr.Ref(), "--role", "reviewer", "--timeline", "--json")), &res); err != nil {
+		t.Fatal(err)
+	}
+	row := res.Items[0]
+	if res.CheckedScope["role"] != "reviewer" || row.Author != "alice" || row.Bucket != triage.BucketAwaitingReReview || row.NextAction != "none" {
+		t.Fatalf("reviewed PR should wait on author in reviewer mode: scope=%+v row=%+v", res.CheckedScope, row)
+	}
+
+	// Lightweight reviewer status without --timeline skips guessing review action when CI is green.
+	res = statusResult{}
+	if err := json.Unmarshal([]byte(h.followUp(t, "status", pr.Ref(), "--role", "reviewer", "--json")), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.CheckedScope["role"] != "reviewer" || res.Items[0].Bucket != "" || res.Items[0].NextAction != "" {
+		t.Fatalf("lightweight reviewer status should omit bucket and nextAction: %+v", res)
+	}
+
+	// Author pushes after viewer's review -> reviewer action required.
+	pr.RecentCommits = append(pr.RecentCommits, review.Commit{SHA: "abcdef01", AuthorLogin: "alice", CommittedDate: base.Add(3 * time.Minute)})
+	h = newTestHarness(&fakeService{viewer: "me", pr: pr}, nil)
+	res = statusResult{}
+	if err := json.Unmarshal([]byte(h.followUp(t, "status", pr.Ref(), "--role", "reviewer", "--timeline", "--json")), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Items[0].Bucket != triage.BucketActionRequired || res.Items[0].NextAction != "review" {
+		t.Fatalf("author push after review should require reviewer action: %+v", res.Items[0])
+	}
+	assertContainsAll(t, h.followUp(t, "status", pr.Ref(), "--role", "reviewer", "--timeline", "--no-color"), "Review the latest changes")
+	assertContainsAll(t, h.followUp(t, "status", pr.Ref(), "--role", "reviewer", "--timeline", "--lang=zh", "--no-color"), "评审最新改动")
 }
 
 func TestStatusGitLab(t *testing.T) {
@@ -161,7 +205,7 @@ func TestStatusErrors(t *testing.T) {
 		code int
 	}{
 		{"a/b#1 a/b#2", 2}, {"a/b!3 --platform github", 2}, {"a/b#1 --platform gitlab", 2},
-		{"--platform=", 2}, {"a/b#1 --lang invalid", 2}, {"bad", 2}, {"https://other.test/g/p/-/merge_requests/7", 2},
+		{"--platform=", 2}, {"--role=owner org/p#1", 2}, {"a/b#1 --lang invalid", 2}, {"bad", 2}, {"https://other.test/g/p/-/merge_requests/7", 2},
 		{"", 1}, {"org/p#42", 1},
 	} {
 		h := newTestHarness(&fakeService{err: errors.New("cannot read PR")}, nil)
@@ -288,7 +332,7 @@ func BenchmarkStatusJSON(b *testing.B) {
 	a := app{stdout: io.Discard}
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		if code := a.encodeJSON(changeStatus(pr, "me", "", nil, false), ""); code != 0 {
+		if code := a.encodeJSON(changeStatus(pr, "me", "", triage.RoleAuthor, nil, false), ""); code != 0 {
 			b.Fatal(code)
 		}
 	}

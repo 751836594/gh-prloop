@@ -130,13 +130,14 @@ var commandSpecs = []CommandSpec{
 		UsageZH:   []string{"gh prloop status [owner/repo#编号 | 'group/project!编号' | 链接] [参数]"},
 		Flags: []FlagSpec{
 			{Name: "platform", ValueHintEN: "github|gitlab|auto", DescEN: "Select the platform. With no reference, auto checks Git remotes", DescZH: "选择平台。省略引用时，auto 根据 Git 远程仓库判断", Values: platformValues},
+			{Name: "role", ValueHintEN: "author|reviewer", DescEN: "Classify status from the author (default) or reviewer perspective", DescZH: "按作者（author，默认）或评审人（reviewer）视角判断状态与下一步动作", Values: roleValues},
 			{Name: "timeline", IsBool: true, DescEN: "Include up to eight recent reviews, comments and commits", DescZH: "附带最近的评审、留言和提交，最多八条"},
 			{Name: "lang", ValueHintEN: "en|zh|auto", DescEN: "Output language (en, zh, auto)", DescZH: "输出语言（en、zh、auto）", Values: langValues},
 			{Name: "json", IsBool: true, DescEN: "Output concise JSON", DescZH: "输出精简 JSON"},
 			{Name: "no-color", IsBool: true, DescEN: "Disable ANSI color output", DescZH: "禁用 ANSI 彩色输出"},
 		},
-		ExamplesEN: []string{"gh prloop status", "gh prloop status owner/repo#123 --json", "gh prloop status 'group/project!42' --timeline --json"},
-		ExamplesZH: []string{"gh prloop status --lang zh", "gh prloop status owner/repo#123 --json", "gh prloop status 'group/project!42' --timeline --json"},
+		ExamplesEN: []string{"gh prloop status", "gh prloop status owner/repo#123 --json", "gh prloop status owner/repo#123 --role reviewer --timeline --json", "gh prloop status 'group/project!42' --timeline --json"},
+		ExamplesZH: []string{"gh prloop status --lang zh", "gh prloop status owner/repo#123 --json", "gh prloop status owner/repo#123 --role reviewer --timeline --json", "gh prloop status 'group/project!42' --timeline --json"},
 	},
 	{
 		Name:      "ci",

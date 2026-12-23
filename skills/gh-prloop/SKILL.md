@@ -48,7 +48,7 @@ Skip the current-request inbox. Verify personal participation. Reuse complete re
 - GitHub — `gh search prs --state open --reviewed-by @me --json url` defaults to 30 results. If you hit the limit, raise `--limit` as needed or report partial coverage.
 - GitLab — Find open MRs you approved via `/merge_requests?scope=all&state=opened&approved_by_ids[]=USER_ID` (ID from `/user`). For other reviews or unsupported filters, filter personal `/events?target_type=merge_request` to review actions. Follow pagination as needed. Batch unseen open MRs by project with `iids[]`.
 
-Keep one row per change with link, latest personal review and head revision. Compare once (`status REF --timeline --json` if needed). Stop on matching SHAs. Otherwise verify later commits by others. `updatedAt` alone is insufficient. Report missing dates and partial coverage.
+Keep one row per change with link, latest personal review and head revision. Compare once (`status REF --role reviewer --timeline --json` if needed). Stop on matching SHAs. Otherwise verify later commits by others. `updatedAt` alone is insufficient. Report missing dates and partial coverage.
 
 ### Targeted follow-up
 
