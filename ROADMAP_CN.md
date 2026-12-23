@@ -62,4 +62,4 @@
 
 ## 参与规划
 
-如果一项改进能帮助回答开头的某个问题，又能减少用户、AI 助手或维护者的工作量，我们会优先考虑。欢迎[提出功能建议](https://github.com/751836594/gh-prloop/issues/new?template=feature_request.yml)，举例说明你在哪一步遇到了困难。参与开发请参阅[贡献指南](CONTRIBUTING.md)。
+如果一项改进能帮助回答开头的某个问题，又能减少用户、AI 助手或维护者的工作量，我们会优先考虑。欢迎[提出功能建议](https://github.com/junwen-lu/gh-prloop/issues/new?template=feature_request.yml)，举例说明你在哪一步遇到了困难。参与开发请参阅[贡献指南](CONTRIBUTING.md)。

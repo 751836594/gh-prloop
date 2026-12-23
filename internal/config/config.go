@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/751836594/gh-prloop/internal/i18n"
+	"github.com/junwen-lu/gh-prloop/internal/i18n"
 )
 
 const (

@@ -4,11 +4,11 @@ import (
 	"context"
 	"path/filepath"
 
-	"github.com/751836594/gh-prloop/internal/config"
-	"github.com/751836594/gh-prloop/internal/gitlab"
-	"github.com/751836594/gh-prloop/internal/i18n"
-	"github.com/751836594/gh-prloop/internal/render"
-	"github.com/751836594/gh-prloop/internal/triage"
+	"github.com/junwen-lu/gh-prloop/internal/config"
+	"github.com/junwen-lu/gh-prloop/internal/gitlab"
+	"github.com/junwen-lu/gh-prloop/internal/i18n"
+	"github.com/junwen-lu/gh-prloop/internal/render"
+	"github.com/junwen-lu/gh-prloop/internal/triage"
 )
 
 func (a *app) runGitLabAck(ctx context.Context, root string, cfg config.Config, projects map[string]string, o ackOptions, st render.Style, tr i18n.Bundle) int {

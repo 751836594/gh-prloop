@@ -3,7 +3,7 @@ package github
 import (
 	"time"
 
-	"github.com/751836594/gh-prloop/internal/review"
+	"github.com/junwen-lu/gh-prloop/internal/review"
 )
 
 // Keep the GitHub client and its callers source-compatible with the shared model.

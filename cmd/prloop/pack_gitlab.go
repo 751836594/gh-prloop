@@ -7,10 +7,10 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/751836594/gh-prloop/internal/config"
-	"github.com/751836594/gh-prloop/internal/gitlab"
-	"github.com/751836594/gh-prloop/internal/review"
-	"github.com/751836594/gh-prloop/internal/triage"
+	"github.com/junwen-lu/gh-prloop/internal/config"
+	"github.com/junwen-lu/gh-prloop/internal/gitlab"
+	"github.com/junwen-lu/gh-prloop/internal/review"
+	"github.com/junwen-lu/gh-prloop/internal/triage"
 )
 
 type gitlabBranchFinder interface {

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/751836594/gh-prloop/internal/review"
+	"github.com/junwen-lu/gh-prloop/internal/review"
 )
 
 // These types mirror only the fields selected by the GraphQL queries.

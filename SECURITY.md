@@ -13,7 +13,7 @@
 
 If you discover a security vulnerability (such as token leakage, header forwarding on redirect, or command injection), please **do not** open a public issue or public pull request.
 
-Instead, report it privately via **GitHub Private Vulnerability Reporting** (`Security` tab → `Report a vulnerability` on `751836594/gh-prloop`).
+Instead, report it privately via **GitHub Private Vulnerability Reporting** (`Security` tab → `Report a vulnerability` on `junwen-lu/gh-prloop`).
 
 Please include:
 - A clear description of the issue and potential impact

@@ -43,8 +43,8 @@ gh prloop status team/crm#128 --json
 
 </details>
 
-[![CI](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml/badge.svg)](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/751836594/gh-prloop)](https://github.com/751836594/gh-prloop/releases/latest)
+[![CI](https://github.com/junwen-lu/gh-prloop/actions/workflows/ci.yml/badge.svg)](https://github.com/junwen-lu/gh-prloop/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/junwen-lu/gh-prloop)](https://github.com/junwen-lu/gh-prloop/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 <a name="use-with-coding-agents-official-skill"></a>
@@ -53,7 +53,7 @@ gh prloop status team/crm#128 --json
 
 Open your project in Codex, Claude Code or another assistant that can run local commands. Paste this request with a project link if needed.
 
-> Install the CLI and official Skill from `751836594/gh-prloop`. Use my current project and existing sign-in. Ask me first if the project, host or account is unclear. After setup, use read-only queries to show me what needs my attention and why. Include links.
+> Install the CLI and official Skill from `junwen-lu/gh-prloop`. Use my current project and existing sign-in. Ask me first if the project, host or account is unclear. After setup, use read-only queries to show me what needs my attention and why. Include links.
 
 Try “Who needs my review?” or “Why did the checks fail?” For a specific change, share a feature name, branch or link.
 
@@ -65,7 +65,7 @@ Try “Who needs my review?” or “Why did the checks fail?” For a specific 
 [Install the CLI and sign in](#install) first. The Skill guides your assistant in using the CLI.
 
 ```bash
-npx skills add 751836594/gh-prloop
+npx skills add junwen-lu/gh-prloop
 ```
 
 Or copy [SKILL.md](skills/gh-prloop/SKILL.md) to `~/.agents/skills/gh-prloop/` or `~/.claude/skills/gh-prloop/`.
@@ -81,7 +81,7 @@ Choose one method. Both work with GitHub and GitLab. Replace `gh prloop` with `g
 If you use the [GitHub CLI](https://cli.github.com/), install the extension.
 
 ```bash
-gh extension install 751836594/gh-prloop
+gh extension install junwen-lu/gh-prloop
 ```
 
 ### Standalone CLI
@@ -89,13 +89,13 @@ gh extension install 751836594/gh-prloop
 Install with Homebrew on macOS or Linux, including shell completions.
 
 ```bash
-brew install 751836594/tap/gh-prloop
+brew install junwen-lu/tap/gh-prloop
 ```
 
 Or build from source with Go.
 
 ```bash
-go install github.com/751836594/gh-prloop@latest
+go install github.com/junwen-lu/gh-prloop@latest
 ```
 
 ### GitHub
@@ -579,7 +579,7 @@ Pipe `gh prloop pack` into your CLI agent or clipboard. Omit the reference to lo
 gh prloop pack | claude -p -
 gh prloop pack owner/repo#123 --diff | pbcopy
 ```
-By default, `pack` excludes bot chatter and includes available inline diff snippets for unaddressed review threads. It includes CI failure diagnostics for both GitHub PRs and GitLab MRs. Passing `--diff` skips noisy lockfiles and generated files (`go.sum`, `package-lock.json`, `*.pb.go`, etc.) and caps output to `--max-diff-lines` (default `400`, `0` for unlimited). You can also install the official Agent Skill with `npx skills add 751836594/gh-prloop`.
+By default, `pack` excludes bot chatter and includes available inline diff snippets for unaddressed review threads. It includes CI failure diagnostics for both GitHub PRs and GitLab MRs. Passing `--diff` skips noisy lockfiles and generated files (`go.sum`, `package-lock.json`, `*.pb.go`, etc.) and caps output to `--max-diff-lines` (default `400`, `0` for unlimited). You can also install the official Agent Skill with `npx skills add junwen-lu/gh-prloop`.
 
 </details>
 

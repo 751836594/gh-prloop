@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/751836594/gh-prloop/internal/github"
-	"github.com/751836594/gh-prloop/internal/gitlab"
-	"github.com/751836594/gh-prloop/internal/triage"
+	"github.com/junwen-lu/gh-prloop/internal/github"
+	"github.com/junwen-lu/gh-prloop/internal/gitlab"
+	"github.com/junwen-lu/gh-prloop/internal/triage"
 )
 
 func TestTrimDiffHunk(t *testing.T) {

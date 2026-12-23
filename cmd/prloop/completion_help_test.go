@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/751836594/gh-prloop/internal/i18n"
+	"github.com/junwen-lu/gh-prloop/internal/i18n"
 )
 
 func TestBilingualSubcommandHelpAndRouting(t *testing.T) {

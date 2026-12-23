@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/751836594/gh-prloop/internal/config"
-	"github.com/751836594/gh-prloop/internal/i18n"
-	"github.com/751836594/gh-prloop/internal/render"
-	"github.com/751836594/gh-prloop/internal/review"
-	"github.com/751836594/gh-prloop/internal/triage"
+	"github.com/junwen-lu/gh-prloop/internal/config"
+	"github.com/junwen-lu/gh-prloop/internal/i18n"
+	"github.com/junwen-lu/gh-prloop/internal/render"
+	"github.com/junwen-lu/gh-prloop/internal/review"
+	"github.com/junwen-lu/gh-prloop/internal/triage"
 )
 
 const statusUsage = "usage: gh prloop status [owner/repo#123 | 'group/project!123' | URL] [flags]"

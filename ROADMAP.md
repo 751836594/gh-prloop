@@ -62,4 +62,4 @@ We have no plans to build a coding agent, embed a language model, manage project
 
 ## Help shape the roadmap
 
-We favor changes that help answer one of the four questions and save work for users, agents, or maintainers. [Suggest a feature](https://github.com/751836594/gh-prloop/issues/new?template=feature_request.yml) with an example of where you got stuck, or see the [contributing guide](CONTRIBUTING.md).
+We favor changes that help answer one of the four questions and save work for users, agents, or maintainers. [Suggest a feature](https://github.com/junwen-lu/gh-prloop/issues/new?template=feature_request.yml) with an example of where you got stuck, or see the [contributing guide](CONTRIBUTING.md).

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/751836594/gh-prloop/internal/github"
-	"github.com/751836594/gh-prloop/internal/triage"
+	"github.com/junwen-lu/gh-prloop/internal/github"
+	"github.com/junwen-lu/gh-prloop/internal/triage"
 )
 
 func attachRerunTracker(svc *fakeService) *[]int64 {

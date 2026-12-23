@@ -5,9 +5,9 @@ import (
 	"flag"
 	"fmt"
 
-	"github.com/751836594/gh-prloop/internal/i18n"
-	"github.com/751836594/gh-prloop/internal/render"
-	"github.com/751836594/gh-prloop/internal/review"
+	"github.com/junwen-lu/gh-prloop/internal/i18n"
+	"github.com/junwen-lu/gh-prloop/internal/render"
+	"github.com/junwen-lu/gh-prloop/internal/review"
 )
 
 const (

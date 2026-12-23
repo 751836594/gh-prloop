@@ -3,7 +3,7 @@ package triage
 import (
 	"testing"
 
-	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/junwen-lu/gh-prloop/internal/github"
 )
 
 func TestBotFilter(t *testing.T) {

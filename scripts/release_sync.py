@@ -16,7 +16,7 @@ import sys
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
-REPO_SLUG = "751836594/gh-prloop"
+REPO_SLUG = "junwen-lu/gh-prloop"
 SEMVER_RE = re.compile(r"^v?(\d+\.\d+\.\d+)$")
 CHANGELOG_HEADER_RE = re.compile(r"^## \[(\d+\.\d+\.\d+)\]\s*-\s*(\d{4}-\d{2}-\d{2})\s*$", re.MULTILINE)
 UNRELEASED_LINK_RE = re.compile(
@@ -348,7 +348,7 @@ def build_release_notes(repo_root: pathlib.Path, version: str) -> str:
         "# As a gh CLI extension (precompiled binaries, no Go required)\n"
         f"gh extension upgrade prloop || gh extension install {REPO_SLUG}\n\n"
         "# Or with Homebrew (macOS / Linux, includes shell completions)\n"
-        "brew install 751836594/tap/gh-prloop\n\n"
+        "brew install junwen-lu/tap/gh-prloop\n\n"
         "# Or standalone with Go\n"
         f"go install github.com/{REPO_SLUG}@v{version}\n"
         "```",

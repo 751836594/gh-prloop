@@ -3,7 +3,7 @@ package prloop
 import (
 	"slices"
 
-	"github.com/751836594/gh-prloop/internal/triage"
+	"github.com/junwen-lu/gh-prloop/internal/triage"
 )
 
 const ciDiagnosisIncomplete = "ci_diagnostics_incomplete"

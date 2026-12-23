@@ -30,7 +30,7 @@ jobs:
         with:
           go_version: stable
           generate_attestations: true
-          go_build_options: -ldflags=-s -w -X github.com/751836594/gh-prloop/cmd/prloop.Version=${{ github.ref_name }}
+          go_build_options: -ldflags=-s -w -X github.com/junwen-lu/gh-prloop/cmd/prloop.Version=${{ github.ref_name }}
       - name: Publish Release Notes from CHANGELOG.md
         env:
           GH_TOKEN: ${{ github.token }}
@@ -74,7 +74,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - name: Trigger 751836594/homebrew-tap formula sync
+      - name: Trigger junwen-lu/homebrew-tap formula sync
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           RELEASE_TAG: ${{ github.ref_name }}
@@ -84,13 +84,13 @@ jobs:
             exit 0
           fi
           if [ -z "${TAP_TOKEN}" ]; then
-            echo "HOMEBREW_TAP_TOKEN secret is not configured; 751836594/homebrew-tap's scheduled workflow will sync ${RELEASE_TAG} automatically (or run 'make sync-homebrew VERSION=${RELEASE_TAG}')."
+            echo "HOMEBREW_TAP_TOKEN secret is not configured; junwen-lu/homebrew-tap's scheduled workflow will sync ${RELEASE_TAG} automatically (or run 'make sync-homebrew VERSION=${RELEASE_TAG}')."
             exit 0
           fi
           curl -fsS -X POST \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer ${TAP_TOKEN}" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/751836594/homebrew-tap/dispatches" \
+            "https://api.github.com/repos/junwen-lu/homebrew-tap/dispatches" \
             -d "{\"event_type\":\"gh-prloop-release\",\"client_payload\":{\"version\":\"${RELEASE_TAG}\"}}"
           echo "Dispatched Homebrew tap update for ${RELEASE_TAG}."

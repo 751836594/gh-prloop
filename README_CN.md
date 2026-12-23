@@ -43,8 +43,8 @@ gh prloop status team/crm#128 --json
 
 </details>
 
-[![CI](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml/badge.svg)](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/751836594/gh-prloop)](https://github.com/751836594/gh-prloop/releases/latest)
+[![CI](https://github.com/junwen-lu/gh-prloop/actions/workflows/ci.yml/badge.svg)](https://github.com/junwen-lu/gh-prloop/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/junwen-lu/gh-prloop)](https://github.com/junwen-lu/gh-prloop/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 <a name="配合-coding-agent-使用内置官方-skill"></a>
@@ -53,7 +53,7 @@ gh prloop status team/crm#128 --json
 
 用 Codex、Claude Code 等能运行本地命令的助手打开项目。把这段话发给助手，必要时附上项目链接。
 
-> 帮我安装 `751836594/gh-prloop` 的命令行工具和官方 Skill。使用当前项目和已有的登录信息。如果不确定项目、平台地址或账号，请先问我。安装后请用只读方式查一下我有哪些待办，说明原因并附上链接。
+> 帮我安装 `junwen-lu/gh-prloop` 的命令行工具和官方 Skill。使用当前项目和已有的登录信息。如果不确定项目、平台地址或账号，请先问我。安装后请用只读方式查一下我有哪些待办，说明原因并附上链接。
 
 接着可以问“谁在等我评审？”或“检查为什么没通过？”要跟进某项改动，可以提供功能名、分支名或链接。
 
@@ -65,7 +65,7 @@ gh prloop status team/crm#128 --json
 请先[安装命令行工具并登录](#安装)，再给助手安装官方 Skill。
 
 ```bash
-npx skills add 751836594/gh-prloop
+npx skills add junwen-lu/gh-prloop
 ```
 
 也可以把 [SKILL.md](skills/gh-prloop/SKILL.md) 复制到 `~/.agents/skills/gh-prloop/` 或 `~/.claude/skills/gh-prloop/`。
@@ -81,7 +81,7 @@ npx skills add 751836594/gh-prloop
 如果已在使用 [GitHub CLI](https://cli.github.com/)，可以直接安装扩展。
 
 ```bash
-gh extension install 751836594/gh-prloop
+gh extension install junwen-lu/gh-prloop
 ```
 
 ### 独立安装
@@ -89,13 +89,13 @@ gh extension install 751836594/gh-prloop
 macOS 和 Linux 用户可以通过 Homebrew 安装预编译程序和 Shell 补全。
 
 ```bash
-brew install 751836594/tap/gh-prloop
+brew install junwen-lu/tap/gh-prloop
 ```
 
 也可以用 Go 从源码安装。
 
 ```bash
-go install github.com/751836594/gh-prloop@latest
+go install github.com/junwen-lu/gh-prloop@latest
 ```
 
 ### GitHub
@@ -579,7 +579,7 @@ gh prloop stats --lang auto                # 按 LC_ALL / LC_MESSAGES / LANG 自
 gh prloop pack | claude -p -
 gh prloop pack owner/repo#123 --diff | pbcopy
 ```
-`pack` 默认过滤 Bot 噪音，并为未处理的评审讨论附上可用的行内 diff 片段。GitHub PR 和 GitLab MR 的 CI 失败都会附带诊断。开启 `--diff` 时会跳过 `go.sum`、`package-lock.json`、`*.pb.go` 等锁文件和生成文件，并通过 `--max-diff-lines` 控制长度（默认 `400`，`0` 表示不截断）。可以运行 `npx skills add 751836594/gh-prloop` 安装官方 Agent Skill。
+`pack` 默认过滤 Bot 噪音，并为未处理的评审讨论附上可用的行内 diff 片段。GitHub PR 和 GitLab MR 的 CI 失败都会附带诊断。开启 `--diff` 时会跳过 `go.sum`、`package-lock.json`、`*.pb.go` 等锁文件和生成文件，并通过 `--max-diff-lines` 控制长度（默认 `400`，`0` 表示不截断）。可以运行 `npx skills add junwen-lu/gh-prloop` 安装官方 Agent Skill。
 
 </details>
 

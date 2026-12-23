@@ -16,7 +16,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/751836594/gh-prloop/internal/review"
+	"github.com/junwen-lu/gh-prloop/internal/review"
 )
 
 const (

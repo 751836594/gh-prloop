@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/junwen-lu/gh-prloop/internal/github"
 )
 
 func TestDiagnoseExternalCheck(t *testing.T) {
