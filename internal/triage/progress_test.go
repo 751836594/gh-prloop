@@ -28,6 +28,45 @@ func TestStatusNextAction(t *testing.T) {
 		if got.NextAction(false) != tc.light || got.NextAction(true) != tc.full {
 			t.Errorf("%s: got %q/%q, want %q/%q", tc.name, got.NextAction(false), got.NextAction(true), tc.light, tc.full)
 		}
+		if got.StatusAction(RoleAuthor, false) != tc.light || got.StatusAction(RoleAuthor, true) != tc.full {
+			t.Errorf("%s author StatusAction: got %q/%q, want %q/%q", tc.name, got.StatusAction(RoleAuthor, false), got.StatusAction(RoleAuthor, true), tc.light, tc.full)
+		}
+	}
+}
+
+func TestStatusActionReviewer(t *testing.T) {
+	base := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name        string
+		pr          review.Change
+		light, full string
+	}{
+		{"merged", review.Change{State: "MERGED", Author: "alice"}, "none", "none"},
+		{"failing CI", review.Change{State: "OPEN", Author: "alice", CIState: "FAILURE"}, "inspect_ci", "inspect_ci"},
+		{"needs initial review", review.Change{State: "OPEN", Author: "alice", CIState: "SUCCESS"}, "", "review"},
+		{
+			"reviewed and waiting on author",
+			review.Change{
+				State: "OPEN", Author: "alice", CIState: "SUCCESS",
+				RecentCommits: []review.Commit{{AuthorLogin: "alice", CommittedDate: base}},
+				Reviews:       []review.Review{{Author: &review.Author{Login: "me"}, State: "COMMENTED", SubmittedAt: base.Add(time.Minute)}},
+			},
+			"", "none",
+		},
+		{
+			"author updated after review",
+			review.Change{
+				State: "OPEN", Author: "alice", CIState: "SUCCESS",
+				RecentCommits: []review.Commit{{AuthorLogin: "alice", CommittedDate: base.Add(2 * time.Minute)}},
+				Reviews:       []review.Review{{Author: &review.Author{Login: "me"}, State: "COMMENTED", SubmittedAt: base.Add(time.Minute)}},
+			},
+			"", "review",
+		},
+	} {
+		got := ClassifyReviewer(tc.pr, "me", nil)
+		if got.StatusAction(RoleReviewer, false) != tc.light || got.StatusAction(RoleReviewer, true) != tc.full {
+			t.Errorf("%s: got %q/%q, want %q/%q", tc.name, got.StatusAction(RoleReviewer, false), got.StatusAction(RoleReviewer, true), tc.light, tc.full)
+		}
 	}
 }
 

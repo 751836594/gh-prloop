@@ -48,6 +48,24 @@ func (t *TriagedPR) InboxAction(role Role) string {
 	}
 }
 
+// StatusAction returns the next action for a single change status query.
+// Without timeline history, reviewer mode only reports terminal or failing CI states.
+func (t *TriagedPR) StatusAction(role Role, timeline bool) string {
+	if role != RoleReviewer {
+		return t.NextAction(timeline)
+	}
+	if t.PR.TerminalState() != "" {
+		return "none"
+	}
+	if !t.CISnoozed() && IsCIFailed(t.PR.CIState, t.FailingChecks) {
+		return "inspect_ci"
+	}
+	if !timeline {
+		return ""
+	}
+	return t.InboxAction(RoleReviewer)
+}
+
 // Commands and unrelated activity can advance the inbox cutoff. Wait for a
 // re-review only when a dated request has a subsequent author reply or push.
 func (t *TriagedPR) followedUpOnRequest() bool {

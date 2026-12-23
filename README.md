@@ -148,16 +148,17 @@ The Go core has no third-party dependencies and makes no model calls. Local stat
 ```bash
 gh prloop status                              # Current branch
 gh prloop status owner/repo#123 --json
+gh prloop status owner/repo#123 --role reviewer --timeline --json
 gh prloop status 'group/project!42' --timeline --json
 ```
 
 Pass a reference or a link to GitHub.com or your configured GitLab host to check an open, merged or closed change outside a checkout. With no reference, `--platform auto` selects the platform from Git remotes. A missing branch match does not establish that a change was merged.
 
-`--json` returns a compact, versioned response. Read `items[0].state` first. `reviewDecision` is the overall decision and `effectiveReview` accounts for the available review records and bot filter. The default query skips discussions, files, diffs, CI logs and local acknowledgments. It omits `bucket` and may omit `nextAction` when the evidence is insufficient.
+`--json` returns a compact, versioned response including `author`. Read `items[0].state` first. `reviewDecision` is the overall decision and `effectiveReview` accounts for the available review records and bot filter. The default query skips discussions, files, diffs, CI logs and local acknowledgments. It omits `bucket` and may omit `nextAction` when the evidence is insufficient.
 
 On open changes, `changesRequestedAt` records the latest dated, active request for changes. An individual GitHub reviewer can request changes even when `reviewDecision` is empty.
 
-Add `--timeline` for up to eight events in chronological order, prioritizing current decisions, pending feedback and recent author activity. Open changes include an author-side `bucket`. Match replies by `discussionId` when available. Two threads can share a `line`. Check `resolved`, `outdated` and the optional `diffSide`. An `author_comment` alone cannot establish resolution. See `warnings` for incomplete history, missing timestamps or unreadable configuration (`config_unavailable`) and `truncated` for excerpts longer than 240 characters.
+Add `--timeline` for up to eight events in chronological order, prioritizing current decisions, pending feedback and recent author activity. Open changes include an author-side `bucket` by default, or pass `--role reviewer` to evaluate `bucket` and `nextAction` from your reviewer perspective. Match replies by `discussionId` when available. Two threads can share a `line`. Check `resolved`, `outdated` and the optional `diffSide`. An `author_comment` alone cannot establish resolution. See `warnings` for incomplete history, missing timestamps or unreadable configuration (`config_unavailable`) and `truncated` for excerpts longer than 240 characters.
 
 </details>
 
