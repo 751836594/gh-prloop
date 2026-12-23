@@ -28,59 +28,66 @@ const (
 
 // Scope state to the API instance, never a remote alias. Hashing the authority
 // also keeps non-default ports and IPv6 addresses safe on all filesystems.
-func gitlabInstanceDir(root, host string) (string, error) {
+func stateInstanceDir(root, platform, host string) (string, error) {
 	if root == "" {
 		return "", errors.New("config directory unavailable")
 	}
-	u, err := url.Parse("https://" + cmp.Or(host, gitlab.DefaultHost))
+	u, err := url.Parse("https://" + host)
 	if err != nil || u.Hostname() == "" {
-		return "", errors.New("invalid GitLab host")
+		return "", fmt.Errorf("invalid %s host", platform)
 	}
 	authority := net.JoinHostPort(strings.ToLower(u.Hostname()), review.HTTPSPort(u))
-	return filepath.Join(root, "gitlab", fmt.Sprintf("%x", sha256.Sum256([]byte(authority)))), nil
+	return filepath.Join(root, platform, fmt.Sprintf("%x", sha256.Sum256([]byte(authority)))), nil
 }
 
-func gitlabAccountDir(ctx context.Context, svc gitlabUserReader, instance string) (dir, login string, err error) {
+func gitlabInstanceDir(root, host string) (string, error) {
+	return stateInstanceDir(root, review.GitLab, cmp.Or(host, gitlab.DefaultHost))
+}
+
+func githubAccountDir(root, host string, id int64) (string, error) {
+	instance, err := stateInstanceDir(root, platformGitHub, host)
+	if err != nil {
+		return "", err
+	}
+	return accountPath(instance, id)
+}
+
+func gitlabAccountDir(ctx context.Context, svc userReader, instance string) (dir, login string, err error) {
 	id, login, err := svc.CurrentUser(ctx)
 	if err != nil {
 		return "", "", err
 	}
-	dir, err = gitlabAccountPath(instance, id)
+	dir, err = accountPath(instance, id)
 	return dir, login, err
 }
 
 // Keep every directory below the user's chosen config root in its own scope.
-func gitlabAccountPath(instance string, id int64) (string, error) {
+func accountPath(instance string, id int64) (string, error) {
+	if id <= 0 {
+		return "", errors.New("missing account ID")
+	}
 	account := filepath.Join(instance, strconv.FormatInt(id, 10))
 	for _, dir := range []string{filepath.Dir(instance), instance, account} {
-		if err := checkStateDirectory(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := config.CheckStateDirectory(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
 	}
 	return account, nil
 }
 
-func checkStateDirectory(dir string) error {
-	info, err := os.Lstat(dir)
-	if err == nil && !info.IsDir() {
-		return errors.New("expected a state directory")
+func stateFileSize(dir, name string) (int64, error) {
+	if err := config.CheckStateDirectory(dir); err != nil {
+		return 0, err
 	}
-	return err
+	return config.StateFileSize(filepath.Join(dir, name))
 }
 
-func stateFileSize(dir, name string) (int64, error) {
-	if err := checkStateDirectory(dir); err != nil {
-		return 0, err
+func checkStateFile(dir, name string) error {
+	_, err := stateFileSize(dir, name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	info, err := os.Lstat(filepath.Join(dir, name))
-	if err != nil {
-		return 0, err
-	}
-	// Scope state to the current account and read only files the CLI writes.
-	if !info.Mode().IsRegular() {
-		return 0, errors.New("expected a regular state file")
-	}
-	return info.Size(), nil
+	return err
 }
 
 func parsePlatformFlag(fs *flag.FlagSet, value string) (string, error) {
@@ -137,7 +144,7 @@ func referencePlatform(ref string) string {
 	if strings.Contains(path, "/-/merge_requests/") || (!strings.Contains(ref, "://") && strings.Contains(path, "!")) {
 		return review.GitLab
 	}
-	if _, err := github.ParsePRRef(ref); err == nil {
+	if _, err := github.ParsePRRef(ref); err == nil || errors.Is(err, github.ErrUnsupportedPRHost) {
 		return platformGitHub
 	}
 	return ""

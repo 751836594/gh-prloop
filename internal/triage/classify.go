@@ -56,6 +56,9 @@ type HumanEvent struct {
 	Body         string    `json:"body"`
 	DiffHunk     string    `json:"diffHunk,omitempty"`
 	Resolved     bool      `json:"resolved,omitempty"`
+
+	// Legacy JSON only reports Outdated for threads with a known diff side.
+	rawOutdated bool
 }
 
 // AckInfo holds local acknowledgment state for a single PR: an optional timestamp
@@ -79,14 +82,53 @@ type TriagedPR struct {
 	LastHumanAt         *time.Time    `json:"lastHumanAt,omitempty"`
 	LastHumanBy         string        `json:"lastHumanBy,omitempty"`
 	LastSelfActionAt    time.Time     `json:"lastSelfActionAt"`
+
+	// These timestamps describe remote activity only. A local ACK can advance LastSelfActionAt.
+	ChangesRequestedAt time.Time `json:"-"`
+	AuthorCommentAt    time.Time `json:"-"`
+	lastApprovalAt     time.Time
+	ciAckMatched       bool
 }
 
 // IsActionable reports whether the user likely needs to act on this PR right now.
 func (t TriagedPR) IsActionable() bool {
-	return t.Bucket == BucketActionRequired || t.Bucket == BucketConflicting || t.Bucket == BucketCIFailed
+	return t.PR.TerminalState() == "" &&
+		(t.Bucket == BucketActionRequired || t.Bucket == BucketConflicting || t.Bucket == BucketCIFailed)
 }
 
-func (t *TriagedPR) setLastHuman(events []HumanEvent, selfLogin string) {
+func (t *TriagedPR) finalize(acked, ciAcked bool) {
+	// Keep the original bucket for JSON consumers. The lifecycle takes precedence.
+	switch t.PR.TerminalState() {
+	case "MERGED":
+		t.Reason = "already merged"
+	case "CLOSED":
+		t.Reason = "closed without merging"
+	}
+	t.ciAckMatched = ciAcked
+	t.CIAckedLocally = ciAcked && (t.Bucket == BucketApproved || t.Bucket == BucketAwaitingReReview)
+	t.AckedLocally = (acked && t.Bucket == BucketAwaitingReReview) || t.CIAckedLocally
+}
+
+// CISnoozed includes verified GitLab jobs even when feedback takes priority.
+// The legacy CIAckedLocally flag only records when the snooze changed the bucket.
+func (t *TriagedPR) CISnoozed() bool {
+	return t.CIAckedLocally || (t.PR.Platform == review.GitLab && t.ciAckMatched)
+}
+
+// ActedAfterFeedback compares the last known actions, including a local acknowledgment.
+func (t *TriagedPR) ActedAfterFeedback() bool {
+	return t.LastHumanAt != nil && t.LastSelfActionAt.After(*t.LastHumanAt)
+}
+
+func (t *TriagedPR) setFeedback(tl *prTimeline, selfLogin string) {
+	if t.PR.ReviewDecision == "CHANGES_REQUESTED" || (t.PR.Platform != review.GitLab && t.PR.ReviewDecision == "") {
+		t.ChangesRequestedAt = tl.latestChangeRequest()
+		if !t.ChangesRequestedAt.IsZero() && tl.lastAuthorComment.After(t.ChangesRequestedAt) {
+			t.AuthorCommentAt = tl.lastAuthorComment
+		}
+	}
+
+	events := tl.allHumans
 	for len(events) > 0 && strings.EqualFold(events[len(events)-1].Author, selfLogin) {
 		events = events[:len(events)-1]
 	}
@@ -109,6 +151,7 @@ type prTimeline struct {
 	firstSelf         time.Time
 	lastSelf          time.Time
 	lastSelfOverview  time.Time
+	lastAuthorComment time.Time
 	reviewerDecisions map[string]reviewerDecision
 	allHumans         []HumanEvent
 	actionable        []HumanEvent
@@ -149,7 +192,22 @@ func (tl prTimeline) decisionFor(login string) reviewerDecision {
 	return tl.reviewerDecisions[strings.ToLower(strings.TrimSpace(login))]
 }
 
-func (tl prTimeline) effectiveReview(pr *review.Change) (string, time.Time) {
+func (tl *prTimeline) latestChangeRequest() time.Time {
+	var latest time.Time
+	for _, decision := range tl.reviewerDecisions {
+		if decision.state != "CHANGES_REQUESTED" {
+			continue
+		}
+		// An undated request could be newer than the author's last comment.
+		if decision.at.IsZero() {
+			return time.Time{}
+		}
+		latest = later(latest, decision.at)
+	}
+	return latest
+}
+
+func (tl prTimeline) effectiveReview(pr *review.Change, selfLogin string) (string, time.Time) {
 	if pr.ReviewDecision != "" && pr.ReviewDecision != "APPROVED" {
 		return pr.ReviewDecision, time.Time{}
 	}
@@ -158,7 +216,11 @@ func (tl prTimeline) effectiveReview(pr *review.Change) (string, time.Time) {
 		hasApproved         bool
 		hasChangesRequested bool
 	)
-	for _, dec := range tl.reviewerDecisions {
+	for login, dec := range tl.reviewerDecisions {
+		// Keep the viewer's review as evidence without counting it as a peer approval in author mode.
+		if pr.Platform != review.GitLab && strings.EqualFold(login, selfLogin) {
+			continue
+		}
 		switch dec.state {
 		case "APPROVED":
 			hasApproved = true
@@ -215,12 +277,11 @@ func ClassifyWithAckInfo(pr review.Change, selfLogin string, filter *BotFilter, 
 	tl := collectTimeline(pr, selfLogin, filter, RoleAuthor, time.Time{})
 	ackedLocally := !ack.At.IsZero() && ack.At.After(tl.lastSelf)
 	lastSelf := later(tl.lastSelf, ack.At)
-	reviewStatus, lastApproval := tl.effectiveReview(&pr)
-	approved := reviewStatus == "APPROVED"
+	reviewStatus, lastApproval := tl.effectiveReview(&pr, selfLogin)
 	cutoff := lastSelf
 	if pr.Platform == review.GitLab {
 		cutoff = tl.lastSelfOverview
-	} else if approved && !lastApproval.IsZero() {
+	} else if reviewStatus == "APPROVED" && !lastApproval.IsZero() {
 		cutoff = later(cutoff, lastApproval.Add(approvalGraceWindow))
 	}
 	unaddressed := tl.unaddressed(&pr, RoleAuthor, cutoff, ack.At)
@@ -232,15 +293,15 @@ func ClassifyWithAckInfo(pr review.Change, selfLogin string, filter *BotFilter, 
 		PR:                  pr,
 		Platform:            pr.Platform,
 		EffectiveReview:     reviewStatus,
+		lastApprovalAt:      lastApproval,
 		UnaddressedFeedback: unaddressed,
 		FailingChecks:       failing,
 		LastSelfActionAt:    lastSelf,
 	}
-	res.setLastHuman(tl.allHumans, selfLogin)
+	res.setFeedback(&tl, selfLogin)
 
-	res.Bucket, res.Reason = decideBucket(pr, approved, ackedLocally, ciFailed, ciAcked, res.LastHumanBy, len(tl.allHumans) > 0, unaddressed, failing)
-	res.CIAckedLocally = ciAcked && (res.Bucket == BucketApproved || res.Bucket == BucketAwaitingReReview)
-	res.AckedLocally = (ackedLocally && res.Bucket == BucketAwaitingReReview) || res.CIAckedLocally
+	res.Bucket, res.Reason = res.decideBucket(ackedLocally, ciFailed, ciAcked, len(tl.allHumans) > 0)
+	res.finalize(ackedLocally, ciAcked)
 	return res
 }
 
@@ -253,8 +314,8 @@ func collectTimeline(pr review.Change, selfLogin string, filter *BotFilter, role
 	if pr.Platform == review.GitLab {
 		isBot = filter.IsGitLabBot
 	}
-	collectCommentEvents(&tl, pr.Comments, selfLogin, isBot)
-	collectReviewEvents(&tl, &pr, selfLogin, isBot, role)
+	collectCommentEvents(&tl, &pr, selfLogin, isBot)
+	collectReviewEvents(&tl, &pr, selfLogin, isBot)
 	// Inline replies count as activity, but do not answer feedback on the MR overview.
 	tl.lastSelfOverview = tl.lastSelf
 	collectThreadEvents(&tl, pr.ReviewThreads, selfLogin, isBot, pr.Platform == review.GitLab && role == RoleReviewer, ackAt)
@@ -265,19 +326,21 @@ func collectTimeline(pr review.Change, selfLogin string, filter *BotFilter, role
 }
 
 func lastSelfCommitDate(pr review.Change, selfLogin string) time.Time {
+	// GitLab inbox and pack only use the verified head. Older commits in
+	// status are for display and must not change the discussion cutoff.
+	if pr.Platform == review.GitLab || len(pr.RecentCommits) == 0 {
+		if isSelfCommit(pr.HeadCommitAuthor, selfLogin, pr.Platform) {
+			return pr.HeadCommitDate
+		}
+		return time.Time{}
+	}
 	var latest time.Time
 	for _, c := range pr.RecentCommits {
 		if isSelfCommit(c.AuthorLogin, selfLogin, pr.Platform) && c.CommittedDate.After(latest) {
 			latest = c.CommittedDate
 		}
 	}
-	if !latest.IsZero() {
-		return latest
-	}
-	if len(pr.RecentCommits) == 0 && isSelfCommit(pr.HeadCommitAuthor, selfLogin, pr.Platform) {
-		return pr.HeadCommitDate
-	}
-	return time.Time{}
+	return latest
 }
 
 func isSelfCommit(commitAuthor, selfLogin, platform string) bool {
@@ -287,13 +350,25 @@ func isSelfCommit(commitAuthor, selfLogin, platform string) bool {
 	return strings.EqualFold(commitAuthor, selfLogin)
 }
 
-func collectCommentEvents(tl *prTimeline, comments []review.Comment, selfLogin string, isBot func(*review.Author) bool) {
-	for _, c := range comments {
-		if isSameUser(c.Author, selfLogin) {
+// Only overview comments with text establish activity after a change request.
+func (tl *prTimeline) recordAuthorComment(by *review.Author, author, body string, at time.Time) {
+	if body != "" && isSameUser(by, author) {
+		tl.lastAuthorComment = later(tl.lastAuthorComment, at)
+	}
+}
+
+func collectCommentEvents(tl *prTimeline, pr *review.Change, selfLogin string, isBot func(*review.Author) bool) {
+	for _, c := range pr.Comments {
+		self := isSameUser(c.Author, selfLogin)
+		if self {
 			tl.bumpSelf(c.CreatedAt)
+		}
+		body := strings.TrimSpace(c.Body)
+		if isBot(c.Author) || isBotCommandComment(body) {
 			continue
 		}
-		if isBot(c.Author) || isBotCommandComment(c.Body) {
+		tl.recordAuthorComment(c.Author, pr.Author, body, c.CreatedAt)
+		if self {
 			continue
 		}
 		ev := HumanEvent{
@@ -302,25 +377,32 @@ func collectCommentEvents(tl *prTimeline, comments []review.Comment, selfLogin s
 			Time:   c.CreatedAt,
 			Author: c.Author.Login,
 			Kind:   "comment",
-			Body:   strings.TrimSpace(c.Body),
+			Body:   body,
 		}
 		tl.allHumans = append(tl.allHumans, ev)
 		tl.actionable = append(tl.actionable, ev)
 	}
 }
 
-func collectReviewEvents(tl *prTimeline, pr *review.Change, selfLogin string, isBot func(*review.Author) bool, role Role) {
+func collectReviewEvents(tl *prTimeline, pr *review.Change, selfLogin string, isBot func(*review.Author) bool) {
 	for _, r := range pr.Reviews {
 		self := isSameUser(r.Author, selfLogin)
-		ownGitHubReview := self && pr.Platform != review.GitLab
-		if !ownGitHubReview && isBot(r.Author) {
+		bot := isBot(r.Author)
+		if bot && (!self || pr.Platform == review.GitLab) {
 			continue
 		}
-		if !ownGitHubReview || role == RoleReviewer {
-			tl.recordDecision(r.Author.Login, r.State, r.SubmittedAt)
-		}
+		tl.recordDecision(r.Author.Login, r.State, r.SubmittedAt)
 		if self {
 			tl.bumpSelf(r.SubmittedAt)
+		}
+		body := strings.TrimSpace(r.Body)
+		if r.State == "COMMENTED" {
+			if bot || isBotCommandComment(body) {
+				continue
+			}
+			tl.recordAuthorComment(r.Author, pr.Author, body, r.SubmittedAt)
+		}
+		if self {
 			continue
 		}
 		ev := HumanEvent{
@@ -329,7 +411,7 @@ func collectReviewEvents(tl *prTimeline, pr *review.Change, selfLogin string, is
 			Time:   r.SubmittedAt,
 			Author: r.Author.Login,
 			Kind:   "review:" + r.State,
-			Body:   strings.TrimSpace(r.Body),
+			Body:   body,
 		}
 		tl.allHumans = append(tl.allHumans, ev)
 		if r.State == "APPROVED" || r.State == "DISMISSED" {
@@ -363,7 +445,11 @@ func collectThreadEvents(tl *prTimeline, threads []review.Thread, selfLogin stri
 			if th.IsResolved || (self && !gitLabReviewer) || isBot(c.Author) {
 				continue
 			}
-			tl.allHumans = append(tl.allHumans, makeThreadEvent(th, c))
+			ev := makeThreadEvent(th, c)
+			if isBotCommandComment(ev.Body) {
+				continue
+			}
+			tl.allHumans = append(tl.allHumans, ev)
 		}
 		if gitLabReviewer && cutoff.IsZero() {
 			// Overview comments and initial acks only start follow-up in new discussions.
@@ -421,6 +507,7 @@ func makeThreadEvent(th review.Thread, c review.Comment) HumanEvent {
 		DiscussionID: th.DiscussionID,
 		DiffSide:     th.DiffSide,
 		Outdated:     th.DiffSide != "" && th.IsOutdated,
+		rawOutdated:  th.IsOutdated,
 		Body:         strings.TrimSpace(c.Body),
 		DiffHunk:     c.DiffHunk,
 	}
@@ -429,6 +516,12 @@ func makeThreadEvent(th review.Thread, c review.Comment) HumanEvent {
 func (tl *prTimeline) unaddressed(pr *review.Change, role Role, cutoff, ackAt time.Time) []HumanEvent {
 	var out []HumanEvent
 	for _, ev := range tl.actionable {
+		if ev.Kind == "review:CHANGES_REQUESTED" {
+			state := tl.decisionFor(ev.Author).state
+			if state == "DISMISSED" || (pr.Platform != review.GitLab && state == "APPROVED") {
+				continue
+			}
+		}
 		if pr.Platform == review.GitLab {
 			if role == RoleReviewer && !strings.EqualFold(ev.Author, pr.Author) {
 				continue
@@ -505,17 +598,10 @@ func formatFailingChecks(failing []string) string {
 	return fmt.Sprintf(": %s (+%d more)", strings.Join(failing[:maxPreview], ", "), len(failing)-maxPreview)
 }
 
-func decideBucket(
-	pr review.Change,
-	approved bool,
-	ackedLocally bool,
-	ciFailed bool,
-	ciAcked bool,
-	lastHumanBy string,
-	hasHumanHistory bool,
-	unaddressed []HumanEvent,
-	failing []string,
-) (bucket Bucket, reason string) {
+func (t *TriagedPR) decideBucket(ackedLocally, ciFailed, ciAcked, hasHumanHistory bool) (bucket Bucket, reason string) {
+	pr := &t.PR
+	approved := t.EffectiveReview == "APPROVED"
+	unaddressed := t.UnaddressedFeedback
 	effectiveCIFailed := ciFailed && !ciAcked
 
 	switch {
@@ -526,25 +612,30 @@ func decideBucket(
 	case pr.Mergeable == "CONFLICTING":
 		return BucketConflicting, fmt.Sprintf("merge conflicts against %s", pr.BaseRef)
 	case effectiveCIFailed:
-		return failedCIBucket(pr.Platform, approved, RoleAuthor, failing)
+		return failedCIBucket(pr.Platform, approved, RoleAuthor, t.FailingChecks)
 	case approved:
 		if ciAcked {
 			return BucketApproved, "approved; known CI flake acknowledged locally"
 		}
-		return BucketApproved, approvalReason(&pr, RoleAuthor)
+		return BucketApproved, t.approvalReason(RoleAuthor)
 	case ciAcked:
 		return BucketAwaitingReReview, "known CI flake acknowledged locally; awaiting maintainer"
 	case hasHumanHistory:
 		if ackedLocally {
-			return BucketAwaitingReReview, fmt.Sprintf("acknowledged locally after @%s; waiting for new activity", lastHumanBy)
+			return BucketAwaitingReReview, fmt.Sprintf("acknowledged locally after @%s; waiting for new activity", t.LastHumanBy)
 		}
 		if pr.Platform == review.GitLab {
 			return BucketAwaitingReReview, "waiting for further review on this MR"
 		}
-		if pr.ReviewDecision == "CHANGES_REQUESTED" {
-			return BucketAwaitingReReview, fmt.Sprintf("changes addressed after @%s; awaiting re-review", lastHumanBy)
+		if t.HasChangeRequest() {
+			return BucketAwaitingReReview, "awaiting re-review of requested changes"
 		}
-		return BucketAwaitingReReview, fmt.Sprintf("replied/pushed after @%s; awaiting maintainer", lastHumanBy)
+		if t.ActedAfterFeedback() {
+			return BucketAwaitingReReview, fmt.Sprintf("replied/pushed after @%s; awaiting maintainer", t.LastHumanBy)
+		}
+		return BucketAwaitingReReview, "waiting for further review"
+	case t.HasChangeRequest():
+		return BucketWaitingReview, "changes requested, check the latest review"
 	default:
 		return BucketWaitingReview, "clean; waiting for review"
 	}
@@ -585,28 +676,36 @@ func failedCIBucket(platform string, approved bool, role Role, failing []string)
 	return BucketApprovedCIFail, "approved, but " + failure + " (do not force-push blindly)"
 }
 
-func approvalReason(pr *review.Change, role Role) string {
-	if pr.Platform != review.GitLab {
-		if role == RoleReviewer {
-			return "approved by you; ready to merge"
-		}
-		return "approved and ready to merge"
-	}
+// HasChangeRequest includes individual reviews when GitHub supplies no aggregate decision.
+func (t *TriagedPR) HasChangeRequest() bool {
+	return t.PR.ReviewDecision == "CHANGES_REQUESTED" || !t.ChangesRequestedAt.IsZero()
+}
+
+func (t *TriagedPR) approvalReason(role Role) string {
+	pr := &t.PR
 	reason := "approved"
 	if role == RoleReviewer {
 		reason = "approved by you"
 	}
 	switch {
-	case pr.ReviewDecision == "CHANGES_REQUESTED":
-		return reason + ", changes requested on this MR"
-	case pr.ReviewDecision != "APPROVED":
+	case t.HasChangeRequest():
+		if pr.Platform == review.GitLab {
+			return reason + ", changes requested on this MR"
+		}
+		return reason + ", changes requested by another reviewer"
+	case pr.ReviewDecision == "REVIEW_REQUIRED" || (pr.Platform == review.GitLab && pr.ReviewDecision != "APPROVED"):
 		return reason + ", waiting for remaining approvals"
-	case pr.CIState == "PENDING":
+	case pr.Platform == review.GitLab && pr.CIState == "PENDING":
 		return reason + ", waiting for pipeline"
-	case !pr.IsDraft && pr.Mergeable == "MERGEABLE" && (pr.CIState == "SUCCESS" || pr.CIState == "NO_CI"):
-		return reason + " and ready to merge"
-	default:
+	case pr.IsDraft || pr.Mergeable != "MERGEABLE" || (pr.CIState != "SUCCESS" && pr.CIState != "NO_CI"):
 		return reason
+	case role == RoleReviewer && pr.Platform != review.GitLab:
+		if pr.ReviewDecision != "APPROVED" {
+			return reason
+		}
+		return "approved by you; ready to merge"
+	default:
+		return reason + " and ready to merge"
 	}
 }
 
@@ -636,13 +735,21 @@ var botCommandPrefixes = []string{
 	"/hold",
 }
 
+// Keep mixed comments if any non-empty line contains ordinary text.
 func isBotCommandComment(body string) bool {
-	s := strings.ToLower(strings.TrimSpace(body))
-	if s == "" || strings.Contains(s, "\n") {
-		return false
+	for hasBotCommandPrefix(body) {
+		_, rest, more := strings.Cut(body, "\n")
+		if !more {
+			return true
+		}
+		body = strings.TrimSpace(rest)
 	}
+	return false
+}
+
+func hasBotCommandPrefix(s string) bool {
 	for _, prefix := range botCommandPrefixes {
-		if strings.HasPrefix(s, prefix) {
+		if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
 			return true
 		}
 	}

@@ -24,7 +24,7 @@ func ResolveTokenWithSource(ctx context.Context) (token, source string, err erro
 			return v, env, nil
 		}
 	}
-	cmd := exec.CommandContext(ctx, "gh", "auth", "token")
+	cmd := exec.CommandContext(ctx, "gh", "auth", "token", "--hostname", defaultHost)
 	var out, errBuf bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errBuf

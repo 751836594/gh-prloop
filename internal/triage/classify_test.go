@@ -10,6 +10,198 @@ import (
 	"github.com/751836594/gh-prloop/internal/review"
 )
 
+func TestTerminalChangeKeepsBucketWithoutRequestingAction(t *testing.T) {
+	for _, state := range []string{" merged ", "CLOSED"} {
+		pr := review.Change{State: state, CIState: "FAILURE", Author: "alice"}
+		for _, item := range []TriagedPR{Classify(pr, "alice", nil), ClassifyReviewer(pr, "dev", nil)} {
+			if item.Bucket != BucketCIFailed || item.IsActionable() || !strings.Contains(item.Reason, strings.ToLower(strings.TrimSpace(state))) {
+				t.Errorf("%q: bucket = %s, actionable = %t, reason = %q", state, item.Bucket, item.IsActionable(), item.Reason)
+			}
+		}
+	}
+}
+
+func TestChangeRequestEvidence(t *testing.T) {
+	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	commentAt, ackAt := at.Add(time.Hour), at.Add(2*time.Hour)
+	alice, dev := &review.Author{Login: "alice"}, &review.Author{Login: "dev"}
+	request := review.Review{Author: dev, State: "CHANGES_REQUESTED", SubmittedAt: at}
+	comment := review.Comment{Author: alice, CreatedAt: commentAt, Body: "Updated the example."}
+	for _, tc := range []struct {
+		name        string
+		comment     review.Comment
+		wantComment time.Time
+	}{
+		{"author", comment, commentAt},
+		{"previous round", review.Comment{Author: alice, CreatedAt: at.Add(-time.Hour), Body: "Done."}, time.Time{}},
+		{"third party", review.Comment{Author: &review.Author{Login: "bob"}, CreatedAt: commentAt, Body: "Done."}, time.Time{}},
+		{"bot command", review.Comment{Author: alice, CreatedAt: commentAt, Body: "/retest"}, time.Time{}},
+		{"multiple commands", review.Comment{Author: alice, CreatedAt: commentAt, Body: "/retest\n\n/hold"}, time.Time{}},
+		{"command with text", review.Comment{Author: alice, CreatedAt: commentAt, Body: "/retest\nAdded a test."}, commentAt},
+		{"commit, inline reply and ACK only", review.Comment{}, time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := review.Change{
+				Author: alice.Login, ReviewDecision: request.State,
+				Reviews:        []review.Review{request, {Author: dev, State: request.State, SubmittedAt: at.Add(-2 * time.Hour)}},
+				Comments:       []review.Comment{tc.comment},
+				HeadCommitDate: commentAt, HeadCommitAuthor: alice.Login,
+				ReviewThreads: []review.Thread{{DiscussionID: "other", Comments: []review.Comment{comment}}},
+			}
+			for _, platform := range []string{"", review.GitLab} {
+				pr.Platform = platform
+				for _, got := range []TriagedPR{ClassifyWithAck(pr, alice.Login, nil, ackAt), ClassifyReviewerWithAck(pr, dev.Login, nil, ackAt)} {
+					if got.EffectiveReview != request.State || got.ChangesRequestedAt != at || got.LastSelfActionAt != ackAt {
+						t.Fatalf("review = %q at %v, last action = %v", got.EffectiveReview, got.ChangesRequestedAt, got.LastSelfActionAt)
+					}
+					if !got.AuthorCommentAt.Equal(tc.wantComment) {
+						t.Errorf("platform %q: author comment = %v, want %v", platform, got.AuthorCommentAt, tc.wantComment)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestChangeRequestReviewComment(t *testing.T) {
+	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	commentAt := at.Add(time.Hour)
+	pr := review.Change{
+		Author: "alice", ReviewDecision: "CHANGES_REQUESTED",
+		Reviews: []review.Review{
+			{Author: &review.Author{Login: "dev"}, State: "CHANGES_REQUESTED", SubmittedAt: at},
+			{Author: &review.Author{Login: "alice"}, State: "COMMENTED", Body: "Added a test.", SubmittedAt: commentAt},
+		},
+	}
+	got := Classify(pr, "alice", nil)
+	if got.AuthorCommentAt != commentAt || got.Bucket != BucketAwaitingReReview || strings.Contains(got.Reason, "addressed") {
+		t.Fatalf("comment at %v, bucket %s, reason %q", got.AuthorCommentAt, got.Bucket, got.Reason)
+	}
+	data, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire := strings.ToLower(string(data))
+	if strings.Contains(wire, "authorcommentat") || strings.Contains(wire, "changesrequestedat") {
+		t.Errorf("internal timestamps leaked into inbox JSON: %s", data)
+	}
+}
+
+func TestGitHubChangeRequestWithoutAggregate(t *testing.T) {
+	at := time.Unix(60, 0)
+	alice, dev := &review.Author{Login: "alice"}, &review.Author{Login: "dev"}
+	pr := review.Change{
+		Author:   alice.Login,
+		Reviews:  []review.Review{{Author: dev, State: "CHANGES_REQUESTED", SubmittedAt: at}},
+		Comments: []review.Comment{{Author: alice, Body: "I am out next week.", CreatedAt: at.Add(time.Minute)}},
+	}
+	for _, role := range []Role{RoleAuthor, RoleReviewer} {
+		got := TriageAllForRole(role, []review.Change{pr}, "dev", nil, nil)[0]
+		if got.EffectiveReview != "NONE" || got.ChangesRequestedAt != at || got.AuthorCommentAt != pr.Comments[0].CreatedAt {
+			t.Errorf("%s: review %q, request %v, comment %v", role, got.EffectiveReview, got.ChangesRequestedAt, got.AuthorCommentAt)
+		}
+	}
+	for _, state := range []string{"APPROVED", "DISMISSED"} {
+		pr.Reviews = append(pr.Reviews[:1], review.Review{Author: dev, State: state, SubmittedAt: at.Add(2 * time.Minute)})
+		got := Classify(pr, alice.Login, nil)
+		if !got.ChangesRequestedAt.IsZero() || !got.AuthorCommentAt.IsZero() {
+			t.Errorf("request survived %s", state)
+		}
+	}
+}
+
+func TestGitHubChangeRequestWithoutDetails(t *testing.T) {
+	pr := review.Change{Author: "alice", ReviewDecision: "CHANGES_REQUESTED",
+		Reviews: []review.Review{{Author: &review.Author{Login: "review[bot]"}, State: "CHANGES_REQUESTED", SubmittedAt: time.Unix(60, 0)}}}
+	got := Classify(pr, "alice", nil)
+	if got.Bucket != BucketWaitingReview || got.EffectiveReview != pr.ReviewDecision || !strings.Contains(got.Reason, "changes requested") || !got.ChangesRequestedAt.IsZero() {
+		t.Fatalf("filtered request: %s (%s), review %q at %v", got.Bucket, got.Reason, got.EffectiveReview, got.ChangesRequestedAt)
+	}
+}
+
+func TestGitHubSupersededChangeRequest(t *testing.T) {
+	at := time.Unix(60, 0)
+	dev := &review.Author{Login: "dev"}
+	request := review.Review{DatabaseID: 1, Author: dev, State: "CHANGES_REQUESTED", SubmittedAt: at, Body: "Add tests."}
+	followUpAt := at.Add(4 * time.Minute)
+	for _, state := range []string{"APPROVED", "DISMISSED"} {
+		t.Run(state, func(t *testing.T) {
+			pr := review.Change{
+				Author: "alice", ReviewDecision: "REVIEW_REQUIRED",
+				Reviews: []review.Review{request, {Author: dev, State: state, SubmittedAt: followUpAt}},
+			}
+			got := Classify(pr, pr.Author, nil)
+			if got.Bucket != BucketAwaitingReReview || got.EffectiveReview != pr.ReviewDecision || len(got.UnaddressedFeedback) != 0 {
+				t.Errorf("bucket = %s, decision = %s, pending = %+v", got.Bucket, got.EffectiveReview, got.UnaddressedFeedback)
+			}
+			if got.Reason != "waiting for further review" {
+				t.Errorf("no author reply or push recorded, got %q", got.Reason)
+			}
+			events, _ := FeedbackTimeline(&got, nil)
+			if len(events) != 2 || events[0].State != request.State || events[0].Excerpt != request.Body || events[1].State != state {
+				t.Errorf("review history = %+v", events)
+			}
+		})
+	}
+
+	t.Run("independent feedback", func(t *testing.T) {
+		other := review.Review{DatabaseID: 2, Author: &review.Author{Login: "other"}, State: "CHANGES_REQUESTED", SubmittedAt: at.Add(time.Minute)}
+		pr := review.Change{
+			Author: "alice", ReviewDecision: other.State,
+			Reviews:  []review.Review{{Author: dev, State: "APPROVED", SubmittedAt: followUpAt}, request, other},
+			Comments: []review.Comment{{DatabaseID: 3, Author: dev, Body: "Document the option.", CreatedAt: at.Add(2 * time.Minute)}},
+			ReviewThreads: []review.Thread{{Path: "example.go", Comments: []review.Comment{
+				{DatabaseID: 4, Author: dev, Body: "Use the existing helper.", CreatedAt: at.Add(3 * time.Minute)},
+			}}},
+		}
+		got := Classify(pr, pr.Author, nil)
+		pending := got.UnaddressedFeedback
+		if got.Bucket != BucketActionRequired || !got.ChangesRequestedAt.Equal(other.SubmittedAt) ||
+			len(pending) != 3 || pending[0].ID != 2 || pending[1].ID != 3 || pending[2].ID != 4 {
+			t.Errorf("bucket = %s, request at %v, pending = %+v", got.Bucket, got.ChangesRequestedAt, pending)
+		}
+	})
+}
+
+func TestClassifyInlineCommandKeepsFormalReview(t *testing.T) {
+	at := time.Unix(100, 0).UTC()
+	reviewer := &review.Author{Login: "dev"}
+	pr := review.Change{
+		Author: "alice", ReviewDecision: "CHANGES_REQUESTED",
+		Reviews: []review.Review{{Author: reviewer, State: "CHANGES_REQUESTED", Body: "/retest", SubmittedAt: at}},
+		ReviewThreads: []review.Thread{{Comments: []review.Comment{
+			{Author: reviewer, Body: "/retest", CreatedAt: at.Add(time.Minute)},
+		}}},
+	}
+	got := Classify(pr, pr.Author, nil)
+	pending := got.UnaddressedFeedback
+	if got.Bucket != BucketActionRequired || got.ChangesRequestedAt != at || len(pending) != 1 || pending[0].Kind != "review:CHANGES_REQUESTED" {
+		t.Fatalf("expected only the formal change request, got %s at %v with feedback %+v", got.Bucket, got.ChangesRequestedAt, pending)
+	}
+	if got.LastHumanAt == nil || *got.LastHumanAt != at {
+		t.Errorf("last feedback time = %v, want %v", got.LastHumanAt, at)
+	}
+}
+
+func TestClassifyOwnInlineCommandKeepsActivity(t *testing.T) {
+	at := time.Unix(100, 0).UTC()
+	commandAt := at.Add(time.Minute)
+	mr := review.Change{
+		Platform: review.GitLab, Author: "alice",
+		ReviewThreads: []review.Thread{{Comments: []review.Comment{
+			{Author: &review.Author{Login: "alice"}, Body: "Updated the example.", CreatedAt: at},
+			{Author: &review.Author{Login: "dev"}, Body: "/retest", CreatedAt: commandAt},
+		}}},
+	}
+	got, discussion := ClassifyReviewerWithDiscussion(mr, "dev", nil)
+	if got.LastSelfActionAt != commandAt || got.Bucket != BucketAwaitingReReview || len(got.UnaddressedFeedback) != 0 {
+		t.Fatalf("own command should advance activity: %s at %v with feedback %+v", got.Bucket, got.LastSelfActionAt, got.UnaddressedFeedback)
+	}
+	if len(discussion) != 1 || discussion[0].Author != mr.Author {
+		t.Errorf("unexpected discussion context: %+v", discussion)
+	}
+}
+
 func TestClassifyTimelineAndBuckets(t *testing.T) {
 	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 	t1 := t0.Add(1 * time.Hour)
@@ -614,8 +806,9 @@ func TestClassifyCIFlakeAck(t *testing.T) {
 	// New human comment after ack wakes up as ACTION_REQUIRED.
 	newComment := base
 	newComment.Comments = []github.Comment{{Author: &github.Author{Login: "maint", TypeName: "User"}, CreatedAt: t1.Add(time.Minute), Body: "please fix"}}
-	if res := ClassifyWithAckInfo(newComment, "me", nil, ciAck); res.Bucket != BucketActionRequired || res.CIAckedLocally {
-		t.Fatalf("expected new comment to wake ACTION_REQUIRED, got %s", res.Bucket)
+	res := ClassifyWithAckInfo(newComment, "me", nil, ciAck)
+	if res.Bucket != BucketActionRequired || res.CIAckedLocally || res.CISnoozed() || res.InboxAction(RoleAuthor) != "inspect_ci" {
+		t.Fatalf("new GitHub feedback should wake the CI failure: %+v", res)
 	}
 
 	// Reviewer perspective also honors CI ack when self-approved.
@@ -658,7 +851,7 @@ func TestClassifyGitLabDiscussions(t *testing.T) {
 func TestClassifyGitLabAuthorOverviewFeedback(t *testing.T) {
 	committedAt := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
 	feedbackAt := committedAt.Add(time.Hour)
-	replyAt := feedbackAt.Add(time.Hour)
+	commentAt := feedbackAt.Add(time.Hour)
 	author := &review.Author{Login: "alice"}
 	reviewer := &review.Author{Login: "dev"}
 	for _, tc := range []struct {
@@ -675,7 +868,7 @@ func TestClassifyGitLabAuthorOverviewFeedback(t *testing.T) {
 		{name: "new commit", commitAt: feedbackAt.Add(time.Minute), want: BucketAwaitingReReview},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reply := review.Comment{Author: author, CreatedAt: replyAt, Body: "Renamed it."}
+			reply := review.Comment{Author: author, CreatedAt: commentAt, Body: "Renamed it."}
 			mr := review.Change{
 				Platform: review.GitLab, Author: author.Login, HeadCommitAuthor: author.Login, HeadCommitDate: tc.commitAt,
 				Comments: []review.Comment{{DatabaseID: 1, Author: reviewer, CreatedAt: feedbackAt, Body: "Please add a test."}},
@@ -685,15 +878,15 @@ func TestClassifyGitLabAuthorOverviewFeedback(t *testing.T) {
 				}}},
 			}
 			if tc.overviewReply {
-				mr.Comments = append(mr.Comments, review.Comment{Author: author, CreatedAt: replyAt, Body: "I added a test."})
+				mr.Comments = append(mr.Comments, review.Comment{Author: author, CreatedAt: commentAt, Body: "I added a test."})
 			}
 			got := Classify(mr, author.Login, nil)
 			pending := got.UnaddressedFeedback
 			if got.Bucket != tc.want || len(pending) != tc.pending || (len(pending) != 0 && pending[0].ID != 1) {
 				t.Fatalf("got %s with feedback %+v, want %s with %d overview comments", got.Bucket, pending, tc.want, tc.pending)
 			}
-			if !tc.resolved && !got.LastSelfActionAt.Equal(replyAt) {
-				t.Errorf("last action = %s, want %s", got.LastSelfActionAt, replyAt)
+			if !tc.resolved && !got.LastSelfActionAt.Equal(commentAt) {
+				t.Errorf("last action = %s, want %s", got.LastSelfActionAt, commentAt)
 			}
 		})
 	}
@@ -704,10 +897,10 @@ func TestClassifyGitLabAuthorAck(t *testing.T) {
 	author := &review.Author{Login: "alice"}
 	reviewer := &review.Author{Login: "dev"}
 	for _, tc := range []struct {
-		name                          string
-		overviewAt, inlineAt, replyAt time.Time
-		pending                       int64
-		acked                         bool
+		name                            string
+		overviewAt, inlineAt, commentAt time.Time
+		pending                         int64
+		acked                           bool
 	}{
 		{"feedback at cutoff", at, at, time.Time{}, 0, true},
 		{"new overview feedback", at.Add(time.Minute), at, time.Time{}, 1, false},
@@ -718,8 +911,8 @@ func TestClassifyGitLabAuthorAck(t *testing.T) {
 			other := review.Thread{Path: "other.go", Comments: []review.Comment{
 				{DatabaseID: 2, Author: reviewer, CreatedAt: at.Add(-time.Minute)},
 			}}
-			if !tc.replyAt.IsZero() {
-				other.Comments = append(other.Comments, review.Comment{Author: author, CreatedAt: tc.replyAt})
+			if !tc.commentAt.IsZero() {
+				other.Comments = append(other.Comments, review.Comment{Author: author, CreatedAt: tc.commentAt})
 			}
 			mr := review.Change{
 				Platform: review.GitLab, Author: author.Login, ReviewDecision: "REVIEW_REQUIRED",
@@ -731,7 +924,7 @@ func TestClassifyGitLabAuthorAck(t *testing.T) {
 			}
 			got := ClassifyWithAck(mr, author.Login, nil, at)
 			assertGitLabAckFeedback(t, got, tc.pending, tc.acked)
-			if !got.LastSelfActionAt.Equal(later(at, tc.replyAt)) || got.EffectiveReview != "REVIEW_REQUIRED" {
+			if !got.LastSelfActionAt.Equal(later(at, tc.commentAt)) || got.EffectiveReview != "REVIEW_REQUIRED" {
 				t.Fatalf("last self action = %v, review = %s", got.LastSelfActionAt, got.EffectiveReview)
 			}
 		})
@@ -824,12 +1017,24 @@ func TestClassifyGitLabUndatedChangeRequest(t *testing.T) {
 		t.Fatalf("aggregate change request gave %s (%q)", got.Bucket, got.Reason)
 	}
 	mr.Reviews = []review.Review{{Author: &review.Author{Login: "dev"}, State: "CHANGES_REQUESTED"}}
+	mr.Comments = []review.Comment{{Author: &review.Author{Login: "alice"}, CreatedAt: mr.HeadCommitDate, Body: "Updated."}}
 	got := Classify(mr, "alice", nil)
 	if got.Bucket != BucketActionRequired || got.Reason != "changes requested on this MR" {
 		t.Fatalf("undated change request gave %s (%q)", got.Bucket, got.Reason)
 	}
+	if !got.ChangesRequestedAt.IsZero() || !got.AuthorCommentAt.IsZero() {
+		t.Errorf("unknown request time must not imply a later comment")
+	}
 	if len(got.UnaddressedFeedback) != 0 || got.LastHumanAt != nil {
 		t.Fatalf("a review state alone should not produce a dated comment: %+v", got)
+	}
+
+	mr.Reviews = append(mr.Reviews, review.Review{
+		Author: &review.Author{Login: "bob"}, State: "CHANGES_REQUESTED", SubmittedAt: mr.HeadCommitDate.Add(-time.Hour),
+	})
+	got = Classify(mr, "alice", nil)
+	if !got.ChangesRequestedAt.IsZero() || !got.AuthorCommentAt.IsZero() {
+		t.Errorf("cannot order an undated request against a known request and comment")
 	}
 }
 

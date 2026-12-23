@@ -36,14 +36,14 @@ func (a *app) outputInboxChanges(opts inboxOptions, fetched inboxFetchResult, tr
 func (a *app) loadSnapshot(q inboxQuery) config.InboxSnapshot {
 	prev, _, err := config.LoadInboxSnapshot(q.snapshotDir, q.scopeKey)
 	if err != nil {
-		a.errf("warning: could not load previous snapshot (creating fresh baseline): %v\n", err)
+		a.errf("warning: could not load previous snapshot: %v\n", err)
 	}
 	return prev
 }
 
 func (a *app) computeAndSaveDelta(ctx context.Context, q inboxQuery, prev config.InboxSnapshot, fetched inboxFetchResult) (delta triage.InboxDelta, exitCode int) {
 	at := a.now().UTC()
-	if q.gitlab != nil && !fetched.fetchedAt.IsZero() {
+	if !fetched.fetchedAt.IsZero() {
 		at = fetched.fetchedAt
 	}
 	next := config.InboxSnapshot{Viewer: fetched.viewer, SavedAt: at, PRs: triage.BuildSnapshotMap(fetched.triaged)}
@@ -53,7 +53,7 @@ func (a *app) computeAndSaveDelta(ctx context.Context, q inboxQuery, prev config
 		var states map[string]string
 		if q.limit == 0 {
 			keys := triage.DisappearedKeys(prev.PRs, next.PRs)
-			states = a.probeDisappearedPRStates(ctx, q.gitlab, keys, prev.PRs)
+			states = probeDisappearedPRStates(ctx, q, keys, prev.PRs)
 		}
 		delta = triage.ComputeDelta(prev.PRs, fetched.triaged, states, prev.SavedAt, at)
 		if len(q.bucketFilter) > 0 {
@@ -67,13 +67,41 @@ func (a *app) computeAndSaveDelta(ctx context.Context, q inboxQuery, prev config
 		delta.Changes = []triage.PRDelta{}
 	}
 	if err := config.SaveInboxSnapshot(q.snapshotDir, q.scopeKey, next); err != nil {
-		if q.gitlab != nil {
-			a.errf("error: could not save inbox snapshot: %v\n", err)
-			return triage.InboxDelta{}, 1
-		}
-		a.errf("warning: could not save inbox snapshot: %v\n", err)
+		a.errf("error: could not save inbox snapshot: %v\n", err)
+		return triage.InboxDelta{}, 1
+	}
+	if q.github != nil && q.role == triage.RoleAuthor && !fetched.fromCache && len(fetched.ackState.Acks) > 0 {
+		a.pruneClosedAcks(q.dir, delta.Changes, fetched.ackState.Acks)
 	}
 	return delta, 0
+}
+
+// The author queue omits reviewer ACKs. Only a confirmed final state justifies removal.
+func (a *app) pruneClosedAcks(dir string, changes []triage.PRDelta, acks map[string]time.Time) {
+	var closed []string
+	for _, change := range changes {
+		if change.Kind == triage.DeltaMerged || change.Kind == triage.DeltaClosed {
+			if _, ok := acks[change.Key]; ok {
+				closed = append(closed, change.Key)
+			}
+		}
+	}
+	if len(closed) == 0 {
+		return
+	}
+	err := config.UpdateState(dir, func(st *config.State) bool {
+		changed := false
+		for _, key := range closed {
+			if st.Acks[key].Equal(acks[key]) {
+				st.DeleteAck(key)
+				changed = true
+			}
+		}
+		return changed
+	})
+	if err != nil {
+		a.errf("warning: could not prune closed acknowledgments: %v\n", err)
+	}
 }
 
 func (a *app) resolveConfigDir() (string, error) {
@@ -83,26 +111,22 @@ func (a *app) resolveConfigDir() (string, error) {
 	return a.configDir()
 }
 
-func (a *app) probeDisappearedPRStates(ctx context.Context, gl gitlabInboxReader, keys []string, prev map[string]triage.PRSnapshot) map[string]string {
+func probeDisappearedPRStates(ctx context.Context, q inboxQuery, keys []string, prev map[string]triage.PRSnapshot) map[string]string {
 	if len(keys) == 0 {
 		return nil
 	}
 	var lookup func(triage.PRSnapshot) (string, error)
-	if gl != nil {
+	if gl := q.gitlab; gl != nil {
 		lookup = func(s triage.PRSnapshot) (string, error) {
 			return gl.MergeRequestState(ctx, gitlab.MRRef{Project: s.Repo, IID: s.Number})
 		}
 	} else {
-		svc, err := a.service(ctx)
-		if err != nil {
-			return nil
-		}
 		lookup = func(s triage.PRSnapshot) (string, error) {
 			owner, repo, ok := strings.Cut(s.Repo, "/")
 			if !ok || owner == "" || repo == "" {
 				return "", nil
 			}
-			_, pr, err := svc.GetPullRequest(ctx, github.PRRef{Owner: owner, Repo: repo, Number: s.Number})
+			_, pr, err := q.github.GetPullRequest(ctx, github.PRRef{Owner: owner, Repo: repo, Number: s.Number})
 			return pr.State, err
 		}
 	}

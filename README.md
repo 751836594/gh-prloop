@@ -16,17 +16,18 @@
 - **GitHub PRs & GitLab MRs in one CLI** — triage author & reviewer queues and pack review context for GitHub.com, GitLab.com, and self-managed GitLab (`--platform github|gitlab|auto`).
 - **Zero external dependencies in core CLI** — pure Go standard library, fast single binary.
 - **Safe-by-default (read-only)** — never force-pushes, closes PRs/MRs, or posts comments behind your back.
-- **Timeline-aware triage** — distinguishes truly unaddressed human comments from stale `CHANGES_REQUESTED` reviews you already pushed fixes for, and tracks GitLab overview vs. discussion replies separately.
+- **Timeline-aware triage** — uses commits, comments, and local acknowledgments to identify feedback that needs attention. Tracks GitLab overview feedback and individual discussions separately.
 - **Approval-safe CI alerts** — separates `APPROVED_CI_FAIL` from `CI_FAILED` so you don't accidentally force-push over an approved PR/MR because of a flaky CI job.
-- **Agent-ready prompt packer** — bundle bot-filtered review threads, smart `file:line` & blob diff snippets, CI context, and optional diffs for Claude Code, Codex, and other coding agents.
+- **Short answers for coding agents** — check a single change with `status`. Use `--json --compact` with `inbox`, `pack`, or `ci` for focused results. Fetch the full Markdown pack when you need comments and code side by side.
 
-![Triage GitHub PRs and GitLab MRs, cluster CI flakes, and pack MR review context](docs/demo.svg)
+![Triage GitHub PRs, check a GitLab MR timeline, group CI failures, and pack a review](docs/demo.svg)
 
 ### Platform Support
 
 | Capability | GitHub PRs | GitLab MRs (`gitlab.com` & self-managed) |
 |---|:---:|:---:|
 | `inbox` — Author & reviewer triage, bot filtering, `--format md`, `--json`, `--group-by repo`, `--sort`, `--stale`, `--cache`, `--changes` | ✅ | ✅ |
+| `status` — Lifecycle, review decision, CI and optional feedback timeline | ✅ | ✅ |
 | `pack` — Author & reviewer Markdown/JSON bundles, `--diff`, `--file`, `file:line` & blob anchors, `--copy` | ✅ | ✅ |
 | `ack` — Acknowledge non-blocking feedback locally | ✅ | ✅ |
 | `watch` — Monitor queue changes with optional desktop alerts | ✅ | ✅ |
@@ -59,6 +60,22 @@ go install github.com/751836594/gh-prloop@latest
 ---
 
 ## Usage
+
+### Check one PR or MR
+
+```bash
+gh prloop status                              # Current branch
+gh prloop status owner/repo#123 --json
+gh prloop status 'group/project!42' --timeline --json
+```
+
+Pass a reference or a link to GitHub.com or your configured GitLab host to check an open, merged or closed change outside a checkout. With no reference, `--platform auto` selects the platform from Git remotes. A missing branch match does not establish that a change was merged.
+
+`--json` returns a compact, versioned response. Read `items[0].state` first. `reviewDecision` is the overall decision and `effectiveReview` accounts for the available review records and bot filter. The default query skips discussions, files, diffs, CI logs and local acknowledgments. It omits `bucket` and may omit `nextAction` when the evidence is insufficient.
+
+On open changes, `changesRequestedAt` records the latest dated, active request for changes. An individual GitHub reviewer can request changes even when `reviewDecision` is empty.
+
+Add `--timeline` for up to eight events in chronological order, prioritizing current decisions, pending feedback and recent author activity. Open changes include an author-side `bucket`. Match replies by `discussionId` when available. Two threads can share a `line`. Check `resolved`, `outdated` and the optional `diffSide`. An `author_comment` alone cannot establish resolution. See `warnings` for incomplete history, missing timestamps or unreadable configuration (`config_unavailable`) and `truncated` for excerpts longer than 240 characters.
 
 ### 1. Triage your open PR / MR inbox (GitHub & GitLab)
 ```bash
@@ -113,9 +130,29 @@ Buckets:
 - `CONFLICTING` — Merge conflicts against the base branch
 - `CI_FAILED` — Failing CI checks on an unapproved PR
 - `APPROVED_CI_FAIL` — Already approved, but CI failed (inspect before pushing so you don't dismiss approvals)
-- `APPROVED` — Approved and green; waiting for merge
-- `AWAITING_RE_REVIEW` — Maintainer left feedback, and you already pushed a newer commit or replied
-- `WAITING_REVIEW` — Clean, mergeable, waiting for initial review
+- `APPROVED` — Approval recorded (yours in reviewer mode). Check the overall review decision and merge requirements.
+- `AWAITING_RE_REVIEW` — Waiting for further review or a response, for example after a new commit, an author comment, or a local `ack`.
+- `WAITING_REVIEW` — Waiting for review. Check the reason for any outstanding change request.
+
+#### Compact JSON and inbox search
+
+```bash
+gh prloop inbox --json --compact
+gh prloop inbox --all --json --compact --match 'retry-backoff'
+```
+
+On GitHub and GitLab, `--compact` with `--json` or `--format json` returns a single-line object. Plain `--json` keeps the full array.
+
+- `schemaVersion` is `1`. `platform`, `host`, and `viewer` identify the inbox.
+- `checkedScope` reports the role, filters, number fetched (`fetched`), number left after local scope filters (`matched`), and number shown (`returned`). `repoExclusions` and `customBotFilter` are true when their rules are active. The lists stay local.
+- `bucketCounts` counts all seven buckets after local filtering, before selecting which buckets to show.
+- `items` follows the text view. The default buckets are `ACTION_REQUIRED`, `CONFLICTING`, `CI_FAILED`, and `APPROVED_CI_FAIL`. Use `--all` or select buckets with `--bucket`. Entries include status and available failing check names.
+- `feedbackCount` counts unaddressed feedback and is omitted at zero. `latestFeedback` shows one excerpt. Its `truncated` flag applies only to the text. For multiple entries, use `status --timeline` or `pack` for context.
+- Inline feedback includes `outdated` and, when available, `diffSide` (`old` or `new`). Check the current diff before acting on an old or outdated line.
+- `limitations` describes coverage. The reviewer inbox only lists current review requests.
+- Check `warnings` for unreadable configuration (`config_unavailable`), unavailable local acknowledgments (`ack_state_unavailable`), or an unverified CI acknowledgment (`ci_ack_unverified`).
+
+Use `--match <text>` in any inbox format to match a substring of the project path, full reference, title, or source branch, ignoring case. It searches the entries fetched within `--limit`. Add `--all` to search across buckets. Neither `--match` nor `--compact` can be combined with `--changes`.
 
 #### GitLab merge requests
 
@@ -129,7 +166,7 @@ gh prloop inbox --platform gitlab --changes --json  # Compare with the previous 
 
 GitHub remains the default. GitLab commands use GitLab.com unless you set `gitlabHost` in `~/.config/gh-prloop/config.json`, for example `{"gitlabHost":"gitlab.example.com"}`. Authentication uses `GITLAB_TOKEN` first, then `glab` login credentials for that host. Keep tokens out of the file. Set `defaultPlatform` to `gitlab` to open this inbox with just `gh prloop`.
 
-Merge requests appear as `group/subgroup/project!123`. The same filters, sorting, grouping, and language options apply. Use `--format md` for Markdown or `--json` for an array whose entries include `"platform": "gitlab"` and a `pr` field.
+Merge requests appear as `group/subgroup/project!123`. The same filters, sorting, grouping, and language options apply. Use `--format md` for Markdown or plain `--json` for an array whose entries include `"platform": "gitlab"` and a `pr` field.
 
 Reviewer mode checks for new commits after you approve or request changes. Comments do not renew that review. If GitLab omits the review time, check the latest commit yourself.
 
@@ -146,13 +183,28 @@ GitLab change JSON from `inbox --changes` or `watch` has a top-level `"platform"
 gh prloop ci                                # Auto-detect current git branch's PR
 gh prloop ci owner/repo#123
 gh prloop ci owner/repo#123 owner/repo#456  # Diagnose multiple PRs concurrently
-gh prloop ci --failed --summary             # Auto-scan all failing PRs grouped by root cause
+gh prloop ci --failed --summary             # Group your failing PRs by root cause
 gh prloop ci --failed --rerun-flakes --dry-run  # Preview flaky Actions jobs eligible for re-run (read-only)
 gh prloop ci owner/repo#123 --rerun-flakes  # Explicitly re-run LIKELY_EXTERNAL_OR_FLAKE Actions jobs
 gh prloop ci --failed --bucket APPROVED_CI_FAIL --json
 gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
 Concurrently fetches failing GitHub Actions job logs — and extracts `CheckRun` output (`title`, `summary`, `annotations` with `file:line`) plus `StatusContext.description` for non-Actions checks (CodeQL, Codecov, CircleCI, Vercel, etc.) — strips timestamps/ANSI noise, classifies whether the failure overlaps with your PR's modified files (`LIKELY_PR_REGRESSION`) or matches transient/external issues (`LIKELY_EXTERNAL_OR_FLAKE`), and clusters shared failure signatures across PRs in batch / `--failed` runs.
+
+#### Compact CI JSON
+
+```bash
+gh prloop ci owner/repo#123 owner/repo#456 --json --compact
+gh prloop ci --failed --summary --json --compact
+```
+
+Use `--json --compact` to get review progress, failure diagnoses, and root-cause `groups` for the current branch, one or more explicit references, or a `--failed` scan. `--failed` scans your open changes in `CI_FAILED` and `APPROVED_CI_FAIL`. Pass a reference directly to check a change in any bucket. With `--summary`, compact JSON includes both `items` and `groups`. `--rerun-flakes` is incompatible with `--compact`.
+
+On GitHub and GitLab, compact `ci` and `pack` require `--json` and return a single-line JSON object. `schemaVersion` is `1`, and the top-level fields include `platform`, `host`, `viewer`, `checkedScope`, `items`, and `warnings`. Each diagnosis includes up to three log lines. If a CI batch exits with code 1, check `warnings` and each item's `error` before using partial results.
+
+- Each group's `count` counts distinct checks per change, by name on GitHub and by job ID when available on GitLab. Members include `jobId` when known.
+- With `changed_files_incomplete`, a missing path alone cannot establish that a failure is unrelated to the change.
+- Compact `ci --failed` rechecks GitHub buckets against current PR details. If the cached and live accounts differ, retry with `--cache=0`.
 
 #### Diagnose GitLab pipelines
 
@@ -189,6 +241,21 @@ gh prloop pack owner/repo#123 --raw                          # Force raw Markdow
 ```
 In an interactive terminal, `pack` (and `inbox --format md`) automatically renders styled headings, framed color diffs, and badges for human reading while keeping piped/redirected output (`| claude -p -`, `| pbcopy`) 100% pure canonical Markdown (pass `--raw` or `--no-color` to force raw output in a TTY).
 
+With plain `pack --json`, check `state` first. `MERGED` and `CLOSED` take precedence over `bucket`, which is kept for compatibility. For open items, use `bucket` to triage and `pr.reviewDecision` to check the overall review decision.
+
+An overall `CHANGES_REQUESTED` means the request is still active. The `Author comment after request` timestamp establishes timing only. Read the discussion and the current review to check for a reply, resolution, or approval. If GitHub omits the overall decision, individual change requests are review feedback. Check the PR's merge requirements to determine whether they block merging.
+
+#### Compact pack JSON
+
+```bash
+gh prloop pack owner/repo#123 --json --compact
+gh prloop pack 'group/project!123' --role reviewer --json --compact --file internal/server.go
+```
+
+Compact `pack` gives authors and reviewers status, CI diagnoses, up to 12 changed file paths, and up to eight feedback excerpts (240 characters each at most). The GitLab reviewer preview keeps the latest pending reply even in long discussions. Check `feedback[].unaddressed` to see which comments still need attention.
+
+Add `--diff` or `--file` to include a diff and use `--max-diff-lines` to cap it. Use plain `--json` for the raw PR or MR data, canonical Markdown, and automatic anchor snippets. `--anchors=true` is incompatible with `--compact`. Use `--ci=false` to skip failure diagnoses or `--copy` to copy the compact JSON to the clipboard.
+
 #### Pack a GitLab MR
 
 ```bash
@@ -202,11 +269,11 @@ An MR reference or HTTPS MR URL on `gitlabHost` or a configured alias selects Gi
 
 Omit the reference and select GitLab with `--platform gitlab` or `defaultPlatform` to find the current branch's open MR. Use `auto` to select the platform from Git fetch remotes. Branch lookup supports a fork as `origin` and its target project as `upstream`. If several MRs match, pass the full MR reference or URL.
 
-`--role reviewer` includes the MR description, existing comments, both sides of unresolved discussions, and a filtered diff. In JSON, `unaddressedFeedback` only lists feedback awaiting your response. If GitLab requests changes without a note, open the MR for details. Use `--diff=false` to skip the full diff or `--file` to inspect a generated file.
+The full `--role reviewer` bundle includes the MR description, existing comments, both sides of unresolved discussions, and a filtered diff. In plain `--json`, `unaddressedFeedback` only lists feedback awaiting your response. If GitLab requests changes without a note, open the MR for details. Use `--diff=false` to skip the full diff or `--file` to inspect a generated file.
 
 Pack uses the destination of a Markdown link, including relative and reference links. It attaches GitLab blob snippets only for the source branch in its own project or the exact head commit in the source or target project. Each discussion shows a given snippet once.
 
-By default, the GitLab CI section shows the pipeline status and link when available and includes diagnostics for a failed pipeline. Use `--ci=false` to skip CI details. If GitLab omits diffs, Markdown lists up to five affected files and summarizes the rest. GitLab JSON includes all `warnings` and adds `"platform": "gitlab"` alongside the `pr` field.
+By default, the GitLab CI section shows the pipeline status and link when available and includes diagnostics for a failed pipeline. Use `--ci=false` to skip CI details. If GitLab omits diffs, Markdown lists up to five affected files and summarizes the rest. Plain GitLab `--json` includes all `warnings` and adds `"platform": "gitlab"` alongside the `pr` field.
 
 ### 4. Acknowledge non-blocking maintainer notes & known CI flakes locally
 ```bash
@@ -217,11 +284,26 @@ gh prloop ack --ci --all-flakes --dry-run    # Preview all failing PRs whose fai
 gh prloop ack --ci --all-flakes --note "runner flake" --until 7d  # Batch-snooze all pure-flake PRs locally (skips regressions/unknowns)
 gh prloop ack owner/repo#123 owner/repo#456  # Acknowledge multiple PRs in one command
 gh prloop ack                                # Acknowledge current git branch's PR
-gh prloop ack --list                         # List locally acknowledged PRs
+gh prloop ack --list                         # List acknowledgments for the current account
 gh prloop ack --undo owner/repo#123          # Restore one or more PRs to normal triage
-gh prloop ack --platform github --clear      # Clear GitHub acknowledgments
+gh prloop ack --platform github --clear      # Clear acknowledgments for the current GitHub account
 ```
-GitHub acknowledgments are stored locally in `~/.config/gh-prloop/state.json`. Merge conflicts stay visible. Plain `ack` leaves failing CI checks visible. On GitHub, `ack --ci` (including `--all-flakes`) binds to the current `headSHA` and failing check set and resurfaces on any new commit, new failing check, new human comment, or `--until` expiry.
+
+For GitHub.com, `gh-prloop` stores acknowledgments, inbox cache, and snapshots locally under `<configDir>/github/<sha256(host:port)>/<numeric-user-id>/`. The host-and-port hash uses `github.com:443`, following the same rule as GitLab. Accounts and platforms share `<configDir>/config.json`. The CLI verifies the GitHub account online before reading cached data or running `ack`, including `--list`, `--undo`, and `--clear`.
+
+On macOS, Linux and Windows, commands take turns updating the same acknowledgment or snapshot file. If a snapshot would exceed 4 MiB, the command reports an error and keeps the previous file. The GitHub author inbox keeps reviewer acknowledgments. Automatic cleanup only runs when `inbox --changes` or `watch` confirms a PR was merged or closed.
+
+Merge conflicts stay visible. Plain `ack` leaves failing CI checks visible. On GitHub, `ack --ci` (including `--all-flakes`) binds to the current `headSHA` and failing check set and resurfaces on any new commit, new failing check, new human comment, or `--until` expiry. If GitHub returns only some checks, `--all-flakes` skips that PR (`checks_incomplete`).
+
+#### Import legacy GitHub acknowledgments
+
+```bash
+gh prloop ack --platform github --import-legacy --dry-run
+```
+
+Records from the old `state.json` in the configuration root require an explicit import. The old file has no account information. If all records belong to the account in the preview, run the command it prints with `--confirm-account HOST/USER_ID`. A change of host or account stops the import. For scripts, use `--json` and the preview’s `host` and `userId`.
+
+The import copies acknowledgment records with their notes, expiry times, and CI metadata. If the account already has a record for the same `owner/repo#number`, that record takes precedence. The original `state.json`, `inbox-cache.json`, and `snapshot.json` stay untouched. Later runs build fresh caches and baselines in the account directory.
 
 #### Acknowledge GitLab MRs
 
@@ -238,7 +320,7 @@ gh prloop ack --platform gitlab --clear        # Clear for the current GitLab ho
 
 New human feedback or `--until` expiry can bring an acknowledged MR back into the actionable queue. Plain `ack` handles non-blocking feedback. Formal change requests, re-review reminders after new commits, and merge conflicts stay visible. On either platform, use `--no-acks` with `inbox` or `watch` to ignore local acknowledgments.
 
-GitLab acknowledgments, inbox cache, and snapshots live under `gitlab/` in the configuration directory, scoped by the API host (including its port) and numeric GitLab user ID. The CLI confirms the account with GitLab before using acknowledgments or cached data. GitHub continues to use `state.json`, `inbox-cache.json`, and `snapshot.json` in the configuration root.
+GitLab acknowledgments, inbox cache, and snapshots live under `gitlab/` in the configuration directory, scoped by the API host (including its port) and numeric GitLab user ID. The CLI confirms the account with GitLab before using acknowledgments or cached data.
 
 #### Snooze known GitLab CI flakes
 
@@ -269,7 +351,7 @@ gh prloop watch --platform gitlab --role reviewer --notify
 gh prloop watch --platform gitlab --count 2 --json
 ```
 
-GitLab `watch` reads local acknowledgments and fetches live data on every poll. Watches with different roles, projects, or `--bucket` filters keep separate baselines, independent of manual `inbox --changes` snapshots. Use `--count` to bound the run or `--json` for newline-delimited baseline and change events.
+On both platforms, `watch` and manual `inbox --changes` use separate baselines. Restart `watch` after switching accounts. GitLab `watch` reads local acknowledgments and fetches live data on every poll. Watches with different roles, projects, or `--bucket` filters keep separate baselines. Use `--count` to bound the run or `--json` for newline-delimited baseline and change events.
 
 ### 6. Contributor stats, setup wizard & environment health check (`stats` / `init` / `doctor`)
 ```bash
@@ -334,7 +416,7 @@ Set persistent defaults (overridden by CLI flags and configurable via `GH_PRLOOP
 
 ## Use with Coding Agents (Official Skill)
 
-The bundled Skill covers triage, review bundles, CI diagnosis, and local follow-up on GitHub PRs and GitLab MRs, including how to handle `APPROVED_CI_FAIL`.
+Ask “Did my change merge?”, “Which comments need a fix?” or “Why did these checks fail?” You can start with a project name, branch or link. The Skill guides your assistant to use `status` for a single change and compact JSON for queues, feedback and failed checks on GitHub and GitLab.
 
 Install with the Agent Skills CLI:
 ```bash
@@ -353,7 +435,7 @@ Or copy [skills/gh-prloop/SKILL.md](skills/gh-prloop/SKILL.md) manually into you
 | --- | --- | --- | --- |
 | Primary workflow | Post-PR follow-up triage, CI diagnosis & agent handoff | Interactive TUI dashboard for PRs & issues | Quick built-in status summary for current repo |
 | Automated bot noise filtering | Built-in (`__typename`, bot suffixes, known bots, `--ignore-bots`) | Manual query filters | None |
-| Timeline-aware `ACTION_REQUIRED` vs `AWAITING_RE_REVIEW` | Yes (compares latest commit/reply vs human feedback) | No | No |
+| Timeline-aware `ACTION_REQUIRED` vs `AWAITING_RE_REVIEW` | Yes (uses commit, comment, and local `ack` timing) | No | No |
 | `APPROVED_CI_FAIL` protection | Yes (separated from `CI_FAILED`) | Shows status columns | Shows review & checks separately |
 | CI log error extraction & flake vs regression diagnosis | Yes (`gh prloop ci`) | Opens/views check status | `gh pr checks` / `gh run view --log-failed` |
 | Coding-agent Markdown packer (`diffHunk` + filtered `--diff`) | Yes (`gh prloop pack`) + official Agent Skill | No | No |

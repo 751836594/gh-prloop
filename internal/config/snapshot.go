@@ -18,6 +18,8 @@ const (
 	maxSnapshotFileSize = 4 << 20 // 4 MiB
 )
 
+var errParseSnapshotFile = errors.New("parse snapshot file")
+
 // InboxSnapshot stores the triaged fingerprint of open PRs for a single query scope.
 type InboxSnapshot struct {
 	Viewer  string                       `json:"viewer"`
@@ -54,32 +56,33 @@ func LoadInboxSnapshot(dir, scopeKey string) (snap InboxSnapshot, found bool, er
 
 // SaveInboxSnapshot atomically updates scopeKey inside dir/snapshot.json with 0600 permissions.
 func SaveInboxSnapshot(dir, scopeKey string, snap InboxSnapshot) error {
-	if strings.TrimSpace(dir) == "" {
-		return errors.New("empty config directory")
-	}
 	if scopeKey == "" {
 		return errors.New("empty snapshot scope key")
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create config directory: %w", err)
-	}
+	return withStateFileLock(dir, "snapshot", func() error {
+		store, err := readSnapshotStore(dir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errParseSnapshotFile) {
+			return err
+		}
+		if store.Scopes == nil {
+			store.Scopes = make(map[string]InboxSnapshot)
+		}
+		snap.SavedAt = snap.SavedAt.UTC()
+		if snap.PRs == nil {
+			snap.PRs = make(map[string]triage.PRSnapshot)
+		}
+		store.Scopes[scopeKey] = snap
 
-	store, err := readSnapshotStore(dir)
-	if err != nil || store.Scopes == nil {
-		store = SnapshotStore{Scopes: make(map[string]InboxSnapshot)}
-	}
-	snap.SavedAt = snap.SavedAt.UTC()
-	if snap.PRs == nil {
-		snap.PRs = make(map[string]triage.PRSnapshot)
-	}
-	store.Scopes[scopeKey] = snap
-
-	encoded, err := json.MarshalIndent(store, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encode snapshot store: %w", err)
-	}
-	encoded = append(encoded, '\n')
-	return writeFileAtomic(filepath.Join(dir, snapshotFileName), encoded)
+		encoded, err := json.MarshalIndent(store, "", "  ")
+		if err != nil {
+			return fmt.Errorf("encode snapshot store: %w", err)
+		}
+		encoded = append(encoded, '\n')
+		if len(encoded) > maxSnapshotFileSize {
+			return fmt.Errorf("snapshot file exceeds %d bytes", maxSnapshotFileSize)
+		}
+		return writeFileAtomic(filepath.Join(dir, snapshotFileName), encoded)
+	})
 }
 
 func readSnapshotStore(dir string) (SnapshotStore, error) {
@@ -101,7 +104,7 @@ func readSnapshotStore(dir string) (SnapshotStore, error) {
 	}
 	var store SnapshotStore
 	if err := json.Unmarshal(data, &store); err != nil {
-		return SnapshotStore{}, fmt.Errorf("parse snapshot file: %w", err)
+		return SnapshotStore{}, fmt.Errorf("%w: %w", errParseSnapshotFile, err)
 	}
 	return store, nil
 }

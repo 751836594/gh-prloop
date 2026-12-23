@@ -33,22 +33,22 @@ func HasExternalDetails(check review.Check) bool {
 // DiagnoseExternalCheck extracts structured diagnostics from CheckRun output
 // (title, summary, annotations) and StatusContext descriptions when a GitHub
 // Actions job log is unavailable or empty.
-func DiagnoseExternalCheck(check review.Check, changedFiles []string) JobDiagnosis {
+func DiagnoseExternalCheck(check review.Check, changedFiles []string, filesIncomplete bool) JobDiagnosis {
 	lines := extractExternalLines(check)
 	diag := JobDiagnosis{
 		CheckName:      check.Name,
 		JobID:          check.JobID,
 		DetailsURL:     check.DetailsURL,
 		Classification: CIUnknown,
-		Reason:         "external status check (no GitHub Actions job log available)",
 		ErrorLines:     lines,
 	}
-	if len(lines) == 0 {
-		diag.Signature = FailureSignature(diag)
-		return diag
+	if len(lines) > 0 {
+		joined := strings.ToLower(strings.Join(lines, "\n"))
+		diag.Classification, diag.Reason = classifyFailure(joined, check.Annotations, changedFiles, filesIncomplete)
 	}
-
-	diag.Classification, diag.Reason = classifyExternalCheck(check, lines, changedFiles)
+	if diag.Classification == CIUnknown {
+		diag.Reason = externalFallbackReason(check, lines)
+	}
 	diag.Signature = FailureSignature(diag)
 	return diag
 }
@@ -173,31 +173,6 @@ func collapseSpaces(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-func classifyExternalCheck(check review.Check, lines, changedFiles []string) (class CIClassification, reason string) {
-	if matchedPath, ok := matchAnnotationModifiedFile(check.Annotations, changedFiles); ok {
-		return CILikelyPRRegression, "failure annotation in modified file " + matchedPath
-	}
-
-	joined := strings.ToLower(strings.Join(lines, "\n"))
-	if r, ok := matchModifiedFile(joined, changedFiles); ok {
-		return CILikelyPRRegression, r
-	}
-	if r, ok := matchExternalFlake(joined); ok {
-		return CILikelyExternalFlake, r
-	}
-	if r, ok := matchModifiedDir(joined, changedFiles); ok {
-		return CILikelyPRRegression, r
-	}
-	if len(changedFiles) > 0 && hasOnlyOutsideAnnotationPaths(check.Annotations, changedFiles) {
-		return CILikelyExternalFlake, "check annotation appears outside files modified by this PR"
-	}
-	if len(changedFiles) > 0 && looksLikeExternalTestFile(joined) {
-		return CILikelyExternalFlake, "failing test/doc appears outside files modified by this PR"
-	}
-
-	return CIUnknown, externalFallbackReason(check, lines)
-}
-
 func matchAnnotationModifiedFile(annotations []review.Annotation, changedFiles []string) (matchedPath string, ok bool) {
 	if len(annotations) == 0 || len(changedFiles) == 0 {
 		return "", false
@@ -228,21 +203,6 @@ func matchAnnotationModifiedFile(annotations []review.Annotation, changedFiles [
 		}
 	}
 	return "", false
-}
-
-func hasOnlyOutsideAnnotationPaths(annotations []review.Annotation, changedFiles []string) bool {
-	hasPath := false
-	for _, a := range annotations {
-		if strings.TrimSpace(a.Path) != "" {
-			hasPath = true
-			break
-		}
-	}
-	if !hasPath {
-		return false
-	}
-	_, matched := matchAnnotationModifiedFile(annotations, changedFiles)
-	return !matched
 }
 
 func externalFallbackReason(check review.Check, lines []string) string {

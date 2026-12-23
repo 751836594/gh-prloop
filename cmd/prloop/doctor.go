@@ -111,13 +111,18 @@ func (a *app) buildDoctorReport(ctx context.Context, platform, host, dir string,
 	}
 
 	if platform == platformGitHub {
-		a.appendDoctorAuthAndAPI(ctx, &rep, tr)
+		host = a.appendDoctorAuthAndAPI(ctx, &rep, tr)
 	}
 	rep.Checks = append(rep.Checks, configCheck)
 	switch platform {
 	case platformGitHub:
-		if dir != "" {
-			rep.Checks = append(rep.Checks, inspectDoctorState(dir, a.now().UTC(), tr))
+		if dir != "" && rep.APIHealth != nil {
+			account, err := githubAccountDir(dir, host, rep.APIHealth.ViewerID)
+			if err != nil {
+				rep.Checks = append(rep.Checks, doctorLocalFileCheck("state", "github/", err, tr))
+				break
+			}
+			rep.Checks = append(rep.Checks, inspectGitHubDoctorFiles(dir, account, a.now().UTC(), tr)...)
 		}
 	case review.GitLab:
 		rep.Platform = review.GitLab
@@ -167,7 +172,7 @@ func gitLabDoctorAPICheck(name, label, viewer string, err error, tr i18n.Bundle)
 	return doctorCheck{Name: name, Status: doctorOK, Summary: tr.DoctorGitLabAPIOK(label, viewer)}
 }
 
-func (a *app) appendDoctorAuthAndAPI(ctx context.Context, rep *doctorReport, tr i18n.Bundle) {
+func (a *app) appendDoctorAuthAndAPI(ctx context.Context, rep *doctorReport, tr i18n.Bundle) string {
 	srcFn := a.tokenSource
 	if srcFn == nil {
 		srcFn = func(ctx context.Context) (string, error) {
@@ -183,7 +188,7 @@ func (a *app) appendDoctorAuthAndAPI(ctx context.Context, rep *doctorReport, tr 
 			Summary: tr.DoctorAuthMissing(),
 			Detail:  err.Error(),
 		})
-		return
+		return ""
 	}
 	rep.AuthSource = src
 	rep.Checks = append(rep.Checks, doctorCheck{
@@ -200,7 +205,7 @@ func (a *app) appendDoctorAuthAndAPI(ctx context.Context, rep *doctorReport, tr 
 			Summary: tr.DoctorAPIFailed(),
 			Detail:  err.Error(),
 		})
-		return
+		return ""
 	}
 	health, err := svc.CheckHealth(ctx)
 	if err != nil {
@@ -210,7 +215,7 @@ func (a *app) appendDoctorAuthAndAPI(ctx context.Context, rep *doctorReport, tr 
 			Summary: tr.DoctorAPIFailed(),
 			Detail:  err.Error(),
 		})
-		return
+		return ""
 	}
 	rep.Viewer = health.Viewer
 	rep.APIHealth = &health
@@ -225,6 +230,7 @@ func (a *app) appendDoctorAuthAndAPI(ctx context.Context, rep *doctorReport, tr 
 	if health.REST != nil {
 		rep.Checks = append(rep.Checks, makeRateLimitCheck("rest_rate_limit", "REST", *health.REST, now, tr))
 	}
+	return svc.Host()
 }
 
 func makeRateLimitCheck(name, apiLabel string, bucket github.RateLimitBucket, now time.Time, tr i18n.Bundle) doctorCheck {
@@ -339,17 +345,19 @@ func inspectDoctorConfig(dir string, cfg config.Config, present bool, err error,
 	}
 }
 
-func inspectDoctorState(dir string, now time.Time, tr i18n.Bundle) doctorCheck {
-	st, err := config.LoadState(dir)
-	if err != nil {
-		return doctorCheck{
-			Name:    "state",
-			Status:  doctorError,
-			Summary: tr.DoctorStateError(),
-			Detail:  err.Error(),
-		}
+func inspectGitHubDoctorFiles(root, account string, now time.Time, tr i18n.Bundle) []doctorCheck {
+	inbox, total := inspectDoctorInboxFiles(account, tr)
+	st, size, err := config.ReadState(account)
+	state := doctorCheck{Name: "state", Status: doctorError, Summary: tr.DoctorStateError()}
+	missing := errors.Is(err, os.ErrNotExist)
+	if err == nil || missing {
+		state = summarizeDoctorState("state", st, now, size+total, tr)
 	}
-	return summarizeDoctorState("state", st, now, localFilesSize(dir, "state.json", "inbox-cache.json", "snapshot.json"), tr)
+	checks := []doctorCheck{state}
+	if missing && hasLegacyAcks(root) {
+		checks = append(checks, doctorCheck{Name: "legacy_acks", Status: doctorWarn, Summary: tr.LegacyAckHint()})
+	}
+	return append(checks, inbox...)
 }
 
 func summarizeDoctorState(name string, st config.State, now time.Time, totalBytes int64, tr i18n.Bundle) doctorCheck {
@@ -376,28 +384,34 @@ func summarizeDoctorState(name string, st config.State, now time.Time, totalByte
 }
 
 func inspectGitLabDoctorFiles(instance string, id int64, now time.Time, tr i18n.Bundle) []doctorCheck {
-	account, err := gitlabAccountPath(instance, id)
+	account, err := accountPath(instance, id)
 	if err != nil {
 		return []doctorCheck{doctorLocalFileCheck("state", "gitlab/", err, tr)}
 	}
-	_, cacheErr := readDoctorFile(account, "inbox-cache.json", config.CheckInboxCache)
-	_, snapshotErr := readDoctorFile(account, "snapshot.json", config.CheckSnapshotStore)
-	return []doctorCheck{
+	acks := []doctorCheck{
 		inspectDoctorGitLabACKs(account, "state", "state.json", now, tr),
 		inspectDoctorGitLabACKs(account, "ci_state", "ci/state.json", now, tr),
+	}
+	inbox, _ := inspectDoctorInboxFiles(account, tr)
+	return append(acks, inbox...)
+}
+
+func inspectDoctorInboxFiles(account string, tr i18n.Bundle) (checks []doctorCheck, totalBytes int64) {
+	cacheSize, cacheErr := readDoctorFile(account, "inbox-cache.json", config.CheckInboxCache)
+	snapshotSize, snapshotErr := readDoctorFile(account, "snapshot.json", config.CheckSnapshotStore)
+	return []doctorCheck{
 		doctorLocalFileCheck("inbox_cache", "inbox-cache.json", cacheErr, tr),
 		doctorLocalFileCheck("snapshot", "snapshot.json", snapshotErr, tr),
 		inspectDoctorWatchSnapshots(account, tr),
-	}
+	}, cacheSize + snapshotSize
 }
 
 func inspectDoctorGitLabACKs(account, name, path string, now time.Time, tr i18n.Bundle) doctorCheck {
-	var st config.State
-	size, err := readDoctorFile(filepath.Join(account, filepath.Dir(path)), "state.json", func(dir string) error {
-		var err error
-		st, err = config.LoadState(dir)
-		return err
-	})
+	dir := filepath.Join(account, filepath.Dir(path))
+	if err := config.CheckStateDirectory(dir); err != nil {
+		return doctorLocalFileCheck(name, path, err, tr)
+	}
+	st, size, err := config.ReadState(dir)
 	if err != nil {
 		return doctorLocalFileCheck(name, path, err, tr)
 	}
@@ -409,7 +423,7 @@ func inspectDoctorGitLabACKs(account, name, path string, now time.Time, tr i18n.
 func inspectDoctorWatchSnapshots(account string, tr i18n.Bundle) doctorCheck {
 	const name, label = "watch_snapshots", "watch/*/snapshot.json"
 	dir := filepath.Join(account, "watch")
-	if err := checkStateDirectory(dir); err != nil {
+	if err := config.CheckStateDirectory(dir); err != nil {
 		return doctorLocalFileCheck(name, label, err, tr)
 	}
 	entries, err := os.ReadDir(dir)
@@ -450,16 +464,6 @@ func readDoctorFile(dir, name string, check func(string) error) (int64, error) {
 		return 0, err
 	}
 	return size, check(dir)
-}
-
-func localFilesSize(dir string, names ...string) int64 {
-	var total int64
-	for _, name := range names {
-		if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && !fi.IsDir() {
-			total += fi.Size()
-		}
-	}
-	return total
 }
 
 func (a *app) renderDoctorReport(rep doctorReport, st render.Style, tr i18n.Bundle) {

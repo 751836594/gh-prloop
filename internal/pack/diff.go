@@ -101,6 +101,27 @@ func filterAndCapDiff(rawDiff string, maxLines int) (filtered string, skippedFil
 	return res.content, res.skippedNoisy, res.truncatedLines
 }
 
+// FilterDiff applies the pack's file filter and line cap for structured output.
+func FilterDiff(opts Options) (content string, warnings []string) {
+	if strings.TrimSpace(opts.DiffText) == "" {
+		return "", nil
+	}
+	res := filterDiff(splitDiffSections(opts.DiffText), opts.MaxDiffLines, opts.FileFilters, opts.GeneratedFiles)
+	if len(res.skippedNoisy) > 0 {
+		warnings = append(warnings, "diff_files_skipped")
+	}
+	if res.unmatchedFilter {
+		warnings = append(warnings, "diff_no_match")
+	}
+	if res.truncatedLines > 0 {
+		warnings = append(warnings, "diff_truncated")
+	}
+	if len(res.omittedFiles) > 0 {
+		warnings = append(warnings, "diff_files_omitted")
+	}
+	return res.content, warnings
+}
+
 // filterDiff filters a unified diff by optional file paths/basenames (or skips noisy
 // lockfile/generated files when no file filter is set) and caps remaining lines to maxLines.
 func filterDiff(sections []diffSection, maxLines int, fileFilters []string, generatedFiles map[string]bool) filteredDiff {

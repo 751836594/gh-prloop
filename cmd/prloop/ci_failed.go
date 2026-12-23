@@ -3,6 +3,7 @@ package prloop
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/751836594/gh-prloop/internal/config"
@@ -51,12 +52,14 @@ func (a *app) runCIFailed(ctx context.Context, cfg config.Config, opts ciOptions
 		return 2
 	}
 
-	effectiveCacheTTL := cfg.CacheTTLDuration
-	if opts.cacheProvided {
-		effectiveCacheTTL = opts.cacheTTL
+	q, code := a.buildInboxQuery(ctx, cfg, inboxOptions{
+		platform: platformGitHub, role: triage.RoleAuthor, repoFilter: opts.repoFilter, limit: opts.limit,
+		cacheTTL: opts.cacheTTL, cacheSet: opts.cacheProvided, noAcks: true,
+	})
+	if code != 0 {
+		return code
 	}
-
-	fetched, code := a.fetchInboxPRs(ctx, triage.RoleAuthor, opts.repoFilter, opts.limit, effectiveCacheTTL, tr)
+	fetched, code := a.fetchInbox(ctx, &q, tr)
 	if code != 0 {
 		return code
 	}
@@ -65,29 +68,54 @@ func (a *app) runCIFailed(ctx context.Context, cfg config.Config, opts ciOptions
 	if cfg.ExcludeDrafts {
 		prs = filterNonDrafts(prs)
 	}
-	botFilter := triage.NewBotFilter(false, cfg.IgnoreBots)
-	triaged := triage.TriageAll(prs, fetched.viewer, botFilter)
-	refs := failingPRRefs(triaged, buckets)
-	if len(refs) == 0 {
+	botFilter := q.filter
+	fetched.triaged = triage.TriageAll(prs, fetched.viewer, botFilter)
+	refs := failingPRRefs(fetched.triaged, buckets)
+	if len(refs) == 0 && !opts.compact {
 		return a.renderCIFailedEmpty(opts, tr)
 	}
 
-	svc, err := a.service(ctx)
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return 1
-	}
-
-	results := diagnosePRs(ctx, svc, refs, botFilter)
-	groups := buildCIGroups(results)
 	var (
+		results   []ciPRResult
 		reruns    []ciRerunResult
 		untouched int
 	)
-	if opts.rerunFlakes {
-		reruns, untouched = executeFlakeReruns(ctx, svc, results, opts.dryRun)
+	if len(refs) > 0 {
+		svc := q.github
+		results = diagnosePRs(ctx, svc, refs, botFilter, opts.compact)
+		if opts.rerunFlakes {
+			reruns, untouched = executeFlakeReruns(ctx, svc, results, opts.dryRun)
+		}
 	}
-	return a.renderCIFailedOutput(results, groups, reruns, untouched, opts, tr)
+	if opts.compact {
+		return a.writeGitHubFailures(fetched, results, inboxOptions{
+			role: triage.RoleAuthor, bucketFilter: buckets, noAcks: true, customBots: len(botFilter.ExtraBots) > 0,
+			repoFilter: opts.repoFilter, limit: opts.limit, noDrafts: cfg.ExcludeDrafts,
+		}, opts.warnings)
+	}
+	return a.renderCIFailedOutput(results, buildCIGroups(results), reruns, untouched, opts, tr)
+}
+
+func (a *app) writeGitHubFailures(fetched inboxFetchResult, results []ciPRResult, opts inboxOptions, warnings []string) int {
+	if fetched.fromCache && slices.ContainsFunc(results, func(r ciPRResult) bool {
+		return r.viewer != "" && !strings.EqualFold(r.viewer, fetched.viewer)
+	}) {
+		a.errln("error: GitHub account differs from the cached inbox. Retry with --cache=0")
+		return 1
+	}
+
+	// The inbox selects candidates. Recheck the current bucket before grouping.
+	// Failed lookups have no summary and must still be reported.
+	results = slices.DeleteFunc(results, func(r ciPRResult) bool {
+		item := r.compactItem
+		if item == nil {
+			return false
+		}
+		_, selected := opts.bucketFilter[item.Bucket]
+		return !selected || (opts.noDrafts && item.IsDraft)
+	})
+	source := newSummarySource(platformGitHub, "", fetched.viewer)
+	return a.writeCompactCI(source, summarizeScope(opts, fetched, false), results, warnings...)
 }
 
 func (a *app) renderCIFailedEmpty(opts ciOptions, tr i18n.Bundle) int {
@@ -118,6 +146,12 @@ func (a *app) renderCIFailedOutput(
 ) int {
 	hasErr := hasBatchCIErrors(results) || hasRerunErrors(reruns)
 	if opts.jsonOut {
+		// Only compact JSON exposes job IDs on group members.
+		for _, group := range groups {
+			for i := range group.Items {
+				group.Items[i].JobID = 0
+			}
+		}
 		rep := ciFailedReport{TotalPRs: len(results), Results: results, Groups: groups}
 		if tr.GitLab {
 			rep.Platform = review.GitLab

@@ -1,9 +1,7 @@
 package prloop
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"flag"
 	"slices"
 	"strings"
@@ -43,6 +41,7 @@ type packFlags struct {
 	opts                              pack.Options
 	includeCI                         bool
 	jsonOut, copyOut, rawOut, noColor bool
+	compact                           bool
 }
 
 func (a *app) runPack(ctx context.Context, args []string) int {
@@ -77,23 +76,14 @@ func (a *app) parsePackFlags(args []string) (f packFlags, handled bool, exitCode
 	extraBots := fs.String("ignore-bots", "", "Comma-separated extra bot logins to ignore")
 	fs.BoolVar(&f.copyOut, "copy", false, "Copy canonical raw Markdown (or JSON with --json) to the system clipboard")
 	fs.BoolVar(&f.jsonOut, "json", false, "Output structured JSON context bundle including canonical Markdown")
+	fs.BoolVar(&f.compact, "compact", false, "Output a single-line JSON summary (requires --json)")
 	fs.BoolVar(&f.rawOut, "raw", false, "Output raw unstyled Markdown even in an interactive terminal")
 	fs.BoolVar(&f.noColor, "no-color", false, "Disable ANSI terminal styling (outputs raw Markdown)")
 	if h, code := a.parseSubcommandFlags(fs, "pack", args, true); h {
 		return f, true, code
 	}
-	switch {
-	case fs.NArg() > 1:
-		a.errln(packUsage)
-		return f, true, 2
-	case f.opts.MaxDiffLines < 0:
-		a.errln("error: --max-diff-lines must be >= 0")
-		return f, true, 2
-	case f.rawOut && f.jsonOut:
-		a.errln("error: --raw cannot be combined with --json")
-		return f, true, 2
-	case flagProvided(fs, "platform") && strings.TrimSpace(*platform) == "":
-		a.errln("error: invalid --platform (expected github, gitlab, or auto)")
+	if msg := packFlagError(fs, f, *platform, *includeAnchors); msg != "" {
+		a.errln(msg)
 		return f, true, 2
 	}
 	role, err := triage.ParseRole(*roleArg)
@@ -113,15 +103,37 @@ func (a *app) parsePackFlags(args []string) (f packFlags, handled bool, exitCode
 		a.errln("error: cannot select a platform without a readable config")
 		return f, true, 1
 	}
+	if f.compact && configErr != nil {
+		f.opts.Warnings = append(f.opts.Warnings, "config_unavailable")
+	}
 	if !flagProvided(fs, "max-diff-lines") && f.cfg.MaxDiffLines != nil {
 		f.opts.MaxDiffLines = *f.cfg.MaxDiffLines
 	}
 	f.opts.Role = role
-	f.opts.DisableAnchors = !*includeAnchors
+	f.opts.DisableAnchors = f.compact || !*includeAnchors
 	f.opts.FileFilters = cleanTrimmedCSV(*fileFilterArg)
-	f.opts.IncludeDiff = *includeDiff || len(f.opts.FileFilters) > 0 || (role == triage.RoleReviewer && !flagProvided(fs, "diff"))
+	defaultDiff := !f.compact && role == triage.RoleReviewer && !flagProvided(fs, "diff")
+	f.opts.IncludeDiff = *includeDiff || len(f.opts.FileFilters) > 0 || defaultDiff
 	f.filter = triage.NewBotFilter(*includeBots, mergeBotLists(f.cfg.IgnoreBots, splitCSV(*extraBots)))
 	return f, false, 0
+}
+
+func packFlagError(fs *flag.FlagSet, f packFlags, platform string, anchors bool) string {
+	switch {
+	case fs.NArg() > 1:
+		return packUsage
+	case f.opts.MaxDiffLines < 0:
+		return "error: --max-diff-lines must be >= 0"
+	case f.rawOut && f.jsonOut:
+		return "error: --raw cannot be combined with --json"
+	case f.compact && !f.jsonOut:
+		return "error: --compact requires --json"
+	case f.compact && anchors && flagProvided(fs, "anchors"):
+		return "error: --anchors=true cannot be combined with --compact"
+	case flagProvided(fs, "platform") && strings.TrimSpace(platform) == "":
+		return "error: invalid --platform (expected github, gitlab, or auto)"
+	}
+	return ""
 }
 
 func (f *packFlags) needsDiff(item *triage.TriagedPR) bool {
@@ -133,27 +145,37 @@ func (a *app) packGitHub(ctx context.Context, f packFlags) int {
 	if code != 0 {
 		return code
 	}
-	viewer, pr, err := svc.GetPullRequest(ctx, ref)
+	viewer, pr, err := fetchPRContext(ctx, svc, ref, f.compact)
 	if err != nil {
 		a.errf("error fetching %s: %v\n", ref, err)
 		return 1
 	}
 	item := f.classifyForPack(pr, viewer)
-	if f.includeCI && len(item.FailingChecks) > 0 {
-		f.opts.Diagnoses = diagnoseFailingChecks(ctx, svc, ref, pr)
+	if f.includeCI {
+		var incomplete bool
+		f.opts.Diagnoses, incomplete = diagnoseFailingChecks(ctx, svc, ref, pr)
+		if f.compact && incomplete {
+			f.opts.Warnings = append(f.opts.Warnings, ciDiagnosisIncomplete)
+		}
 	}
 	if f.needsDiff(&item) {
 		diffText, err := svc.FetchPRDiff(ctx, ref.Owner, ref.Repo, ref.Number)
-		if err != nil {
-			a.errf("warning: could not fetch diff: %v\n", err)
-		} else {
+		switch {
+		case err == nil:
 			f.opts.DiffText = diffText
+		case f.compact:
+			f.opts.Warnings = append(f.opts.Warnings, "diff_unavailable")
+		default:
+			a.errf("warning: could not fetch diff: %v\n", err)
 		}
 	}
-	return a.emitPackOutput(ctx, ref.String(), item, f)
+	return a.emitPackOutput(ctx, ref.String(), viewer, item, f)
 }
 
-func (a *app) emitPackOutput(ctx context.Context, ref string, item triage.TriagedPR, f packFlags) int {
+func (a *app) emitPackOutput(ctx context.Context, ref, viewer string, item triage.TriagedPR, f packFlags) int {
+	if f.compact {
+		return a.emitCompactPack(ctx, ref, viewer, &item, f)
+	}
 	md := pack.RenderMarkdown(item, f.opts)
 	bundle := packJSONBundle{
 		Platform:            item.Platform,
@@ -170,7 +192,7 @@ func (a *app) emitPackOutput(ctx context.Context, ref string, item triage.Triage
 		Markdown:            md,
 	}
 	if f.copyOut {
-		return a.copyPackOutput(ctx, ref, bundle, f)
+		return a.copyPackOutput(ctx, ref, md, bundle, f)
 	}
 	if f.jsonOut {
 		return a.writeJSON(bundle)
@@ -182,16 +204,19 @@ func (a *app) emitPackOutput(ctx context.Context, ref string, item triage.Triage
 	return 0
 }
 
-func (a *app) copyPackOutput(ctx context.Context, ref string, bundle packJSONBundle, f packFlags) int {
-	payload := bundle.Markdown
+func (a *app) copyPackOutput(ctx context.Context, ref, payload string, bundle any, f packFlags) int {
 	kind := "Markdown"
 	if f.jsonOut {
-		encoded, err := encodeJSONString(bundle)
-		if err != nil {
+		indent := "  "
+		if f.compact {
+			indent = ""
+		}
+		var buf strings.Builder
+		if err := encodeJSONTo(&buf, bundle, indent); err != nil {
 			a.errf("error encoding JSON: %v\n", err)
 			return 1
 		}
-		payload = encoded
+		payload = buf.String()
 		kind = "JSON"
 	}
 	copyFn := a.copyClipboard
@@ -208,20 +233,9 @@ func (a *app) copyPackOutput(ctx context.Context, ref string, bundle packJSONBun
 	return 0
 }
 
-func encodeJSONString(v any) (string, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
-		return "", err
-	}
-	return buf.String(), nil
-}
-
 func (f *packFlags) classifyForPack(pr review.Change, viewer string) triage.TriagedPR {
 	if f.opts.Role != triage.RoleReviewer {
-		return triage.Classify(pr, viewer, f.filter)
+		return classifyAuthor(pr, viewer, f.filter, f.compact)
 	}
 	if pr.Platform == review.GitLab {
 		item, discussion := triage.ClassifyReviewerWithDiscussion(pr, viewer, f.filter)

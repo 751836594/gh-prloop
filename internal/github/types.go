@@ -30,7 +30,8 @@ type RateLimitBucket struct {
 
 // APIHealth captures authenticated identity and live GitHub API rate-limit status for `doctor`.
 type APIHealth struct {
-	Viewer  string           `json:"viewer"`
-	GraphQL RateLimitBucket  `json:"graphql"`
-	REST    *RateLimitBucket `json:"rest,omitempty"`
+	Viewer   string           `json:"viewer"`
+	ViewerID int64            `json:"-"`
+	GraphQL  RateLimitBucket  `json:"graphql"`
+	REST     *RateLimitBucket `json:"rest,omitempty"`
 }

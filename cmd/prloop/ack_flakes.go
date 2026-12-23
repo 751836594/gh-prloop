@@ -32,12 +32,17 @@ type ackAllFlakesReport struct {
 	Skipped []ackFlakeSkipped `json:"skipped"`
 }
 
-func (a *app) runAckAllFlakes(ctx context.Context, dir string, cfg config.Config, opts ackOptions, style render.Style, tr i18n.Bundle) int {
-	fetched, code := a.fetchInboxPRs(ctx, triage.RoleAuthor, opts.repoFilter, opts.limit, 0, tr)
+func (a *app) runAckAllFlakes(ctx context.Context, svc githubService, root string, cfg config.Config, opts ackOptions, style render.Style, tr i18n.Bundle) int {
+	fetched, code := a.listInbox(ctx, svc, triage.RoleAuthor, opts.repoFilter, opts.limit, tr)
 	if code != 0 {
 		return code
 	}
 
+	dir, err := githubAccountDir(root, svc.Host(), fetched.userID)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 1
+	}
 	prs := fetched.prs
 	if cfg.ExcludeDrafts {
 		prs = filterNonDrafts(prs)
@@ -60,12 +65,7 @@ func (a *app) runAckAllFlakes(ctx context.Context, dir string, cfg config.Config
 		return a.renderAckFlakesEmpty(opts.dryRun, opts.jsonOut, style, tr)
 	}
 
-	svc, err := a.service(ctx)
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return 1
-	}
-	results := diagnosePRs(ctx, svc, refs, botFilter)
+	results := diagnosePRs(ctx, svc, refs, botFilter, false)
 	return a.finishAckAllFlakes(dir, results, opts, style, tr)
 }
 
@@ -108,6 +108,10 @@ func classifyFlakeAckCandidates(results []ciPRResult) (eligible []ackFlakeEntry,
 		if r.Error != "" {
 			hasFetchErr = true
 			skipped = append(skipped, ackFlakeSkipped{PR: r.PR, Kind: "error", Detail: r.Error})
+			continue
+		}
+		if r.partialChecks {
+			skipped = append(skipped, ackFlakeSkipped{PR: r.PR, Kind: "checks_incomplete"})
 			continue
 		}
 		if strings.TrimSpace(r.headSHA) == "" {
@@ -156,27 +160,23 @@ func nonFlakeReason(diags []triage.JobDiagnosis) string {
 	return ""
 }
 
-// Reload after network calls so an intervening acknowledgment is retained.
 func persistFlakeAcks(dir string, entries []ackFlakeEntry, opts ackOptions) error {
-	st, err := config.LoadState(dir)
-	if err != nil {
-		return err
-	}
 	var untilPtr *time.Time
 	if !opts.until.IsZero() {
 		u := opts.until.UTC()
 		untilPtr = &u
 	}
-	for _, e := range entries {
-		key := strings.ToLower(strings.TrimSpace(e.PR))
-		st.SetAckWithMetaEntry(key, opts.now, config.AckMeta{
-			Note:            opts.note,
-			Until:           untilPtr,
-			CIHeadSHA:       e.HeadSHA,
-			CIFailingChecks: e.FailingChecks,
-		})
-	}
-	return config.SaveState(dir, st)
+	return config.UpdateState(dir, func(st *config.State) bool {
+		for _, e := range entries {
+			st.SetAckWithMetaEntry(e.PR, opts.now, config.AckMeta{
+				Note:            opts.note,
+				Until:           untilPtr,
+				CIHeadSHA:       e.HeadSHA,
+				CIFailingChecks: e.FailingChecks,
+			})
+		}
+		return true
+	})
 }
 
 func (a *app) renderAckFlakesEmpty(dryRun, jsonOut bool, style render.Style, tr i18n.Bundle) int {
@@ -208,7 +208,7 @@ func (a *app) renderAckAllFlakes(rep ackAllFlakesReport, note string, until time
 
 func (a *app) renderAckFlakesSnoozed(rep ackAllFlakesReport, note string, until time.Time, style render.Style, tr i18n.Bundle) {
 	if len(rep.Snoozed) == 0 {
-		a.outln("  " + style.Yellow("! "+tr.AckFlakesNoneEligible(len(rep.Skipped))))
+		a.outln("  " + style.Yellow("! "+tr.AckFlakesNoneEligible()))
 		return
 	}
 	untilStr := ""

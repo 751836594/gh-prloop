@@ -16,17 +16,18 @@
 - **双平台统一跟进（GitHub PR + GitLab MR）**：支持作者与审稿人双视角收件箱和评审上下文打包，兼容 GitHub.com、GitLab.com 与企业自建 GitLab（`--platform github|gitlab|auto`）。
 - **核心零外部依赖**：纯 Go 标准库实现，编译极快、单二进制分发。
 - **默认只读安全（Safe-by-Default）**：绝不在后台替你强推分支、关闭 PR/MR 或代发评论。
-- **时间线感知分诊**：自动比对最新提交/回复时间与维护者留言时间，区分“真正待处理”与“已修复回复、正在等复审的旧 `CHANGES_REQUESTED`”；在 GitLab 上独立追踪 MR 首页反馈与各行内讨论。
+- **时间线感知分诊**：结合提交、留言和本地已读时间，判断哪些反馈需要跟进。在 GitLab 上分别追踪 MR 首页反馈和各行内讨论。
 - **防误伤 Approved PR/MR**：单独拆分 `APPROVED_CI_FAIL` 分组，防止因为一个外部 Flake 盲目强推冲掉已有 Approval。
-- **Agent 上下文打包**：支持 GitHub PR 和 GitLab MR，可提取过滤 Bot 噪音后的评审讨论、`file:line` / blob 锚点代码片段、CI 信息和可选 diff，一键喂给 Claude Code / Codex。
+- **给编程助手的精简结果** — 用 `status` 查询单个 PR 或 MR。给 `inbox`、`pack` 或 `ci` 加上 `--json --compact` 即可获取摘要。需要对照评论和代码时，再读取完整的 Markdown 评审包。
 
-![在终端里分流 GitHub PR 与 GitLab MR 待办、聚类 CI 偶发失败并打包 MR 评审上下文](docs/demo_zh.svg)
+![查看 GitHub PR 待办、跟进 GitLab MR 时间线、归类 CI 失败并打包评审上下文](docs/demo_zh.svg)
 
 ### 平台能力对照
 
 | 能力 | GitHub PR | GitLab MR（`gitlab.com` 及自建实例） |
 |---|:---:|:---:|
 | `inbox` — 作者/审稿人分诊、Bot 过滤、`--format md`、`--json`、`--group-by repo`、`--sort`、`--stale`、`--cache`、`--changes` | ✅ | ✅ |
+| `status` — 合并状态、评审结果、CI 和可选的反馈时间线 | ✅ | ✅ |
 | `pack` — 作者/审稿人 Markdown/JSON 打包、`--diff`、`--file`、`file:line` 与 blob 锚点、`--copy` | ✅ | ✅ |
 | `ack` — 在本地标记非阻塞反馈已读 | ✅ | ✅ |
 | `watch` — 监控队列变化，可选桌面通知 | ✅ | ✅ |
@@ -59,6 +60,22 @@ go install github.com/751836594/gh-prloop@latest
 ---
 
 ## 使用方式
+
+### 查看单个 PR 或 MR 的进展
+
+```bash
+gh prloop status                              # 当前分支
+gh prloop status owner/repo#123 --json
+gh prloop status 'group/project!42' --timeline --json
+```
+
+传入引用、GitHub.com 链接或已配置的 GitLab 主机链接，即可查询开放、已合并或已关闭的改动，无需进入本地仓库。省略引用时，可用 `--platform auto` 根据 Git 远程仓库识别平台。找不到当前分支对应的改动时，不能据此判断它已合并。
+
+`--json` 输出带版本号的精简结果。先看 `items[0].state`。`reviewDecision` 表示整体评审决定，`effectiveReview` 会结合可见评审记录和机器人过滤规则判断。默认查询跳过讨论、文件、Diff、CI 日志和本地已读记录，不返回 `bucket`。证据不足时也会省略 `nextAction`。
+
+对于开放的改动，`changesRequestedAt` 记录最近一次仍然有效且时间已知的修改要求。在 GitHub 上，即使 `reviewDecision` 为空，单个评审人也可能要求修改。
+
+加上 `--timeline` 可按时间顺序查看最多八条事件，优先保留当前评审决定、待处理反馈和最近的作者活动。开放的改动会附带作者视角的 `bucket`。同一行（`line`）可以有多条讨论。有 `discussionId` 时用它关联回复，再查看 `resolved`、`outdated` 和可选的 `diffSide`。仅凭 `author_comment` 无法判断问题已解决。历史不完整、缺少时间或配置不可读（`config_unavailable`）时查看 `warnings`，原文超过 240 个字符时会标记 `truncated`。
 
 ### 1. 智能分诊你的 Open PR / MR 收件箱（支持 GitHub 与 GitLab）
 ```bash
@@ -113,9 +130,29 @@ gh prloop inbox --ignore-bots custom-ci-bot --json
 - `CONFLICTING`：与目标分支存在合并冲突，需要 Rebase
 - `CI_FAILED`：未批准 PR 存在失败的 CI 任务
 - `APPROVED_CI_FAIL`：已获批准但有 CI 标红（先排查原因再决定是否推送，避免冲掉 Approval）
-- `APPROVED`：已批准且 CI 正常，坐等合并
-- `AWAITING_RE_REVIEW`：维护者此前留过意见，但你已经推送过新提交或已回复，等待对方复审
-- `WAITING_REVIEW`：状态干净、无冲突，等待初次 Review
+- `APPROVED`：已有批准记录，评审人视角下指你自己的批准。能否合并还要看整体评审决定和合并条件。
+- `AWAITING_RE_REVIEW`：等待后续评审或答复，例如在新提交、作者留言或本地 `ack` 之后。
+- `WAITING_REVIEW`：等待评审。查看分类原因，确认是否仍有修改要求。
+
+#### 紧凑 JSON 与收件箱查找
+
+```bash
+gh prloop inbox --json --compact
+gh prloop inbox --all --json --compact --match 'retry-backoff'
+```
+
+在 GitHub 和 GitLab 上，`--compact` 搭配 `--json` 或 `--format json` 会输出单行 JSON 对象。单独使用 `--json` 仍返回完整的明细数组。
+
+- `schemaVersion` 为 `1`。`platform`、`host` 和 `viewer` 标识当前收件箱。
+- `checkedScope` 记录角色、筛选条件、获取的条目数（`fetched`）、本地范围筛选后剩余的条目数（`matched`）和最终展示的条目数（`returned`）。`repoExclusions` 和 `customBotFilter` 为 `true` 时表示对应规则生效，具体名单留在本地。
+- `bucketCounts` 在本地筛选后、选择展示分组前统计全部七个分组。
+- `items` 沿用文本视图的规则，默认显示 `ACTION_REQUIRED`、`CONFLICTING`、`CI_FAILED` 和 `APPROVED_CI_FAIL`。可用 `--all` 展示全部分组，或用 `--bucket` 指定分组。每项包含关键状态，并附上可用的失败检查名。
+- `feedbackCount` 统计仍未处理的反馈数，为零时省略。`latestFeedback` 只摘录最近一条，其中 `truncated` 只表示正文被截断。有多条反馈时，可用 `status --timeline` 或 `pack` 查看上下文。
+- 行内反馈包含 `outdated`，能确定所在侧时还会给出 `diffSide`（`old` 或 `new`）。处理旧侧或已过期的反馈前，先核对当前 diff。
+- `limitations` 说明查询范围的限制。评审人收件箱只覆盖当前收到的评审请求，无法列出所有历史评审。
+- `warnings` 提示配置读取失败（`config_unavailable`）、本地确认记录不可用（`ack_state_unavailable`）或 CI 确认记录未能核实（`ci_ack_unverified`）。
+
+所有收件箱格式都支持 `--match <text>`。它在 `--limit` 取回的条目中按项目路径、完整引用、标题或来源分支匹配子串，不区分大小写。加上 `--all` 可跨分组查找。`--match` 和 `--compact` 均不能与 `--changes` 同用。
 
 #### GitLab 合并请求（MR）
 
@@ -129,7 +166,7 @@ gh prloop inbox --platform gitlab --changes --json  # 与上次快照对比
 
 默认平台仍为 GitHub。GitLab 命令默认连接 GitLab.com。使用自建实例时，在 `~/.config/gh-prloop/config.json` 中设置 `gitlabHost`，例如 `{"gitlabHost":"gitlab.example.com"}`。认证优先使用 `GITLAB_TOKEN`，其次复用 `glab` 在对应主机上的登录凭据。请勿将令牌写入配置文件。将 `defaultPlatform` 设为 `gitlab` 后，直接运行 `gh prloop` 即可打开 GitLab 收件箱。
 
-合并请求显示为 `group/subgroup/project!123`。GitLab 收件箱沿用筛选、排序、分组和中英文输出。使用 `--format md` 导出 Markdown，或使用 `--json` 输出数组，每个元素都包含 `"platform": "gitlab"` 和 `pr` 字段。
+合并请求显示为 `group/subgroup/project!123`。GitLab 收件箱沿用筛选、排序、分组和中英文输出。使用 `--format md` 导出 Markdown，或单独使用 `--json` 输出数组，每个元素都包含 `"platform": "gitlab"` 和 `pr` 字段。
 
 评审人视角会检查作者在你批准或要求修改后是否提交了新代码。留言不会更新正式评审时间。如果 GitLab 没有提供评审时间，请自行核对最新提交。
 
@@ -146,13 +183,28 @@ GitLab 的 `inbox --changes` 和 `watch` 增量 JSON 顶层包含 `"platform": "
 gh prloop ci                                # 自动推断当前 Git 分支对应的 PR
 gh prloop ci owner/repo#123
 gh prloop ci owner/repo#123 owner/repo#456  # 一次并发诊断多个 PR 的失败任务
-gh prloop ci --failed --summary             # 自动扫描所有红灯 PR 并按失败根因聚类汇总
+gh prloop ci --failed --summary             # 按根因汇总你发起的红灯 PR
 gh prloop ci --failed --rerun-flakes --dry-run  # 预览可重跑的偶发失败 Actions Job（只读不写入）
 gh prloop ci owner/repo#123 --rerun-flakes  # 显式授权仅重跑 LIKELY_EXTERNAL_OR_FLAKE 的 Actions Job
 gh prloop ci --failed --bucket APPROVED_CI_FAIL --json
 gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
 并发拉取失败的 GitHub Actions 日志，同时针对非 Actions 外部检查（CodeQL、Codecov、CircleCI、Vercel 等）自动提取 `CheckRun` 的 `title` / `summary` / `annotations`（含 `file:line`）及 `StatusContext.description`；去除 ANSI 转义与时间戳后结合 PR 修改文件列表自动归类为 `LIKELY_PR_REGRESSION`（疑似本次 PR 回归）或 `LIKELY_EXTERNAL_OR_FLAKE`（疑似外链 429、测试 worker 崩溃、超时或上游数据过期），并在批量或 `--failed` 模式下按失败签名做根因聚类。
+
+#### CI 精简 JSON
+
+```bash
+gh prloop ci owner/repo#123 owner/repo#456 --json --compact
+gh prloop ci --failed --summary --json --compact
+```
+
+用 `--json --compact` 获取评审进展、失败诊断和根因分组 `groups`。支持当前分支、显式指定一个或多个引用，以及 `--failed` 扫描。`--failed` 只扫描你发起且处于 `CI_FAILED` 或 `APPROVED_CI_FAIL` 分组的开放条目。要查看任何其他分组中的条目，直接传入引用。加上 `--summary` 时，精简 JSON 同时包含 `items` 和 `groups`。`--compact` 不能与 `--rerun-flakes` 同用。
+
+在 GitHub 和 GitLab 上，`ci` 与 `pack` 的 `--compact` 都要求使用 `--json`，并返回单行 JSON 对象。`schemaVersion` 为 `1`，顶层字段还包括 `platform`、`host`、`viewer`、`checkedScope`、`items` 和 `warnings`。每条诊断最多附 3 行日志。批量 CI 查询以退出码 1 结束时，先检查 `warnings` 和各条目的 `error`，再使用已返回的结果。
+
+- 每组的 `count` 统计各条变更去重后的检查数。GitHub 按检查名去重，GitLab 优先按作业 ID 去重。能取得作业 ID 时，组内成员会附带 `jobId`。
+- 出现 `changed_files_incomplete` 时，仅凭文件列表里没有某个路径，无法断定失败与本次变更无关。
+- 精简 `ci --failed` 会按当前 PR 详情重新检查 GitHub 分组。如果缓存账号和当前账号不一致，请用 `--cache=0` 重试。
 
 #### 诊断 GitLab 流水线
 
@@ -189,6 +241,21 @@ gh prloop pack owner/repo#123 --raw                          # 在交互式终�
 ```
 在交互式终端（TTY）直接运行时，`pack` 与 `inbox --format md` 会自动以终端友好样式美化标题、彩色 diff 边框与状态徽章；一旦通过管道（`| claude -p -`、`| pbcopy`）或重定向文件，以及传入 `--raw` / `--no-color` / `NO_COLOR=1`，会自动回退为 100% 原始纯 Markdown。
 
+读取完整的 `pack --json` 输出时先看 `state`。`MERGED` 和 `CLOSED` 优先于为兼容保留的 `bucket`。开放的 PR 或 MR 用 `bucket` 判断待办，用 `pr.reviewDecision` 查看整体评审决定。
+
+整体评审决定为 `CHANGES_REQUESTED` 时，修改要求仍然有效。`Author comment after request` 的时间只说明作者在这之后留过言。有没有针对性回复、问题是否解决、评审是否批准，要看讨论内容和当前评审结果。GitHub 未提供整体评审决定时，单个评审人要求修改的记录属于评审反馈，是否阻塞合并还要查看 PR 的合并条件。
+
+#### 打包精简 JSON
+
+```bash
+gh prloop pack owner/repo#123 --json --compact
+gh prloop pack 'group/project!123' --role reviewer --json --compact --file internal/server.go
+```
+
+精简 `pack` 为作者和评审人提供状态、CI 诊断、最多 12 个变更文件路径和最多 8 条反馈摘录（每条最多 240 个字符）。GitLab 评审人视角下，即使讨论很长，预览也会保留最新一条待处理回复。查看 `feedback[].unaddressed` 可判断哪些评论仍需关注。
+
+需要 diff 时加上 `--diff` 或 `--file`，用 `--max-diff-lines` 限制行数。需要原始 PR 或 MR 数据、原始 Markdown 或自动提取的锚点片段时，使用普通 `--json`。`--compact` 不能与 `--anchors=true` 同用。用 `--ci=false` 可跳过失败诊断，用 `--copy` 可将精简 JSON 复制到剪贴板。
+
 #### 打包 GitLab MR
 
 ```bash
@@ -202,11 +269,11 @@ gh prloop pack --platform gitlab
 
 要查找当前分支对应的开放 MR，省略引用并传入 `--platform gitlab`，也可以将 `defaultPlatform` 设为 `gitlab`。设为 `auto` 时会根据 Git 远程仓库的拉取地址选择平台。支持 `origin` 指向 fork、`upstream` 指向目标项目的工作流。若同一分支匹配到多个 MR，请传入完整的 MR 引用或链接。
 
-`--role reviewer` 默认附带 MR 描述、已有评论、未解决讨论中的双方对话和过滤后的 diff。JSON 中的 `unaddressedFeedback` 只列出等待你回复的反馈。如果 GitLab 显示有人要求修改但没有具体留言，请打开 MR 查看详情。用 `--diff=false` 省略完整 diff，用 `--file` 查看自动生成的文件。
+完整的 `--role reviewer` 包默认附带 MR 描述、已有评论、未解决讨论中的双方对话和过滤后的 diff。单独使用 `--json` 时，`unaddressedFeedback` 只列出等待你回复的反馈。如果 GitLab 显示有人要求修改但没有具体留言，请打开 MR 查看详情。用 `--diff=false` 省略完整 diff，用 `--file` 查看自动生成的文件。
 
 Pack 根据 Markdown 链接的目标地址定位代码，支持相对链接和引用式链接。只有链接指向源项目的当前源分支，或指向源项目、目标项目中与 MR 最新提交完全匹配的 SHA 时，才会附上代码片段。同一条讨论中，相同位置的代码片段只展示一次。
 
-GitLab 的 CI 部分默认附带可用的流水线状态和链接，流水线失败时还会附带诊断。用 `--ci=false` 跳过 CI 详情。如果 GitLab 省略了部分 diff，Markdown 最多列出 5 个受影响的文件，并汇总其余数量。GitLab 的 JSON 输出保留完整的 `warnings` 列表和 `pr` 字段，并带有 `"platform": "gitlab"`。
+GitLab 的 CI 部分默认附带可用的流水线状态和链接，流水线失败时还会附带诊断。用 `--ci=false` 跳过 CI 详情。如果 GitLab 省略了部分 diff，Markdown 最多列出 5 个受影响的文件，并汇总其余数量。GitLab 的普通 `--json` 输出包含完整的 `warnings` 列表和 `pr` 字段，并带有 `"platform": "gitlab"`。
 
 ### 4. 本地标记已读与已知 CI 波动静默
 ```bash
@@ -217,11 +284,26 @@ gh prloop ack --ci --all-flakes --dry-run    # 演练预览所有纯偶发红灯
 gh prloop ack --ci --all-flakes --note "上游偶发波动" --until 7d  # 一键批量静默所有纯偶发红灯 PR
 gh prloop ack owner/repo#123 owner/repo#456  # 一次批量标记多个 PR
 gh prloop ack                                # 标记当前 Git 分支对应的 PR
-gh prloop ack --list                         # 查看所有本地已读 PR
+gh prloop ack --list                         # 查看当前账号的本地已读记录
 gh prloop ack --undo owner/repo#123          # 撤销一个或多个 PR 的已读状态
-gh prloop ack --platform github --clear      # 清空 GitHub 已读记录
+gh prloop ack --platform github --clear      # 清空当前 GitHub 账号的已读记录
 ```
-GitHub 的已读记录保存在本地 `~/.config/gh-prloop/state.json`。合并冲突始终会显示。普通 `ack` 保留 CI 失败提醒。在 GitHub 上，`ack --ci`（含 `--all-flakes`）按当前 `headSHA` 和失败检查静默提醒，如有新提交、新失败项、新真人评论或 `--until` 到期，提醒会重新显示。
+
+GitHub.com 的已读记录、收件箱缓存和快照保存在本地 `<configDir>/github/<sha256(host:port)>/<numeric-user-id>/`。主机和端口使用 `github.com:443`，哈希规则与 GitLab 相同。两个平台的各账号共用 `<configDir>/config.json`。读取 GitHub 缓存或运行 `ack`（包括 `--list`、`--undo`、`--clear`）时，CLI 会在线核验当前账号。
+
+在 macOS、Linux 和 Windows 上，多条命令会依次更新同一个已读记录文件或快照文件。如果更新后的快照会超过 4 MiB，命令会报错并保留原文件。GitHub 作者收件箱会保留评审时的已读记录。只有 `inbox --changes` 或 `watch` 确认 PR 已合并或关闭后，才会自动清理对应记录。
+
+合并冲突始终会显示。普通 `ack` 保留 CI 失败提醒。在 GitHub 上，`ack --ci`（含 `--all-flakes`）按当前 `headSHA` 和失败检查静默提醒，如有新提交、新失败项、新真人评论或 `--until` 到期，提醒会重新显示。如果 GitHub 只返回了部分检查项，`--all-flakes` 会跳过该 PR（`checks_incomplete`）。
+
+#### 导入旧版 GitHub 已读记录
+
+```bash
+gh prloop ack --platform github --import-legacy --dry-run
+```
+
+配置根目录中的旧版 `state.json` 需要手动导入。旧文件未记录所属账号。确认所有记录都属于预览中的账号后，执行预览给出的带 `--confirm-account HOST/USER_ID` 的命令。主机或账号变化时，导入会停止。脚本可用 `--json` 读取预览中的 `host` 和 `userId`。
+
+导入时会一并复制备注、到期时间和 CI 元数据。如果当前账号已有相同 `owner/repo#number` 的记录，就保留已有的记录。旧的 `state.json`、`inbox-cache.json` 和 `snapshot.json` 保持原样。后续运行时，CLI 会在账号目录中重建缓存和基线。
 
 #### 标记 GitLab MR 已读
 
@@ -238,7 +320,7 @@ gh prloop ack --platform gitlab --clear        # 清空当前 GitLab 主机和�
 
 有新的真人反馈或 `--until` 到期时，已读 MR 可以重新进入待处理队列。普通 `ack` 用于确认非阻塞反馈。正式的修改要求、新提交后的复审提醒和合并冲突仍会显示。两个平台都可用 `inbox --no-acks` 或 `watch --no-acks` 临时忽略本地确认记录。
 
-GitLab 将已读记录、收件箱缓存和快照放在配置目录下的 `gitlab/` 子目录，按 API 主机（含端口）和 GitLab 数字用户 ID 隔离。使用已读记录或缓存前，CLI 会向 GitLab 确认当前账号。GitHub 继续使用配置目录根下的 `state.json`、`inbox-cache.json` 和 `snapshot.json`。
+GitLab 将已读记录、收件箱缓存和快照放在配置目录下的 `gitlab/` 子目录，按 API 主机（含端口）和 GitLab 数字用户 ID 隔离。使用已读记录或缓存前，CLI 会向 GitLab 确认当前账号。
 
 #### 静默 GitLab 已知偶发 CI 失败
 
@@ -269,7 +351,7 @@ gh prloop watch --platform gitlab --role reviewer --notify
 gh prloop watch --platform gitlab --count 2 --json
 ```
 
-GitLab `watch` 读取本地已读记录，每轮都实时拉取数据。不同角色、项目和 `--bucket` 筛选组合各自保存基线，互不覆盖，也不影响手动运行 `inbox --changes` 生成的快照。用 `--count` 限定轮询次数，用 `--json` 逐行输出基线和变化事件。
+在两个平台上，`watch` 和手动运行的 `inbox --changes` 各用自己的基线。切换账号后请重启 `watch`。GitLab `watch` 读取本地已读记录，每轮都实时拉取数据。不同角色、项目和 `--bucket` 筛选组合各自保存基线。用 `--count` 限定轮询次数，用 `--json` 逐行输出基线和变化事件。
 
 ### 6. 贡献统计、配置向导与环境一键自检（`stats` / `init` / `doctor`）
 ```bash
@@ -334,7 +416,9 @@ gh prloop stats --lang auto                # 按 LC_ALL / LC_MESSAGES / LANG 自
 
 ## 配合 Coding Agent 使用（内置官方 Skill）
 
-内置 Skill 提供 GitHub PR 和 GitLab MR 的待办分诊、评审打包、CI 诊断和本地跟进指引，包括如何处理 `APPROVED_CI_FAIL`。
+只记得项目名、分支或链接，也可以直接问助手“我的修改合并了吗？”“哪些反馈需要我改代码？”或“这些检查为什么失败？”
+
+Skill 会引导助手用 `status` 查看单条变更，用精简 JSON 查询 GitHub 和 GitLab 上的待办、反馈和失败检查。
 
 使用 Agent Skills CLI 一键安装：
 ```bash
@@ -353,7 +437,7 @@ npx skills add 751836594/gh-prloop
 | --- | --- | --- | --- |
 | 核心场景 | Post-PR 跟进分诊、CI 诊断与 Agent 上下文打包 | 交互式 TUI 浏览与管理 PR / Issue | 当前仓库 PR 状态的快速概览 |
 | 自动过滤 Bot 噪音 | 内置（`__typename`、Bot 后缀、常见 Bot 名单、`--ignore-bots`） | 手动编写筛选查询 | 无 |
-| 时间线感知 `ACTION_REQUIRED` vs `AWAITING_RE_REVIEW` | 支持（比对最新提交/回复与真人反馈时间） | 不支持 | 不支持 |
+| 时间线感知 `ACTION_REQUIRED` vs `AWAITING_RE_REVIEW` | 支持（参考提交、留言和本地 `ack` 的时间） | 不支持 | 不支持 |
 | `APPROVED_CI_FAIL` 防误伤分组 | 支持（与 `CI_FAILED` 独立拆分） | 展示状态列 | 分别展示 Review 与 Checks |
 | CI 日志抽取与 Flake / 回归判断 | 支持（`gh prloop ci`） | 查看/打开检查状态 | `gh pr checks` / `gh run view --log-failed` |
 | Coding Agent 上下文打包（`diffHunk` + 过滤 `--diff`） | 支持（`gh prloop pack`）+ 官方 Agent Skill | 不支持 | 不支持 |

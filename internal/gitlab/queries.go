@@ -26,20 +26,41 @@ const (
   }
   ` + pageFields + `
 }`
-	// Recent activity dates current reviews on GitLab versions without approvedAt.
+	// Recent activity dates current reviews and supplies decisions for the status timeline.
 	activityFields = `{
-  nodes { createdAt author { username } systemNoteMetadata { action } }
+  nodes { createdAt author { username bot } systemNoteMetadata { action } }
   pageInfo { hasPreviousPage startCursor }
 }`
-	mrFields = `
+	mrStatusFields = `
   id iid title webUrl state draft updatedAt author { username }
-  sourceProject { fullPath } sourceBranch targetBranch
-  diffHeadSha commits(first: 1) { nodes { sha title committedDate author { username } } }
-  conflicts detailedMergeStatus
+  diffHeadSha conflicts detailedMergeStatus
   approved approvedBy(first: 20) ` + approverFields + `
-  reviewers(first: 20) ` + reviewerFields + `
+  reviewers(first: 20) ` + reviewerFields
+	discussionFields = `
   notes(filter: ONLY_COMMENTS, first: 50) ` + noteFields + `
   activity: notes(filter: ONLY_ACTIVITY, last: 50) ` + activityFields
+	mrFields = mrStatusFields + `
+  sourceProject { fullPath } sourceBranch targetBranch
+  commits(first: 1) { nodes { sha title committedDate author { username } } }
+  ` + discussionFields
+
+	statusDates  = "mergedAt closedAt mergeUser { username }"
+	statusFields = mrStatusFields + `
+  targetProject { fullPath }
+  headPipeline {
+    sha status
+    jobs(statuses: [FAILED], retried: false, first: 20) {
+      nodes { name allow_failure: allowFailure }
+      pageInfo { hasNextPage }
+    }
+  }
+  ` + statusDates
+	timelineFields = statusFields + discussionFields + `
+  commits(first: 5) {
+    nodes { sha webUrl committedDate author { username } }
+    pageInfo { hasNextPage }
+  }
+`
 
 	detailQuery = `query MergeRequest($project: ID!, $iid: String!) {
   currentUser { username }
@@ -103,22 +124,22 @@ func (c *Client) CheckHealth(ctx context.Context) error {
 // ListOpenPRs lists open merge requests authored by the authenticated user.
 func (c *Client) ListOpenPRs(
 	ctx context.Context, repoFilter string, limit int, onProgress func(int),
-) (string, []review.Change, error) {
+) (review.Viewer, []review.Change, error) {
 	return c.list(ctx, "authoredMergeRequests", repoFilter, limit, onProgress)
 }
 
 // ListReviewRequestedPRs lists open merge requests assigned to the user for review.
 func (c *Client) ListReviewRequestedPRs(
 	ctx context.Context, repoFilter string, limit int, onProgress func(int),
-) (string, []review.Change, error) {
+) (review.Viewer, []review.Change, error) {
 	return c.list(ctx, "reviewRequestedMergeRequests", repoFilter, limit, onProgress)
 }
 
-func (c *Client) list(ctx context.Context, field, filter string, limit int, progress func(int)) (string, []review.Change, error) {
+func (c *Client) list(ctx context.Context, field, filter string, limit int, progress func(int)) (review.Viewer, []review.Change, error) {
 	query := inboxQuery(field)
 	projects, err := projectFilter(filter)
 	if err != nil {
-		return "", nil, err
+		return review.Viewer{}, nil, err
 	}
 	vars := map[string]any{"stars": c.IncludeStars}
 	// GitLab accepts one projectPath. For several, preserve global order and limit after filtering.
@@ -146,24 +167,24 @@ func (c *Client) list(ctx context.Context, field, filter string, limit int, prog
 			continue
 		}
 		if err != nil {
-			return "", nil, err
+			return review.Viewer{}, nil, err
 		}
 		user := data.CurrentUser
 		if user.Username == "" || user.Requests == nil {
-			return "", nil, errors.New("cannot read GitLab merge requests for the current user")
+			return review.Viewer{}, nil, errors.New("cannot read GitLab merge requests for the current user")
 		}
 		changes, err = c.appendChanges(ctx, changes, user.Requests.Nodes, projects, limit)
 		if err != nil {
-			return "", nil, err
+			return review.Viewer{}, nil, err
 		}
 		if progress != nil {
 			progress(len(changes))
 		}
 		if !user.Requests.PageInfo.HasNextPage || (limit > 0 && len(changes) >= limit) {
-			return user.Username, changes, nil
+			return review.Viewer{Login: user.Username}, changes, nil
 		}
 		if err := user.Requests.PageInfo.advance(vars); err != nil {
-			return "", nil, err
+			return review.Viewer{}, nil, err
 		}
 	}
 }
@@ -191,7 +212,7 @@ func (c *Client) appendChanges(
 		if len(projects) > 0 && !projects[strings.ToLower(mr.TargetProject.FullPath)] {
 			continue
 		}
-		change, err := c.change(ctx, mr)
+		change, err := c.change(ctx, mr, false)
 		if err != nil {
 			return nil, err
 		}
@@ -227,26 +248,73 @@ func (c *Client) MergeRequestState(ctx context.Context, ref MRRef) (string, erro
 
 // GetMergeRequest loads a single MR including the description and file statistics.
 func (c *Client) GetMergeRequest(ctx context.Context, ref MRRef) (string, review.Change, error) {
+	viewer, mr, err := c.fetchMR(ctx, ref, detailQuery)
+	if err != nil {
+		return "", review.Change{}, err
+	}
+	change, err := c.change(ctx, mr, false)
+	if p := mr.HeadPipeline; p != nil && p.SHA != "" && p.SHA == change.HeadSHA && validPipelinePath(p.Path) {
+		change.PipelineURL = c.baseURL + p.Path
+	}
+	return viewer, change, err
+}
+
+// GetMergeRequestStatus follows discussion pages only when a timeline is requested.
+func (c *Client) GetMergeRequestStatus(ctx context.Context, ref MRRef, timeline bool) (string, review.Change, error) {
+	fields := statusFields
+	if timeline {
+		fields = timelineFields
+	}
+	query := `query MergeRequestStatus($project: ID!, $iid: String!) {
+  currentUser { username }
+  project(fullPath: $project) { mergeRequest(iid: $iid) { ` + fields + ` } }
+}`
+	viewer, mr, err := c.fetchMR(ctx, ref, query)
+	if errors.Is(err, errUnsupportedStatusDates) {
+		viewer, mr, err = c.fetchMR(ctx, ref, strings.Replace(query, statusDates, "", 1))
+	}
+	if err != nil {
+		return "", review.Change{}, err
+	}
+	if !timeline {
+		pr, err := mr.toChange()
+		pr.HistoryTruncated = mr.ApprovedBy.PageInfo.HasNextPage || mr.Reviewers.PageInfo.HasNextPage
+		return viewer, pr, err
+	}
+	pr, err := c.change(ctx, mr, true)
+	if err != nil {
+		return "", review.Change{}, err
+	}
+	pr.HistoryTruncated = pr.HistoryTruncated || mr.Commits.PageInfo.HasNextPage
+	for _, commit := range mr.Commits.Nodes {
+		pr.RecentCommits = append(pr.RecentCommits, review.Commit{
+			SHA: commit.SHA, URL: commit.WebURL, CommittedDate: commit.CommittedDate,
+			GitAuthor: commit.Author.Username, AuthorLogin: commit.Author.Username,
+		})
+	}
+	return viewer, pr, nil
+}
+
+func (c *Client) fetchMR(ctx context.Context, ref MRRef, query string) (string, *mergeRequest, error) {
 	var data struct {
 		CurrentUser user
 		Project     struct{ MergeRequest *mergeRequest }
 	}
 	vars := map[string]any{"project": ref.Project, "iid": strconv.Itoa(ref.IID)}
-	if err := c.query(ctx, detailQuery, vars, &data); err != nil {
-		return "", review.Change{}, err
+	if err := c.query(ctx, query, vars, &data); err != nil {
+		return "", nil, err
 	}
 	if data.CurrentUser.Username == "" {
-		return "", review.Change{}, errors.New("cannot identify the current GitLab user")
-	}
-	if data.Project.MergeRequest == nil {
-		return "", review.Change{}, fmt.Errorf("merge request %s not found or inaccessible", ref)
+		return "", nil, errors.New("cannot identify the current GitLab user")
 	}
 	mr := data.Project.MergeRequest
-	change, err := c.change(ctx, mr)
-	if p := mr.HeadPipeline; p != nil && p.SHA != "" && p.SHA == change.HeadSHA && validPipelinePath(p.Path) {
-		change.PipelineURL = c.baseURL + p.Path
+	if mr == nil {
+		return "", nil, fmt.Errorf("merge request %s not found or inaccessible", ref)
 	}
-	return data.CurrentUser.Username, change, err
+	if mr.TargetProject.FullPath == "" || mr.IID == 0 {
+		return "", nil, errors.New("missing GitLab merge request identity")
+	}
+	return data.CurrentUser.Username, mr, nil
 }
 
 // CIChangedFiles checks the inbox commit and returns nil if REST diffs are needed.
@@ -274,7 +342,7 @@ func validPipelinePath(path string) bool {
 	return strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") && !strings.ContainsAny(path, " \t\r\n")
 }
 
-func (c *Client) change(ctx context.Context, mr *mergeRequest) (review.Change, error) {
+func (c *Client) change(ctx context.Context, mr *mergeRequest, keepReviewHistory bool) (review.Change, error) {
 	if mr.TargetProject.FullPath == "" || mr.IID == 0 {
 		return review.Change{}, errors.New("missing GitLab merge request identity")
 	}
@@ -291,27 +359,27 @@ func (c *Client) change(ctx context.Context, mr *mergeRequest) (review.Change, e
 	if err != nil {
 		return review.Change{}, err
 	}
-	if err := c.dateReviews(ctx, mr, pr.Reviews); err != nil {
+	if err := c.loadReviewActivity(ctx, mr, &pr, keepReviewHistory); err != nil {
 		return review.Change{}, err
 	}
 	return pr, nil
 }
 
 // Walk backwards only while a current review still needs its timestamp.
-func (c *Client) dateReviews(ctx context.Context, mr *mergeRequest, reviews []review.Review) error {
+func (c *Client) loadReviewActivity(ctx context.Context, mr *mergeRequest, pr *review.Change, keepHistory bool) error {
 	const query = `query EarlierActivity($id: MergeRequestID!, $before: String!) {
   mergeRequest(id: $id) { activity: notes(filter: ONLY_ACTIVITY, last: 100, before: $before) ` + activityFields + ` }
 }`
-	pending := make(map[string]*review.Review, len(reviews))
-	for i := range reviews {
-		if author := reviews[i].Author; author != nil {
-			pending[strings.ToLower(author.Login)] = &reviews[i]
+	pending := make(map[string]*review.Review, len(pr.Reviews))
+	for i := range pr.Reviews {
+		if author := pr.Reviews[i].Author; author != nil {
+			pending[strings.ToLower(author.Login)] = &pr.Reviews[i]
 		}
 	}
 	page := &mr.Activity
 	var before string
-	for len(pending) > 0 {
-		page.setReviewTimes(pending)
+	for keepHistory || len(pending) > 0 {
+		page.applyReviewActivity(pending, pr, keepHistory)
 		// Keep every date we already have. Only visible reviews need older pages.
 		for login, r := range pending {
 			if !r.SubmittedAt.IsZero() || (c.SkipReviewTime != nil && c.SkipReviewTime(r.Author)) {
@@ -319,7 +387,7 @@ func (c *Client) dateReviews(ctx context.Context, mr *mergeRequest, reviews []re
 			}
 		}
 		if len(pending) == 0 || !page.PageInfo.HasPreviousPage {
-			return nil
+			break
 		}
 		cursor := page.PageInfo.StartCursor
 		if cursor == "" || cursor == before {
@@ -336,6 +404,10 @@ func (c *Client) dateReviews(ctx context.Context, mr *mergeRequest, reviews []re
 		if page == nil {
 			return errors.New("incomplete GitLab activity page")
 		}
+	}
+	if keepHistory {
+		pr.HistoryTruncated = page.PageInfo.HasPreviousPage
+		pr.ReviewHistory = deduplicateReviewHistory(pr.ReviewHistory, pr.Reviews)
 	}
 	return nil
 }

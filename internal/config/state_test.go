@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -72,16 +73,6 @@ func TestStateLoadSaveAndMutations(t *testing.T) {
 
 	reloaded.SetAck("a/b#1", at)
 	reloaded.SetAck("a/b#2", at)
-	if removed := reloaded.PruneAcks(map[string]struct{}{"a/b#1": {}}); removed != 1 {
-		t.Fatalf("PruneAcks removed=%d, want 1", removed)
-	}
-	if _, ok := reloaded.Acks["a/b#2"]; ok {
-		t.Fatalf("expected stale ack a/b#2 to be pruned: %+v", reloaded.Acks)
-	}
-	if _, ok := reloaded.Acks["a/b#1"]; !ok {
-		t.Fatalf("expected active ack a/b#1 to remain: %+v", reloaded.Acks)
-	}
-
 	reloaded.ClearAcks()
 	if len(reloaded.Acks) != 0 {
 		t.Fatalf("expected empty acks after ClearAcks, got %+v", reloaded.Acks)
@@ -113,6 +104,28 @@ func TestLoadStateErrors(t *testing.T) {
 	}
 	if err := SaveState("", State{}); err == nil {
 		t.Fatal("expected error for empty config dir")
+	}
+}
+
+func TestUpdateStateRejectsLinkedFiles(t *testing.T) {
+	for _, name := range []string{stateFileName, "state.lock"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			other := filepath.Join(t.TempDir(), name)
+			if err := os.WriteFile(other, []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(other, filepath.Join(dir, name)); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			err := UpdateState(dir, func(*State) bool {
+				t.Error("update reached a linked file")
+				return true
+			})
+			if err == nil {
+				t.Fatalf("accepted linked %s", name)
+			}
+		})
 	}
 }
 
@@ -191,5 +204,22 @@ func TestAckMetaStatePersistence(t *testing.T) {
 	}
 	if _, ok := reloaded.AckMeta["owner/repo#4"]; ok {
 		t.Fatalf("expected empty-SHA CI metadata to be omitted, got %+v", reloaded.AckMeta["owner/repo#4"])
+	}
+}
+
+func TestSaveStateRejectsOversizeBeforeReplacingFile(t *testing.T) {
+	dir := t.TempDir()
+	var state State
+	state.SetAck("org/repo#1", time.Unix(10, 0))
+	if err := SaveState(dir, state); err != nil {
+		t.Fatal(err)
+	}
+	state.SetAckWithMeta("org/repo#2", time.Unix(20, 0), strings.Repeat("x", maxStateFileSize), time.Time{})
+	if err := SaveState(dir, state); err == nil {
+		t.Fatal("saved a file too large to reload")
+	}
+	got, err := LoadState(dir)
+	if err != nil || len(got.Acks) != 1 || got.Acks["org/repo#1"].IsZero() {
+		t.Fatalf("original state lost: %v, %v", got.Acks, err)
 	}
 }

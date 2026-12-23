@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-23
+
+### Added
+
+- Check one GitHub PR or GitLab MR with `status`. Use `--json` for concise lifecycle, review and CI details, and `--timeline` for recent feedback and commits.
+- Use `inbox --json --compact` for a single-line, versioned GitHub or GitLab summary with filter and bucket counts, recent feedback, and warnings. Plain `--json` returns the full array.
+- Use `inbox --match <substring>` to find a PR or MR by project path, full reference, title, or source branch within the fetched inbox.
+- Add single-line `--json --compact` output to `pack` for status, files, and feedback, and to `ci` for review progress and grouped CI diagnoses.
+- To keep GitHub acknowledgments after upgrading, preview them with `gh prloop ack --platform github --import-legacy --dry-run`. Only import if all records belong to the displayed account. The original files and existing account entries stay intact.
+
+### Changed
+
+- Organize the official Skill around everyday questions. Start with `status` or compact JSON and fetch discussions, diffs and logs only as needed.
+- Isolate GitHub.com acknowledgments, cache, and snapshots by numeric account ID. GitHub `ack` now verifies the account online, including for `--list`, `--undo`, and `--clear`. `watch` keeps a separate baseline from manual `inbox --changes`.
+
+### Fixed
+
+- Serialize updates to each acknowledgment and snapshot file. Preserve the previous snapshot if an update would exceed 4 MiB.
+- Stop treating a GitHub reviewer's earlier change request as pending after they approve. Include discussion IDs when available so replies to separate threads on the same line stay distinct.
+- Skip GitHub PRs with incomplete check lists in `ack --ci --all-flakes`.
+- Keep reviewer acknowledgments when a PR is absent from the GitHub author inbox. Only remove records for confirmed merges and closures.
+- Check GitHub cache and snapshot files in `doctor`. Report snapshot write failures in `inbox --changes` and `watch`.
+- Avoid inferring a CI flake from an incomplete file list. Keep GitLab pack links in sync with the diagnosed pipeline.
+- Exclude command-only inline comments such as `/retest` from review feedback.
+- Reject PR links to unsupported hosts or ports before contacting GitHub.com.
+- Pack reports `MERGED` and `CLOSED` consistently for PRs and MRs in JSON and Markdown. JSON retains the original `bucket` for compatibility.
+- Pack reports the time of an author comment after a recorded change request. On GitHub, it can show an individual change request as feedback when the overall review decision is missing.
+
 ## [0.10.0] - 2026-12-22
 
 ### Added
@@ -196,7 +224,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/751836594/gh-prloop/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/751836594/gh-prloop/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/751836594/gh-prloop/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/751836594/gh-prloop/compare/v0.7.1...v0.8.0

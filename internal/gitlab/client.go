@@ -28,7 +28,10 @@ const (
 	requestTimeout   = 30 * time.Second
 )
 
-var errQueryComplexity = errors.New("GitLab GraphQL query exceeds the complexity limit")
+var (
+	errQueryComplexity        = errors.New("GitLab GraphQL query exceeds the complexity limit")
+	errUnsupportedStatusDates = errors.New("GitLab does not expose merge or close metadata")
+)
 
 // Client reads the GitLab API on a single configured host over HTTPS.
 type Client struct {
@@ -100,7 +103,8 @@ type graphQLRequest struct {
 type graphQLResponse struct {
 	Data   json.RawMessage `json:"data"`
 	Errors []struct {
-		Message string `json:"message"`
+		Message    string `json:"message"`
+		Extensions struct{ Code, FieldName string }
 	} `json:"errors"`
 }
 
@@ -118,6 +122,12 @@ func (c *Client) query(ctx context.Context, query string, vars map[string]any, d
 		return errors.New("decode GitLab GraphQL response")
 	}
 	for _, entry := range resp.Errors {
+		if entry.Extensions.Code == "undefinedField" {
+			switch entry.Extensions.FieldName {
+			case "mergedAt", "closedAt", "mergeUser":
+				return errUnsupportedStatusDates
+			}
+		}
 		if strings.Contains(entry.Message, "exceeds max complexity") {
 			return errQueryComplexity
 		}

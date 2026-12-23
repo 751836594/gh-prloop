@@ -13,6 +13,12 @@ import (
 // GitLab marks merge requests. The zero value preserves existing GitHub data.
 const GitLab = "gitlab"
 
+// Viewer identifies an inbox owner. GitLab resolves its numeric ID separately.
+type Viewer struct {
+	ID    int64  `json:"databaseId"`
+	Login string `json:"login"`
+}
+
 type Author struct {
 	Login    string `json:"login"`
 	TypeName string `json:"__typename"`
@@ -67,6 +73,9 @@ type Check struct {
 }
 
 type Commit struct {
+	SHA           string    `json:"-"`
+	URL           string    `json:"-"`
+	GitAuthor     string    `json:"-"` // The recorded author, independent of the committer used for triage.
 	CommittedDate time.Time `json:"committedDate"`
 	AuthorLogin   string    `json:"authorLogin,omitempty"`
 }
@@ -120,6 +129,15 @@ func AggregateRepoStats(observations []RepoStatCount) []RepoStatCount {
 
 // Change describes a proposed code change and its review history.
 type Change struct {
+	// Detail metadata stays out of existing JSON and cached changes.
+	MergedAt          *time.Time `json:"-"`
+	ClosedAt          *time.Time `json:"-"`
+	MergedBy          string     `json:"-"`
+	ReviewHistory     []Review   `json:"-"`
+	HistoryTruncated  bool       `json:"-"`
+	ChecksTruncated   bool       `json:"-"`
+	ChangedFilesTotal int        `json:"-"`
+
 	Platform         string        `json:"-"`
 	Repo             string        `json:"repo"`
 	RepoStars        int           `json:"repoStars"`
@@ -149,6 +167,21 @@ type Change struct {
 	Comments         []Comment     `json:"comments,omitempty"`
 	Reviews          []Review      `json:"reviews,omitempty"`
 	ReviewThreads    []Thread      `json:"reviewThreads,omitempty"`
+}
+
+// ChangedFilesIncomplete reports whether the source returned fewer files than its total.
+func (c *Change) ChangedFilesIncomplete() bool {
+	return c.ChangedFilesTotal > max(len(c.ChangedFiles), len(c.FileStats))
+}
+
+// TerminalState returns the final lifecycle state, or "" for an open or unknown change.
+func (c *Change) TerminalState() string {
+	switch state := strings.ToUpper(strings.TrimSpace(c.State)); state {
+	case "MERGED", "CLOSED":
+		return state
+	default:
+		return ""
+	}
 }
 
 // NumberRef is the project-local identifier used in grouped inbox rows.

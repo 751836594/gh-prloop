@@ -49,12 +49,41 @@ func TestParseInboxFormat(t *testing.T) {
 	}
 }
 
+func TestInboxPendingChangeRequests(t *testing.T) {
+	authorPR := github.PullRequest{Repo: "org/project", Number: 42, Author: "me", ReviewDecision: "CHANGES_REQUESTED"}
+	reviewerPR := authorPR
+	reviewerPR.Author = "alice"
+	reviewerPR.Reviews = []github.Review{{Author: &github.Author{Login: "me"}, State: "APPROVED", SubmittedAt: time.Unix(1, 0)}}
+	svc := &fakeService{viewer: "me", openPRs: []github.PullRequest{authorPR}, reviewPRs: []github.PullRequest{reviewerPR}}
+	for _, tc := range []struct{ role, lang, want, stale string }{
+		{"author", "en", "changes requested", "clean"},
+		{"author", "zh", "要求修改", "状态干净"},
+		{"reviewer", "en", "changes requested", "ready to merge"},
+		{"reviewer", "zh", "要求修改", "随时可合并"},
+	} {
+		for _, format := range []string{"table", "md"} {
+			h := newTestHarness(svc, nil)
+			args := []string{"inbox", "--role", tc.role, "--all", "--no-color", "--lang", tc.lang}
+			if format == "md" {
+				args = append(args, "--format", "md")
+			}
+			if code := h.app.run(context.Background(), args); code != 0 {
+				t.Fatalf("inbox exit %d: %s", code, h.stderr)
+			}
+			out := h.stdout.String()
+			if !strings.Contains(out, tc.want) || strings.Contains(out, tc.stale) {
+				t.Errorf("%s %s %s: want %q without %q in %s", tc.role, tc.lang, format, tc.want, tc.stale, out)
+			}
+		}
+	}
+}
+
 func TestAppInboxMarkdownExport(t *testing.T) {
 	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 	dir := t.TempDir()
 	st := config.State{}
 	st.SetAckWithMeta(config.AckKey("org/acked", 8), t0.Add(2*time.Hour), "wait for weekend", time.Time{})
-	if err := config.SaveState(dir, st); err != nil {
+	if err := config.SaveState(testGitHubDir(t, dir), st); err != nil {
 		t.Fatalf("save state: %v", err)
 	}
 

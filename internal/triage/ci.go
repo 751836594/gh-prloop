@@ -3,6 +3,7 @@ package triage
 import (
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/751836594/gh-prloop/internal/review"
@@ -33,6 +34,36 @@ type JobDiagnosis struct {
 	ErrorLines     []string         `json:"errorLines"`
 }
 
+// Compact keeps the original classification and signature, even when the
+// signature came from a line outside the excerpt.
+func (d JobDiagnosis) Compact() JobDiagnosis {
+	const maxLines = 3
+	if d.Signature == "" {
+		d.Signature = FailureSignature(d)
+	}
+	d.Signature = CompactCIText(d.Signature)
+	d.Reason = CompactCIText(d.Reason)
+	if ciCredentialRe.MatchString(d.DetailsURL) {
+		d.DetailsURL = ""
+	}
+	lines := d.ErrorLines
+	if len(lines) > maxLines {
+		// Go test failures may have several lines of context before the signal.
+		start := min(max(0, slices.IndexFunc(lines, isErrorSignal)-1), len(lines)-maxLines)
+		lines = lines[start : start+maxLines]
+	}
+	d.ErrorLines = make([]string, len(lines))
+	for i, line := range lines {
+		d.ErrorLines[i] = CompactCIText(line)
+	}
+	return d
+}
+
+// CompactCIText bounds log-derived text in job, group and error summaries.
+func CompactCIText(s string) string {
+	return clipRunes(redactCredential(s), maxLogLineLen)
+}
+
 var (
 	ansiRe         = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 	timestampRe    = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+`)
@@ -42,9 +73,9 @@ var (
 const gitLabKeyField = `(?:access[_-]?key(?:[_-]?id)?|(?:api|private|secret)[_-]?key|client[_-]?secret)`
 
 var (
-	gitLabCSIRe        = regexp.MustCompile(`\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]`)
-	gitLabFooterRe     = regexp.MustCompile(`(?i)^error:[ \t]*job failed(?:: (?:command terminated with )?exit (?:code|status) [0-9]+)?\.?$`)
-	gitLabCredentialRe = regexp.MustCompile(
+	gitLabCSIRe    = regexp.MustCompile(`\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]`)
+	gitLabFooterRe = regexp.MustCompile(`(?i)^error:[ \t]*job failed(?:: (?:command terminated with )?exit (?:code|status) [0-9]+)?\.?$`)
+	ciCredentialRe = regexp.MustCompile(
 		`(?i)\b(?:authorization|[a-z0-9_-]+[_-]token|(?:[a-z0-9_-]+[_-])?(?:password|passwd|pwd))["']?[ \t]*[:=]|` +
 			`(?:^|[ \t"'?&,;{])(?:[a-z0-9_-]+[_-])?` + gitLabKeyField + `["']?[ \t]*[:=]|` +
 			`(?:^|["'])token["']?[ \t]*:|\b(?:token["']?[ \t]*=|bearer[ \t]+)|--(?:password|token|` + gitLabKeyField + `)[ \t]+|` +
@@ -285,15 +316,15 @@ func appendContextLines(lines []string, idx int, add func(string)) {
 
 // DiagnoseJob extracts error snippets and classifies whether the failure is likely
 // caused by the PR diff or an external/flaky CI environment issue.
-func DiagnoseJob(checkName string, jobID int64, detailsURL, rawLog string, changedFiles []string) JobDiagnosis {
-	diag := diagnoseJobLog(checkName, jobID, detailsURL, rawLog, changedFiles)
+func DiagnoseJob(check review.Check, rawLog string, changedFiles []string, filesIncomplete bool) JobDiagnosis {
+	diag := diagnoseJobLog(check, rawLog, changedFiles, filesIncomplete)
 	diag.Signature = FailureSignature(diag)
 	return diag
 }
 
 // DiagnoseGitLabJob removes runner metadata and credential lines before diagnosing a job trace.
 func DiagnoseGitLabJob(check review.Check, rawLog string, changedFiles []string) JobDiagnosis {
-	diag := diagnoseJobLog(check.Name, check.JobID, check.DetailsURL, cleanGitLabLog(rawLog), changedFiles)
+	diag := diagnoseJobLog(check, cleanGitLabLog(rawLog), changedFiles, false)
 	signatureInput := diag
 	if diag.Classification != CILikelyExternalFlake {
 		for _, line := range diag.ErrorLines {
@@ -309,18 +340,28 @@ func DiagnoseGitLabJob(check review.Check, rawLog string, changedFiles []string)
 	return diag
 }
 
-func diagnoseJobLog(checkName string, jobID int64, detailsURL, rawLog string, changedFiles []string) JobDiagnosis {
+func diagnoseJobLog(check review.Check, rawLog string, changedFiles []string, filesIncomplete bool) JobDiagnosis {
 	errLines := ExtractErrorLines(rawLog, defaultMaxErrorLines)
 	joined := strings.ToLower(strings.Join(errLines, "\n"))
-	classification, reason := classifyJobFailure(joined, changedFiles)
+	classification, reason := classifyFailure(joined, nil, changedFiles, filesIncomplete)
+	if classification == CIUnknown {
+		reason = "inspect extracted failure lines"
+	}
 	return JobDiagnosis{
-		CheckName:      checkName,
-		JobID:          jobID,
-		DetailsURL:     detailsURL,
+		CheckName:      check.Name,
+		JobID:          check.JobID,
+		DetailsURL:     check.DetailsURL,
 		Classification: classification,
 		Reason:         reason,
 		ErrorLines:     errLines,
 	}
+}
+
+func redactCredential(s string) string {
+	if ciCredentialRe.MatchString(s) {
+		return "[redacted credential]"
+	}
+	return s
 }
 
 func cleanGitLabLog(rawLog string) string {
@@ -345,16 +386,16 @@ func cleanGitLabLog(rawLog string) string {
 		if gitLabFooterRe.MatchString(line) {
 			continue
 		}
-		if gitLabCredentialRe.MatchString(line) {
-			line = "[redacted credential]"
-		}
-		cleaned.WriteString(line)
+		cleaned.WriteString(redactCredential(line))
 		cleaned.WriteByte('\n')
 	}
 	return cleaned.String()
 }
 
-func classifyJobFailure(joined string, changedFiles []string) (class CIClassification, reason string) {
+func classifyFailure(joined string, annotations []review.Annotation, changedFiles []string, filesIncomplete bool) (class CIClassification, reason string) {
+	if matchedPath, ok := matchAnnotationModifiedFile(annotations, changedFiles); ok {
+		return CILikelyPRRegression, "failure annotation in modified file " + matchedPath
+	}
 	if r, ok := matchModifiedFile(joined, changedFiles); ok {
 		return CILikelyPRRegression, r
 	}
@@ -364,10 +405,17 @@ func classifyJobFailure(joined string, changedFiles []string) (class CIClassific
 	if r, ok := matchModifiedDir(joined, changedFiles); ok {
 		return CILikelyPRRegression, r
 	}
-	if len(changedFiles) > 0 && looksLikeExternalTestFile(joined) {
+	// Inferring that a file is outside the PR requires a complete file list.
+	if filesIncomplete || len(changedFiles) == 0 {
+		return CIUnknown, ""
+	}
+	if slices.ContainsFunc(annotations, func(a review.Annotation) bool { return strings.TrimSpace(a.Path) != "" }) {
+		return CILikelyExternalFlake, "check annotation appears outside files modified by this PR"
+	}
+	if looksLikeExternalTestFile(joined) {
 		return CILikelyExternalFlake, "failing test/doc appears outside files modified by this PR"
 	}
-	return CIUnknown, "inspect extracted failure lines"
+	return CIUnknown, ""
 }
 
 func matchModifiedFile(joined string, changedFiles []string) (string, bool) {

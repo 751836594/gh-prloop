@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -29,7 +30,7 @@ func TestDoctorHealthyAndJSON(t *testing.T) {
 		CIHeadSHA:       "deadbeef",
 		CIFailingChecks: []string{"test"},
 	})
-	if err := config.SaveState(dir, st); err != nil {
+	if err := config.SaveState(testGitHubDir(t, dir), st); err != nil {
 		t.Fatalf("save state: %v", err)
 	}
 
@@ -75,12 +76,108 @@ func TestDoctorHealthyAndJSON(t *testing.T) {
 
 func TestDoctorGitHubIgnoresInactiveGitLabHost(t *testing.T) {
 	dir := t.TempDir()
-	writeDoctorTestFile(t, filepath.Join(dir, "config.json"), `{"defaultPlatform":"gitlab","gitlabHost":"https://lab.test"}`)
+	writeStateTestFile(t, filepath.Join(dir, "config.json"), `{"defaultPlatform":"gitlab","gitlabHost":"https://lab.test"}`)
 	h := newTestHarness(&fakeService{viewer: "me"}, nil)
 	h.app.configDir = func() (string, error) { return dir, nil }
 	rep := runDoctorJSON(t, h, 0, "--platform", "github")
 	if !rep.Healthy || rep.Viewer != "me" || rep.Platform != "" {
 		t.Fatalf("unrelated GitLab settings affected GitHub: %+v", rep)
+	}
+}
+
+func TestDoctorGitHubChecksOnlyCurrentAccount(t *testing.T) {
+	dir := t.TempDir()
+	account := testGitHubDir(t, dir)
+	other := filepath.Join(filepath.Dir(account), "43")
+	const state, cache, snapshot = `{}`, `{"entries":{}}`, `{"scopes":{}}`
+	writeStateTestFile(t, filepath.Join(account, "state.json"), state)
+	writeStateTestFile(t, filepath.Join(account, "inbox-cache.json"), cache)
+	writeStateTestFile(t, filepath.Join(account, "snapshot.json"), snapshot)
+	writeStateTestFile(t, filepath.Join(account, "watch", "scope", "snapshot.json"), snapshot)
+	writeStateTestFile(t, filepath.Join(dir, "snapshot.json"), `{invalid`)
+	writeStateTestFile(t, filepath.Join(other, "inbox-cache.json"), `{invalid`)
+	writeStateTestFile(t, filepath.Join(other, "watch", "scope", "snapshot.json"), `{invalid`)
+
+	h, _ := githubFollowUp(dir)
+	rep := runDoctorJSON(t, h, 0, "--platform", "github")
+	var names []string
+	for _, check := range rep.Checks {
+		names = append(names, check.Name)
+	}
+	wantNames := []string{"cli", "auth", "github_api", "graphql_rate_limit", "config",
+		"state", "inbox_cache", "snapshot", "watch_snapshots"}
+	if !rep.Healthy || !slices.Equal(names, wantNames) {
+		t.Fatalf("healthy = %t, checks = %v, want healthy with %v", rep.Healthy, names, wantNames)
+	}
+	totalBytes := len(state) + len(cache) + len(snapshot)
+	wantFiles := []doctorCheck{
+		{Name: "state", Status: doctorOK, Summary: fmt.Sprintf("Local state OK: 0 active ack(s) · local files %d B", totalBytes)},
+		{Name: "inbox_cache", Status: doctorOK, Summary: "inbox-cache.json readable"},
+		{Name: "snapshot", Status: doctorOK, Summary: "snapshot.json readable"},
+		{Name: "watch_snapshots", Status: doctorOK, Summary: "Watch snapshots readable (1)"},
+	}
+	if got := rep.Checks[5:]; !slices.Equal(got, wantFiles) {
+		t.Fatalf("local checks = %+v, want %+v", got, wantFiles)
+	}
+}
+
+func TestDoctorGitHubStateErrors(t *testing.T) {
+	const secret = "synthetic-private-state-value"
+	for _, tc := range []struct {
+		name, path, data string
+	}{
+		{"state", "state.json", `{"acks":{"org/app#1":"` + secret + `"}}`},
+		{"inbox_cache", "inbox-cache.json", `{"entries":{"scope":{"fetchedAt":"` + secret + `"}}}`},
+		{"snapshot", "snapshot.json", `{"scopes":{"scope":{"savedAt":"` + secret + `"}}}`},
+		{"watch_snapshots", "watch/scope/snapshot.json", `{"scopes":{"scope":{"savedAt":"` + secret + `"}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			h, _ := githubFollowUp(dir)
+			writeStateTestFile(t, filepath.Join(testGitHubDir(t, dir), tc.path), tc.data)
+			rep := runDoctorJSON(t, h, 1, "--platform", "github")
+			if rep.Healthy || doctorStatusFor(t, rep, tc.name) != doctorError {
+				t.Fatalf("expected a state check failure for %s", tc.path)
+			}
+			if strings.Contains(h.stdout.String()+h.stderr.String(), secret) {
+				t.Fatal("doctor disclosed file contents")
+			}
+		})
+	}
+}
+
+func TestDoctorGitHubRejectsStateSymlinks(t *testing.T) {
+	const targetName = "synthetic-private-link-target"
+	for _, tc := range []struct {
+		name, link, targetFile string
+	}{
+		{"inbox_cache", "inbox-cache.json", ""},
+		{"snapshot", "snapshot.json", ""},
+		{"watch_snapshots", "watch", "scope/snapshot.json"},
+		{"watch_snapshots", "watch/scope", "snapshot.json"},
+		{"watch_snapshots", "watch/scope/snapshot.json", ""},
+	} {
+		t.Run(tc.link, func(t *testing.T) {
+			dir := t.TempDir()
+			h, _ := githubFollowUp(dir)
+			link := filepath.Join(testGitHubDir(t, dir), tc.link)
+			target := filepath.Join(t.TempDir(), targetName)
+			writeStateTestFile(t, filepath.Join(target, tc.targetFile), `{}`)
+			if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, link); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+
+			rep := runDoctorJSON(t, h, 1, "--platform", "github")
+			if rep.Healthy || doctorStatusFor(t, rep, tc.name) != doctorError {
+				t.Fatalf("expected a state check failure for linked %s", tc.link)
+			}
+			if strings.Contains(h.stdout.String()+h.stderr.String(), targetName) {
+				t.Fatal("doctor disclosed the symlink target")
+			}
+		})
 	}
 }
 
@@ -127,7 +224,7 @@ func TestDoctorConfigDetails(t *testing.T) {
 				want.Summary = "Config OK (config.json not present; using defaults)"
 				want.Detail = path + tc.detail
 			} else {
-				writeDoctorTestFile(t, path, tc.raw)
+				writeStateTestFile(t, path, tc.raw)
 			}
 			h := newTestHarness(&fakeService{viewer: "me"}, nil)
 			h.app.configDir = func() (string, error) { return dir, nil }
@@ -148,7 +245,7 @@ func TestDoctorFailuresAndWarnings(t *testing.T) {
 	}
 	st := config.State{}
 	st.SetAckWithMeta("org/app#9", now.Add(-2*time.Hour), "old", now.Add(-time.Hour))
-	if err := config.SaveState(dir, st); err != nil {
+	if err := config.SaveState(testGitHubDir(t, dir), st); err != nil {
 		t.Fatalf("save state: %v", err)
 	}
 
@@ -281,7 +378,7 @@ func TestDoctorGitLabChecksOnlyCurrentAccount(t *testing.T) {
 	account := filepath.Join(instance, "42")
 	seedDoctorAccount(t, account, h.app.now())
 	for _, path := range []string{filepath.Join(dir, "state.json"), filepath.Join(instance, "43", "state.json")} {
-		writeDoctorTestFile(t, path, `{invalid`)
+		writeStateTestFile(t, path, `{invalid`)
 	}
 	statePath := filepath.Join(account, "state.json")
 	before, err := os.ReadFile(statePath)
@@ -351,7 +448,7 @@ func TestDoctorGitLabStateErrors(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			writeDoctorTestFile(t, filepath.Join(instance, "42", tc.path), tc.data)
+			writeStateTestFile(t, filepath.Join(instance, "42", tc.path), tc.data)
 			rep := runDoctorJSON(t, h, 1, "--platform", "gitlab")
 			if rep.Healthy || doctorStatusFor(t, rep, tc.name) != doctorError || strings.Contains(h.stdout.String()+h.stderr.String(), secret) {
 				t.Fatalf("expected a safe failure report for %s", tc.path)
@@ -381,7 +478,7 @@ func TestDoctorGitLabRejectsAccountSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := filepath.Join(instance, "43")
-	writeDoctorTestFile(t, filepath.Join(other, "state.json"), `{}`)
+	writeStateTestFile(t, filepath.Join(other, "state.json"), `{}`)
 	if err := os.Symlink(other, filepath.Join(instance, "42")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
@@ -406,7 +503,7 @@ func TestDoctorInvalidConfigDoesNotProbeAnotherPlatform(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			writeDoctorTestFile(t, filepath.Join(dir, "config.json"), tc.raw)
+			writeStateTestFile(t, filepath.Join(dir, "config.json"), tc.raw)
 			h := newDoctorTestHarness(dir, nil)
 			h.app.gitlabDoctor = func(context.Context, string) (gitlabDoctorReader, error) {
 				t.Fatal("doctor probed GitLab with invalid config")
@@ -454,7 +551,7 @@ func doctorStatusFor(t *testing.T, rep doctorReport, name string) doctorStatus {
 	return ""
 }
 
-func writeDoctorTestFile(t *testing.T, path, data string) {
+func writeStateTestFile(t *testing.T, path, data string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)

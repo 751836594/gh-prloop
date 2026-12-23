@@ -14,10 +14,16 @@ import (
 	"github.com/751836594/gh-prloop/internal/config"
 	"github.com/751836594/gh-prloop/internal/github"
 	"github.com/751836594/gh-prloop/internal/render"
+	"github.com/751836594/gh-prloop/internal/review"
 	"github.com/751836594/gh-prloop/internal/triage"
 )
 
 type fakeService struct {
+	host          string
+	userID        int64
+	identityCalls int
+	identityErr   error
+	statusCalls   []bool
 	viewer        string
 	openPRs       []github.PullRequest
 	reviewPRs     []github.PullRequest
@@ -37,24 +43,44 @@ type fakeService struct {
 	err           error
 }
 
+func (f *fakeService) Host() string {
+	if f.host != "" {
+		return f.host
+	}
+	return "github.com"
+}
+
+func (f *fakeService) account() review.Viewer {
+	id := f.userID
+	if id == 0 {
+		id = 42
+	}
+	return review.Viewer{ID: id, Login: f.viewer}
+}
+
+func (f *fakeService) CurrentUser(context.Context) (id int64, login string, err error) {
+	f.identityCalls++
+	return f.account().ID, f.viewer, f.identityErr
+}
+
 func (f *fakeService) ListOpenPRs(
 	_ context.Context, _ string, _ int, onProgress func(int),
-) (viewerLogin string, prs []github.PullRequest, err error) {
+) (viewer review.Viewer, prs []github.PullRequest, err error) {
 	f.listCalls++
 	if f.err == nil && onProgress != nil {
 		onProgress(len(f.openPRs))
 	}
-	return f.viewer, f.openPRs, f.err
+	return f.account(), f.openPRs, f.err
 }
 
 func (f *fakeService) ListReviewRequestedPRs(
 	_ context.Context, _ string, _ int, onProgress func(int),
-) (viewerLogin string, prs []github.PullRequest, err error) {
+) (viewer review.Viewer, prs []github.PullRequest, err error) {
 	f.reviewCalls++
 	if f.err == nil && onProgress != nil {
 		onProgress(len(f.reviewPRs))
 	}
-	return f.viewer, f.reviewPRs, f.err
+	return f.account(), f.reviewPRs, f.err
 }
 
 func (f *fakeService) GetPullRequest(
@@ -119,6 +145,7 @@ func (f *fakeService) CheckHealth(_ context.Context) (github.APIHealth, error) {
 		return github.APIHealth{}, f.err
 	}
 	h := f.health
+	h.ViewerID = f.account().ID
 	if h.Viewer == "" {
 		h.Viewer = f.viewer
 	}
@@ -1283,14 +1310,14 @@ func TestAppInboxReviewerRole(t *testing.T) {
 	assertContainsAll(t, h.stdout.String(), "当前没有请求你评审的 Open PR。")
 }
 
-func TestAppInboxAutoPrunesStaleAcksAndAlignsDividers(t *testing.T) {
+func TestAppInboxPreservesUnseenAcksAndAlignsDividers(t *testing.T) {
 	t0 := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 	dir := t.TempDir()
 
 	st := config.State{}
 	st.SetAck("org/app#1", t0)
 	st.SetAck("org/old#999", t0)
-	if err := config.SaveState(dir, st); err != nil {
+	if err := config.SaveState(testGitHubDir(t, dir), st); err != nil {
 		t.Fatalf("SaveState: %v", err)
 	}
 
@@ -1311,20 +1338,19 @@ func TestAppInboxAutoPrunesStaleAcksAndAlignsDividers(t *testing.T) {
 	if code := h.app.run(context.Background(), []string{"inbox", "--repo", "org/app", "--no-color"}); code != 0 {
 		t.Fatalf("filtered inbox code=%d", code)
 	}
-	afterFiltered, err := config.LoadState(dir)
+	afterFiltered, err := config.LoadState(testGitHubDir(t, dir))
 	if err != nil || len(afterFiltered.Acks) != 2 {
 		t.Fatalf("filtered inbox should not prune acks: err=%v acks=%+v", err, afterFiltered.Acks)
 	}
 
-	// Full unfiltered author inbox prunes stale merged ack (org/old#999), aligns EN dividers to card width,
-	// and omits redundant "approved and ready to merge" line under APPROVED.
+	// Absence from the full author inbox does not establish that a PR has closed.
 	h.stdout.Reset()
 	if code := h.app.run(context.Background(), []string{"inbox", "--all", "--no-color"}); code != 0 {
 		t.Fatalf("full inbox --all code=%d", code)
 	}
-	afterFull, err := config.LoadState(dir)
-	if err != nil || len(afterFull.Acks) != 1 || afterFull.Acks["org/app#1"].IsZero() {
-		t.Fatalf("expected stale ack pruned leaving only org/app#1: err=%v acks=%+v", err, afterFull.Acks)
+	afterFull, err := config.LoadState(testGitHubDir(t, dir))
+	if err != nil || len(afterFull.Acks) != 2 || afterFull.Acks["org/old#999"].IsZero() {
+		t.Fatalf("full inbox removed an unseen ACK: err=%v acks=%+v", err, afterFull.Acks)
 	}
 	inboxOut := h.stdout.String()
 	if strings.Contains(inboxOut, "approved and ready to merge") {
@@ -1656,12 +1682,17 @@ func TestAppInboxChangesBypassesConfigCacheTTL(t *testing.T) {
 		t.Fatalf("inbox --changes reused config cacheTTL (listCalls=%d, want 2)", svc.listCalls)
 	}
 
-	// Explicit `--cache 60s` still allows cached diffing when requested.
+	// An older cache cannot roll back a newer baseline, even with an explicit TTL.
 	now = t0.Add(20 * time.Second)
 	if code := h.app.run(context.Background(), []string{"inbox", "--changes", "--cache", "60s", "--no-color"}); code != 0 {
 		t.Fatalf("inbox --changes --cache code=%d err=%q", code, h.stderr.String())
 	}
-	if svc.listCalls != 2 {
-		t.Fatalf("explicit --cache 60s should reuse cache (listCalls=%d, want 2)", svc.listCalls)
+	if svc.listCalls != 3 {
+		t.Fatalf("stale cache reused (listCalls=%d, want 3)", svc.listCalls)
+	}
+	now = t0.Add(30 * time.Second)
+	h.followUp(t, "inbox", "--changes", "--cache", "60s", "--no-color")
+	if svc.listCalls != 3 {
+		t.Fatalf("fresh cache missed (listCalls=%d, want 3)", svc.listCalls)
 	}
 }

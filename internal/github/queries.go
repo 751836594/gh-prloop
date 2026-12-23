@@ -3,11 +3,13 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/751836594/gh-prloop/internal/review"
 )
@@ -105,6 +107,7 @@ const prListFields = `
 const openPRsQuery = `
 query($cursor: String, $pageSize: Int!) {
   viewer {
+    databaseId
     login
     pullRequests(states: [OPEN], first: $pageSize, after: $cursor, orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
@@ -116,11 +119,48 @@ query($cursor: String, $pageSize: Int!) {
 
 const repoOpenPRsQuery = `
 query($q: String!, $cursor: String, $pageSize: Int!) {
-  viewer { login }
+  viewer { databaseId login }
   search(query: $q, type: ISSUE, first: $pageSize, after: $cursor) {
     pageInfo { hasNextPage endCursor }
     nodes {
       ... on PullRequest {` + prListFields + `      }
+    }
+  }
+}
+`
+
+// Match the detail query's review window without fetching bodies or discussion.
+const statusQuery = `
+query PullRequestStatus($owner: String!, $repo: String!, $num: Int!) {
+  viewer { login }
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $num) {
+      number state title url isDraft updatedAt mergeable reviewDecision
+      mergedAt closedAt mergedBy { login }
+      author { login }
+      repository { nameWithOwner }
+      reviews(last: 30) {
+        pageInfo { hasPreviousPage }
+        nodes { author { login __typename } state submittedAt }
+      }
+      commits(last: 1) {
+        nodes {
+          commit {
+            oid
+            statusCheckRollup {
+              state
+              contexts(last: 50) {
+                pageInfo { hasPreviousPage }
+                nodes {
+                  __typename
+                  ... on CheckRun { name conclusion status }
+                  ... on StatusContext { context state }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }
@@ -133,6 +173,7 @@ query($owner: String!, $repo: String!, $num: Int!) {
     pullRequest(number: $num) {
       number
       state
+      mergedAt closedAt mergedBy { login }
       title
       body
       url
@@ -146,6 +187,7 @@ query($owner: String!, $repo: String!, $num: Int!) {
       headRepository { nameWithOwner }
       repository { nameWithOwner stargazerCount }
       files(first: 100) {
+        totalCount
         nodes { path additions deletions }
       }
       commits(last: 1) {
@@ -159,6 +201,7 @@ query($owner: String!, $repo: String!, $num: Int!) {
             statusCheckRollup {
               state
               contexts(last: 50) {
+                pageInfo { hasPreviousPage }
                 nodes {
                   __typename
                   ... on CheckRun {
@@ -188,8 +231,10 @@ query($owner: String!, $repo: String!, $num: Int!) {
         }
       }
       recentCommits: commits(last: 5) {
+        pageInfo { hasPreviousPage }
         nodes {
           commit {
+            oid url
             committedDate
             author { user { login } }
             committer { user { login } }
@@ -197,6 +242,7 @@ query($owner: String!, $repo: String!, $num: Int!) {
         }
       }
       comments(last: 30) {
+        pageInfo { hasPreviousPage }
         nodes {
           databaseId
           url
@@ -206,6 +252,7 @@ query($owner: String!, $repo: String!, $num: Int!) {
         }
       }
       reviews(last: 30) {
+        pageInfo { hasPreviousPage }
         nodes {
           databaseId
           url
@@ -216,12 +263,15 @@ query($owner: String!, $repo: String!, $num: Int!) {
         }
       }
       reviewThreads(last: 50) {
+        pageInfo { hasPreviousPage }
         nodes {
+          id
           isResolved
           isOutdated
           path
           line
           comments(last: 10) {
+            pageInfo { hasPreviousPage }
             nodes {
               databaseId
               url
@@ -304,7 +354,12 @@ type gqlCommitActor struct {
 	} `json:"user"`
 }
 
+type historyPage struct {
+	HasPreviousPage bool
+}
+
 type gqlCommit struct {
+	URL               string          `json:"url"`
 	OID               string          `json:"oid"`
 	CommittedDate     time.Time       `json:"committedDate"`
 	MessageHeadline   string          `json:"messageHeadline"`
@@ -313,12 +368,16 @@ type gqlCommit struct {
 	StatusCheckRollup *struct {
 		State    string `json:"state"`
 		Contexts struct {
-			Nodes []gqlCheckNode `json:"nodes"`
+			PageInfo historyPage
+			Nodes    []gqlCheckNode `json:"nodes"`
 		} `json:"contexts"`
 	} `json:"statusCheckRollup"`
 }
 
 type gqlPRNode struct {
+	MergedAt       *time.Time
+	ClosedAt       *time.Time
+	MergedBy       struct{ Login string }
 	Number         int       `json:"number"`
 	State          string    `json:"state"`
 	Title          string    `json:"title"`
@@ -341,7 +400,8 @@ type gqlPRNode struct {
 		StargazerCount int    `json:"stargazerCount"`
 	} `json:"repository"`
 	Files *struct {
-		Nodes []struct {
+		TotalCount int `json:"totalCount"`
+		Nodes      []struct {
 			Path      string `json:"path"`
 			Additions int    `json:"additions"`
 			Deletions int    `json:"deletions"`
@@ -353,24 +413,30 @@ type gqlPRNode struct {
 		} `json:"nodes"`
 	} `json:"commits"`
 	RecentCommits struct {
-		Nodes []struct {
+		PageInfo historyPage
+		Nodes    []struct {
 			Commit gqlCommit `json:"commit"`
 		} `json:"nodes"`
 	} `json:"recentCommits"`
 	Comments struct {
-		Nodes []Comment `json:"nodes"`
+		PageInfo historyPage
+		Nodes    []Comment `json:"nodes"`
 	} `json:"comments"`
 	Reviews struct {
-		Nodes []Review `json:"nodes"`
+		PageInfo historyPage
+		Nodes    []Review `json:"nodes"`
 	} `json:"reviews"`
 	ReviewThreads struct {
-		Nodes []struct {
+		PageInfo historyPage
+		Nodes    []struct {
+			ID         string `json:"id"`
 			IsResolved bool   `json:"isResolved"`
 			IsOutdated bool   `json:"isOutdated"`
 			Path       string `json:"path"`
 			Line       *int   `json:"line"`
 			Comments   struct {
-				Nodes []Comment `json:"nodes"`
+				PageInfo historyPage
+				Nodes    []Comment `json:"nodes"`
 			} `json:"comments"`
 		} `json:"nodes"`
 	} `json:"reviewThreads"`
@@ -378,6 +444,9 @@ type gqlPRNode struct {
 
 func convertPRNode(n gqlPRNode, defaultAuthor string) PullRequest {
 	pr := PullRequest{
+		MergedAt: n.MergedAt, ClosedAt: n.ClosedAt, MergedBy: n.MergedBy.Login,
+		HistoryTruncated: n.Comments.PageInfo.HasPreviousPage || n.Reviews.PageInfo.HasPreviousPage ||
+			n.ReviewThreads.PageInfo.HasPreviousPage || n.RecentCommits.PageInfo.HasPreviousPage,
 		Repo:           n.Repository.NameWithOwner,
 		RepoStars:      n.Repository.StargazerCount,
 		Number:         n.Number,
@@ -403,6 +472,7 @@ func convertPRNode(n gqlPRNode, defaultAuthor string) PullRequest {
 		pr.HeadRepo = n.HeadRepository.NameWithOwner
 	}
 	if n.Files != nil {
+		pr.ChangedFilesTotal = n.Files.TotalCount
 		for _, f := range n.Files.Nodes {
 			pr.ChangedFiles = append(pr.ChangedFiles, f.Path)
 			pr.FileStats = append(pr.FileStats, ChangedFile{
@@ -417,17 +487,21 @@ func convertPRNode(n gqlPRNode, defaultAuthor string) PullRequest {
 	}
 	for _, rc := range n.RecentCommits.Nodes {
 		pr.RecentCommits = append(pr.RecentCommits, CommitInfo{
+			SHA: rc.Commit.OID, URL: rc.Commit.URL,
+			GitAuthor:     extractCommitLogin(rc.Commit.Author, nil),
 			CommittedDate: rc.Commit.CommittedDate,
 			AuthorLogin:   extractCommitLogin(rc.Commit.Author, rc.Commit.Committer),
 		})
 	}
 	for _, th := range n.ReviewThreads.Nodes {
+		pr.HistoryTruncated = pr.HistoryTruncated || th.Comments.PageInfo.HasPreviousPage
 		pr.ReviewThreads = append(pr.ReviewThreads, ReviewThread{
-			IsResolved: th.IsResolved,
-			IsOutdated: th.IsOutdated,
-			Path:       th.Path,
-			Line:       th.Line,
-			Comments:   th.Comments.Nodes,
+			DiscussionID: th.ID,
+			IsResolved:   th.IsResolved,
+			IsOutdated:   th.IsOutdated,
+			Path:         th.Path,
+			Line:         th.Line,
+			Comments:     th.Comments.Nodes,
 		})
 	}
 	return pr
@@ -444,6 +518,7 @@ func applyHeadCommit(pr *PullRequest, c gqlCommit) {
 	if c.StatusCheckRollup.State != "" {
 		pr.CIState = c.StatusCheckRollup.State
 	}
+	pr.ChecksTruncated = c.StatusCheckRollup.Contexts.PageInfo.HasPreviousPage
 	for _, node := range c.StatusCheckRollup.Contexts.Nodes {
 		pr.Checks = append(pr.Checks, convertCheckNode(node))
 	}
@@ -514,10 +589,10 @@ func (c *Client) ListOpenPRs(
 	repoFilter string,
 	limit int,
 	onProgress func(loaded int),
-) (string, []review.Change, error) {
+) (review.Viewer, []review.Change, error) {
 	repos, err := parseRepoFilters(repoFilter)
 	if err != nil {
-		return "", nil, err
+		return review.Viewer{}, nil, err
 	}
 	pageSize := defaultOpenPRsPageSize
 	if limit > 0 && limit < pageSize {
@@ -536,10 +611,10 @@ func (c *Client) ListReviewRequestedPRs(
 	repoFilter string,
 	limit int,
 	onProgress func(loaded int),
-) (string, []review.Change, error) {
+) (review.Viewer, []review.Change, error) {
 	repos, err := parseRepoFilters(repoFilter)
 	if err != nil {
-		return "", nil, err
+		return review.Viewer{}, nil, err
 	}
 	pageSize := defaultOpenPRsPageSize
 	if limit > 0 && limit < pageSize {
@@ -580,11 +655,11 @@ func (c *Client) listAllOpenPRs(
 	ctx context.Context,
 	limit, pageSize int,
 	onProgress func(loaded int),
-) (string, []review.Change, error) {
+) (review.Viewer, []review.Change, error) {
 	var (
-		viewerLogin string
-		prs         []review.Change
-		cursor      *string
+		viewer review.Viewer
+		prs    []review.Change
+		cursor *string
 	)
 	for {
 		vars := map[string]any{"pageSize": pageSize}
@@ -593,7 +668,7 @@ func (c *Client) listAllOpenPRs(
 		}
 		var resp struct {
 			Viewer struct {
-				Login        string `json:"login"`
+				review.Viewer
 				PullRequests struct {
 					PageInfo struct {
 						HasNextPage bool   `json:"hasNextPage"`
@@ -604,14 +679,17 @@ func (c *Client) listAllOpenPRs(
 			} `json:"viewer"`
 		}
 		if err := c.DoGraphQL(ctx, openPRsQuery, vars, &resp); err != nil {
-			return "", nil, err
+			return review.Viewer{}, nil, err
 		}
-		viewerLogin = resp.Viewer.Login
+		if err := checkPRPageViewer(viewer, resp.Viewer.Viewer); err != nil {
+			return review.Viewer{}, nil, err
+		}
+		viewer = resp.Viewer.Viewer
 		for _, node := range resp.Viewer.PullRequests.Nodes {
-			prs = append(prs, convertPRNode(node, viewerLogin))
+			prs = append(prs, convertPRNode(node, viewer.Login))
 			if limit > 0 && len(prs) >= limit {
 				notifyProgress(onProgress, len(prs))
-				return viewerLogin, prs, nil
+				return viewer, prs, nil
 			}
 		}
 		notifyProgress(onProgress, len(prs))
@@ -621,7 +699,7 @@ func (c *Client) listAllOpenPRs(
 		end := resp.Viewer.PullRequests.PageInfo.EndCursor
 		cursor = &end
 	}
-	return viewerLogin, prs, nil
+	return viewer, prs, nil
 }
 
 func (c *Client) listRepoOpenPRs(
@@ -629,7 +707,7 @@ func (c *Client) listRepoOpenPRs(
 	repos []string,
 	limit, pageSize int,
 	onProgress func(loaded int),
-) (string, []review.Change, error) {
+) (review.Viewer, []review.Change, error) {
 	searchQuery := "is:pr is:open author:@me sort:updated-desc repo:" + strings.Join(repos, " repo:")
 	return c.listSearchOpenPRs(ctx, searchQuery, true, limit, pageSize, onProgress)
 }
@@ -640,11 +718,11 @@ func (c *Client) listSearchOpenPRs(
 	defaultViewerAsAuthor bool,
 	limit, pageSize int,
 	onProgress func(loaded int),
-) (string, []review.Change, error) {
+) (review.Viewer, []review.Change, error) {
 	var (
-		viewerLogin string
-		prs         []review.Change
-		cursor      *string
+		viewer review.Viewer
+		prs    []review.Change
+		cursor *string
 	)
 	for {
 		vars := map[string]any{"q": searchQuery, "pageSize": pageSize}
@@ -652,9 +730,7 @@ func (c *Client) listSearchOpenPRs(
 			vars["cursor"] = *cursor
 		}
 		var resp struct {
-			Viewer struct {
-				Login string `json:"login"`
-			} `json:"viewer"`
+			Viewer review.Viewer `json:"viewer"`
 			Search struct {
 				PageInfo struct {
 					HasNextPage bool   `json:"hasNextPage"`
@@ -664,12 +740,15 @@ func (c *Client) listSearchOpenPRs(
 			} `json:"search"`
 		}
 		if err := c.DoGraphQL(ctx, repoOpenPRsQuery, vars, &resp); err != nil {
-			return "", nil, err
+			return review.Viewer{}, nil, err
 		}
-		viewerLogin = resp.Viewer.Login
+		if err := checkPRPageViewer(viewer, resp.Viewer); err != nil {
+			return review.Viewer{}, nil, err
+		}
+		viewer = resp.Viewer
 		fallbackAuthor := ""
 		if defaultViewerAsAuthor {
-			fallbackAuthor = viewerLogin
+			fallbackAuthor = viewer.Login
 		}
 		for _, node := range resp.Search.Nodes {
 			if node.Number == 0 {
@@ -678,7 +757,7 @@ func (c *Client) listSearchOpenPRs(
 			prs = append(prs, convertPRNode(node, fallbackAuthor))
 			if limit > 0 && len(prs) >= limit {
 				notifyProgress(onProgress, len(prs))
-				return viewerLogin, prs, nil
+				return viewer, prs, nil
 			}
 		}
 		notifyProgress(onProgress, len(prs))
@@ -688,7 +767,17 @@ func (c *Client) listSearchOpenPRs(
 		end := resp.Search.PageInfo.EndCursor
 		cursor = &end
 	}
-	return viewerLogin, prs, nil
+	return viewer, prs, nil
+}
+
+func checkPRPageViewer(previous, page review.Viewer) error {
+	if err := validateViewer(page); err != nil {
+		return err
+	}
+	if previous.ID != 0 && previous != page {
+		return errors.New("GitHub viewer changed during pull request pagination")
+	}
+	return nil
 }
 
 func notifyProgress(fn func(loaded int), loaded int) {
@@ -699,6 +788,27 @@ func notifyProgress(fn func(loaded int), loaded int) {
 
 // GetPullRequest fetches rich details for a single PR including changed files and threads.
 func (c *Client) GetPullRequest(ctx context.Context, ref PRRef) (string, review.Change, error) {
+	viewer, pr, err := c.getPullRequest(ctx, ref, singlePRQuery)
+	if err == nil && pr.Author == "" {
+		pr.Author = viewer
+	}
+	// Keep thread IDs out of legacy GitHub JSON.
+	for i := range pr.ReviewThreads {
+		pr.ReviewThreads[i].DiscussionID = ""
+	}
+	return viewer, pr, err
+}
+
+// GetPullRequestStatus leaves unknown authors unattributed, even when the viewer commented.
+func (c *Client) GetPullRequestStatus(ctx context.Context, ref PRRef, timeline bool) (string, review.Change, error) {
+	query := statusQuery
+	if timeline {
+		query = singlePRQuery
+	}
+	return c.getPullRequest(ctx, ref, query)
+}
+
+func (c *Client) getPullRequest(ctx context.Context, ref PRRef, query string) (string, review.Change, error) {
 	vars := map[string]any{
 		"owner": ref.Owner,
 		"repo":  ref.Repo,
@@ -712,13 +822,13 @@ func (c *Client) GetPullRequest(ctx context.Context, ref PRRef) (string, review.
 			PullRequest *gqlPRNode `json:"pullRequest"`
 		} `json:"repository"`
 	}
-	if err := c.DoGraphQL(ctx, singlePRQuery, vars, &resp); err != nil {
+	if err := c.DoGraphQL(ctx, query, vars, &resp); err != nil {
 		return "", PullRequest{}, err
 	}
 	if resp.Repository == nil || resp.Repository.PullRequest == nil {
 		return "", PullRequest{}, fmt.Errorf("pull request %s not found", ref)
 	}
-	return resp.Viewer.Login, convertPRNode(*resp.Repository.PullRequest, resp.Viewer.Login), nil
+	return resp.Viewer.Login, convertPRNode(*resp.Repository.PullRequest, ""), nil
 }
 
 // FindOpenPRByBranch looks up an open pull request for the given repository and head branch.
@@ -796,9 +906,32 @@ func (c *Client) GetUserStats(ctx context.Context) (UserStats, error) {
 	}, nil
 }
 
+const currentUserQuery = `query { viewer { databaseId login } }`
+
+// CurrentUser returns the authenticated GitHub user's numeric ID and login.
+func (c *Client) CurrentUser(ctx context.Context) (id int64, login string, err error) {
+	var resp struct {
+		Viewer review.Viewer `json:"viewer"`
+	}
+	if err := c.DoGraphQL(ctx, currentUserQuery, nil, &resp); err != nil {
+		return 0, "", err
+	}
+	if err := validateViewer(resp.Viewer); err != nil {
+		return 0, "", err
+	}
+	return resp.Viewer.ID, resp.Viewer.Login, nil
+}
+
+func validateViewer(viewer review.Viewer) error {
+	if viewer.ID <= 0 || viewer.Login == "" || strings.ContainsFunc(viewer.Login, unicode.IsSpace) {
+		return errors.New("cannot identify the current GitHub user")
+	}
+	return nil
+}
+
 const doctorHealthQuery = `
 query {
-  viewer { login }
+  viewer { databaseId login }
   rateLimit {
     limit
     remaining
@@ -810,9 +943,7 @@ query {
 // CheckHealth verifies GitHub GraphQL connectivity and retrieves GraphQL and REST rate limits.
 func (c *Client) CheckHealth(ctx context.Context) (APIHealth, error) {
 	var gqlResp struct {
-		Viewer struct {
-			Login string `json:"login"`
-		} `json:"viewer"`
+		Viewer    review.Viewer `json:"viewer"`
 		RateLimit struct {
 			Limit     int       `json:"limit"`
 			Remaining int       `json:"remaining"`
@@ -822,8 +953,12 @@ func (c *Client) CheckHealth(ctx context.Context) (APIHealth, error) {
 	if err := c.DoGraphQL(ctx, doctorHealthQuery, nil, &gqlResp); err != nil {
 		return APIHealth{}, err
 	}
+	if err := validateViewer(gqlResp.Viewer); err != nil {
+		return APIHealth{}, err
+	}
 	health := APIHealth{
-		Viewer: gqlResp.Viewer.Login,
+		Viewer:   gqlResp.Viewer.Login,
+		ViewerID: gqlResp.Viewer.ID,
 		GraphQL: RateLimitBucket{
 			Limit:     gqlResp.RateLimit.Limit,
 			Remaining: gqlResp.RateLimit.Remaining,

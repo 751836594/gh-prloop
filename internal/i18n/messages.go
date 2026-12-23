@@ -19,6 +19,7 @@ func (b Bundle) Usage() string {
 
 子命令:
   inbox       按优先级分拣 GitHub PR 或 GitLab MR，并过滤机器人评论（默认）
+  status      查看单个 PR 或 MR 是否已合并、评审进展和检查结果
   ci          诊断失败的 CI 检查（提取报错日志、聚类根因、可选重跑偶发波动）
   pack        导出面向 Coding Agent（Claude/Codex 等）的高信噪比 Markdown 上下文
   ack         本地确认 PR 或 MR 的非阻塞留言，有新动态或到期时恢复提醒
@@ -35,6 +36,7 @@ func (b Bundle) Usage() string {
   gh prloop inbox --platform gitlab --lang zh      # 查看我发起的 GitLab MR
   gh prloop inbox --role reviewer --lang zh        # 审稿人视图：查看请求我评审的 Open PR
   gh prloop inbox --changes --format md --lang zh  # 导出可直接贴进周报的 Markdown 进展摘要
+  gh prloop status owner/repo#123 --lang zh        # 查看评审和合并状态
   gh prloop ci --failed --summary --lang zh        # 自动扫描所有失败 PR 并按根因聚类汇总
   gh prloop ci --failed --rerun-flakes --dry-run   # 预览可重跑的偶发失败 Actions Job（只读）
   gh prloop pack | pbcopy                          # 打包当前分支 PR 上下文到剪贴板
@@ -55,6 +57,7 @@ Usage:
 
 Commands:
   inbox       Triage GitHub PRs or GitLab MRs with bot noise filtered (default)
+  status      Check one PR or MR for merge status, reviews and CI results
   ci          Diagnose failing CI checks (extract errors, cluster root causes, optional flake re-run)
   pack        Export a token-efficient Markdown prompt bundle for coding agents (Claude/Codex/etc.)
   ack         Acknowledge a PR or MR locally until new human activity or --until expiry
@@ -71,6 +74,7 @@ Examples:
   gh prloop inbox --platform gitlab                # Show GitLab merge requests you opened
   gh prloop inbox --role reviewer                  # Reviewer mode: triage PRs requesting your review
   gh prloop inbox --changes --format md            # Export a Markdown progress report for standups
+  gh prloop status owner/repo#123 --timeline       # Show recent review activity
   gh prloop ci --failed --summary                  # Auto-scan all failing PRs grouped by root cause
   gh prloop ci --failed --rerun-flakes --dry-run   # Preview flaky Actions jobs eligible for re-run
   gh prloop pack | pbcopy                          # Pack current branch's PR
@@ -234,9 +238,9 @@ func (b Bundle) bucketHeading(role triage.Role, bucket triage.Bucket) (title, su
 		case triage.BucketApproved:
 			return "已审批", "随时可合并"
 		case triage.BucketAwaitingReReview:
-			return "等待复审", "已回复或已推送更新"
+			return "等待复审", "等待评审方进一步反馈"
 		default:
-			return "等待评审", "状态干净，静候维护者评审"
+			return "等待评审", ""
 		}
 	}
 	switch bucket {
@@ -251,9 +255,9 @@ func (b Bundle) bucketHeading(role triage.Role, bucket triage.Bucket) (title, su
 	case triage.BucketApproved:
 		return "APPROVED", "ready to merge"
 	case triage.BucketAwaitingReReview:
-		return "AWAITING_RE_REVIEW", "already replied or pushed"
+		return "AWAITING_RE_REVIEW", "waiting for further review"
 	default:
-		return "WAITING_REVIEW", "clean queue"
+		return "WAITING_REVIEW", ""
 	}
 }
 
@@ -269,7 +273,7 @@ func (b Bundle) reviewerBucketHeading(bucket triage.Bucket) (title, subtitle str
 		case triage.BucketApprovedCIFail:
 			return "你已审批但 CI 失败", "已批准但存在失败的检查项"
 		case triage.BucketApproved:
-			return "你已审批", "随时可合并"
+			return "你已审批", ""
 		case triage.BucketAwaitingReReview:
 			return "等待作者回应", "已评审，等待作者修改或回复"
 		default:
@@ -286,7 +290,7 @@ func (b Bundle) reviewerBucketHeading(bucket triage.Bucket) (title, subtitle str
 	case triage.BucketApprovedCIFail:
 		return "APPROVED_CI_FAIL", "approved by you with failing CI"
 	case triage.BucketApproved:
-		return "APPROVED", "approved by you; ready to merge"
+		return "APPROVED", "approved by you"
 	case triage.BucketAwaitingReReview:
 		return "AWAITING_RE_REVIEW", "waiting on " + b.inboxChangeAbbr() + " author"
 	default:
@@ -302,7 +306,7 @@ func (b Bundle) gitLabBucketSubtitle(role triage.Role, bucket triage.Bucket, fal
 		}
 		return "view the failed pipeline in GitLab"
 	case triage.BucketApproved:
-		return b.gitLabApprovalStatus(role)
+		return b.approvalStatus(role)
 	case triage.BucketConflicting:
 		if b.IsZH() {
 			if role == triage.RoleReviewer {
@@ -328,7 +332,7 @@ func (b Bundle) gitLabBucketSubtitle(role triage.Role, bucket triage.Bucket, fal
 	return fallback
 }
 
-func (b Bundle) gitLabApprovalStatus(role triage.Role) string {
+func (b Bundle) approvalStatus(role triage.Role) string {
 	if role == triage.RoleReviewer {
 		if b.IsZH() {
 			return "已记录你的审批"
@@ -789,6 +793,38 @@ func (b Bundle) CIClassBadge(c triage.CIClassification) string {
 	return string(c)
 }
 
+var statusLabels = map[string]struct{ en, zh string }{
+	"review":                 {"Review", "评审"},
+	"individual_request":     {"Changes requested by a reviewer", "有评审人要求修改"},
+	"resolved":               {"Resolved", "已解决"},
+	"outdated":               {"Outdated", "已过时"},
+	"draft":                  {"Draft", "草稿"},
+	"inspect_feedback":       {"Check the latest feedback", "查看最新评审意见"},
+	"inspect_ci":             {"Inspect failing checks", "排查失败的检查"},
+	"resolve_conflicts":      {"Resolve merge conflicts", "处理合并冲突"},
+	"wait_for_review":        {"Waiting for review", "等待评审"},
+	"history_incomplete":     {"Only part of the history is shown", "仅展示部分历史记录"},
+	"checks_incomplete":      {"Only part of the checks are shown", "仅展示部分检查结果"},
+	"merge_time_unavailable": {"Merge time unavailable", "无法获取合并时间"},
+	"close_time_unavailable": {"Close time unavailable", "无法获取关闭时间"},
+	"author_comment":         {"Author comment", "作者留言"},
+	"comment":                {"Comment", "留言"},
+	"thread":                 {"Discussion", "行内讨论"},
+	"commit":                 {"Commit", "提交"},
+}
+
+// StatusLabel localizes action, event and warning codes from status.
+func (b Bundle) StatusLabel(code string) string {
+	label, ok := statusLabels[code]
+	if !ok {
+		return code
+	}
+	if b.IsZH() {
+		return label.zh
+	}
+	return label.en
+}
+
 // ReviewLabel localizes a GitHub review status string while keeping standard meaning clear.
 func (b Bundle) ReviewLabel(status string) string {
 	if !b.IsZH() {
@@ -868,6 +904,32 @@ func (b Bundle) Stats() StatsLabels {
 		TopReposSub:     "last 100 merged " + b.inboxChangeAbbr() + "s",
 		MergedUnit:      "merged",
 	}
+}
+
+const legacyAckCommand = "gh prloop ack --platform github --import-legacy"
+const legacyAckPreviewCommand = legacyAckCommand + " --dry-run"
+
+// LegacyAckHint explains how to preview and import legacy GitHub acknowledgments.
+func (b Bundle) LegacyAckHint() string {
+	if b.IsZH() {
+		return "在配置根目录中发现旧版 state.json。运行 `" + legacyAckPreviewCommand + "` 预览。请先确认旧记录都属于预览中的 GitHub 账号，再用 --confirm-account 导入。"
+	}
+	return "Found legacy state.json in the configuration root. Run `" + legacyAckPreviewCommand + "` to preview the import. Confirm all records belong to the previewed GitHub account before using --confirm-account."
+}
+
+// LegacyAckImport identifies the target account without revealing any ACK contents.
+func (b Bundle) LegacyAckImport(host, login string, id int64, imported, skipped int, dryRun bool) string {
+	if !dryRun {
+		if b.IsZH() {
+			return fmt.Sprintf("%s @%s（ID %d）已导入 %d 条旧 GitHub ACK，跳过 %d 条。", host, login, id, imported, skipped)
+		}
+		return fmt.Sprintf("Imported %d legacy GitHub ACKs to %s @%s (ID %d). Skipped %d.", imported, host, login, id, skipped)
+	}
+	cmd := fmt.Sprintf("%s --confirm-account %s/%d", legacyAckCommand, host, id)
+	if b.IsZH() {
+		return fmt.Sprintf("%s @%s（ID %d）预计导入 %d 条旧 GitHub ACK，跳过 %d 条。确认旧记录都属于该账号后再运行\n%s", host, login, id, imported, skipped, cmd)
+	}
+	return fmt.Sprintf("Would import %d legacy GitHub ACKs to %s @%s (ID %d). Skipped %d. Run only if all records belong to this account.\n%s", imported, host, login, id, skipped, cmd)
 }
 
 // AckEmpty returns the message when no PRs or MRs are locally acknowledged.
@@ -1511,12 +1573,12 @@ func (b Bundle) AckFlakesNoFailing() string {
 	return "No unacknowledged failing " + b.inboxChangeAbbr() + "s found."
 }
 
-// AckFlakesNoneEligible reports when failing PRs exist, but none are pure external/flake failures.
-func (b Bundle) AckFlakesNoneEligible(skipped int) string {
+// AckFlakesNoneEligible reports when no failing changes are eligible for batch snooze.
+func (b Bundle) AckFlakesNoneEligible() string {
 	if b.IsZH() {
-		return fmt.Sprintf("未发现纯偶发波动 %s（已跳过 %d 个疑似回归、未知或抓取失败的 %s）。", b.inboxChangeAbbr(), skipped, b.inboxChangeAbbr())
+		return "没有符合批量静默条件的 " + b.inboxChangeAbbr() + "。"
 	}
-	return fmt.Sprintf("No pure-flake %ss found (%d regression/unknown/error %s(s) skipped).", b.inboxChangeAbbr(), skipped, b.inboxChangeAbbr())
+	return "No " + b.inboxChangeAbbr() + "s eligible for batch snooze."
 }
 
 // AckFlakesDryRunTip guides the user to apply the previewed batch CI snooze.
@@ -1530,9 +1592,9 @@ func (b Bundle) AckFlakesDryRunTip(count int) string {
 // AckFlakesSkippedHeader labels the skipped section of `ack --ci --all-flakes`.
 func (b Bundle) AckFlakesSkippedHeader(count int) string {
 	if b.IsZH() {
-		return fmt.Sprintf("已跳过 %d 个非纯偶发 %s（需人工排查）", count, b.inboxChangeAbbr())
+		return fmt.Sprintf("跳过的 %s（%d）", b.inboxChangeAbbr(), count)
 	}
-	return fmt.Sprintf("Skipped %d non-flake %s(s) (manual review needed)", count, b.inboxChangeAbbr())
+	return fmt.Sprintf("Skipped %ss (%d)", b.inboxChangeAbbr(), count)
 }
 
 // AckFlakesSkipReason explains why a failing PR was skipped by `--all-flakes`.
@@ -1547,6 +1609,8 @@ func (b Bundle) AckFlakesSkipReason(kind string) string {
 			return "缺少 head 提交 SHA"
 		case "no_checks":
 			return "未解析出具体失败检查项"
+		case "checks_incomplete":
+			return "GitHub 仅返回了此提交的部分检查项"
 		default:
 			return "诊断拉取失败"
 		}
@@ -1560,6 +1624,8 @@ func (b Bundle) AckFlakesSkipReason(kind string) string {
 		return "missing head commit SHA"
 	case "no_checks":
 		return "no concrete failing checks identified"
+	case "checks_incomplete":
+		return "GitHub returned only part of the checks for this commit"
 	default:
 		return "diagnosis fetch failed"
 	}

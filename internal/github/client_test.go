@@ -9,6 +9,26 @@ import (
 	"testing"
 )
 
+func TestClientHost(t *testing.T) {
+	if got := NewClient("tok").Host(); got != "github.com" {
+		t.Fatalf("default Host() = %q, want github.com", got)
+	}
+	for _, tc := range []struct{ endpoint, want string }{
+		{"https://API.GITHUB.COM:443/graphql", "github.com"},
+		{"https://api.github.com:8443/graphql", "api.github.com:8443"},
+		{"http://127.0.0.1:40111/graphql", "127.0.0.1:40111"},
+		{"http://127.0.0.1:40112/graphql", "127.0.0.1:40112"},
+		{"http://[::1]:40111/graphql", "[::1]:40111"},
+		{"http://localhost:80/graphql", "localhost"},
+		{"https://[::1/graphql", ""},
+	} {
+		client := NewClientWithEndpoints("tok", tc.endpoint, defaultRESTBase, nil)
+		if got := client.Host(); got != tc.want {
+			t.Errorf("Host() for %q = %q, want %q", tc.endpoint, got, tc.want)
+		}
+	}
+}
+
 func TestClientGraphQL(t *testing.T) {
 	t.Run("decodes valid response and sends bearer token", func(t *testing.T) {
 		var gotAuth string

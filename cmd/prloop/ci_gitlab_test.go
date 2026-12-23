@@ -167,6 +167,33 @@ func TestGitLabCIAckVerificationFailure(t *testing.T) {
 	}
 	assertContainsAll(t, h.stderr.String(), "cannot verify CI acknowledgment", "g/team/api!2")
 	assertContainsAll(t, h.stdout.String(), "CI_FAILED")
+	res := h.checkCompactWarning(t, "ci_ack_unverified", "cannot verify CI acknowledgment")
+	if len(res.Items) != 1 || res.Items[0].NextAction != "inspect_ci" || res.Items[0].CIAckedLocally {
+		t.Fatalf("unverified CI failure should still be visible: %+v", res.Items)
+	}
+}
+
+func TestGitLabCompactFeedbackWithCIAck(t *testing.T) {
+	h, svc := gitLabCIFixture(t)
+	svc.openPRs[0].Comments = []review.Comment{{
+		Author: &review.Author{Login: "dev"}, CreatedAt: h.app.now().Add(-time.Minute), Body: "Please clarify",
+	}}
+	h.followUp(t, "ack", "--ci", "g/team/api!2")
+	got := h.compactInbox(t).Items[0]
+	if got.Bucket != triage.BucketActionRequired || got.NextAction != "inspect_feedback" ||
+		!got.CIAckedLocally || got.AckedLocally || got.LatestFeedback == nil || got.LatestFeedback.Excerpt != "Please clarify" {
+		t.Fatalf("CI acknowledgment must leave feedback actionable: %+v", got)
+	}
+	if svc.pipelineCalls != 2 || svc.jobCalls != 2 || svc.traceCalls != 0 {
+		t.Fatalf("unexpected requests: pipelines=%d jobs=%d traces=%d", svc.pipelineCalls, svc.jobCalls, svc.traceCalls)
+	}
+	if raw := h.followUp(t, "inbox", "--json"); strings.Contains(raw, "ciAckedLocally") {
+		t.Fatal("changed the legacy CI acknowledgment flag for ACTION_REQUIRED")
+	}
+	svc.jobs[0].JobID++
+	if retried := h.compactInbox(t).Items[0]; retried.CIAckedLocally || retried.NextAction != "inspect_ci" {
+		t.Fatalf("new failure inherited the snooze: %+v", retried)
+	}
 }
 
 func TestGitLabCIAckInboxAndWatch(t *testing.T) {

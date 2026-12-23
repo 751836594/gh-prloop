@@ -15,6 +15,9 @@ func (b Bundle) FormatTriageReason(item triage.TriagedPR) string {
 
 // FormatTriageReasonForRole renders a human-friendly reason for author or reviewer mode.
 func (b Bundle) FormatTriageReasonForRole(role triage.Role, item triage.TriagedPR) string {
+	if state := item.PR.TerminalState(); state != "" {
+		return b.PRStateLabel(state)
+	}
 	if !b.IsZH() {
 		if b.GitLab {
 			return item.Reason
@@ -27,9 +30,9 @@ func (b Bundle) FormatTriageReasonForRole(role triage.Role, item triage.TriagedP
 		case triage.BucketCIFailed:
 			return failedPipeline
 		case triage.BucketApprovedCIFail:
-			return b.gitLabApprovalStatus(role) + "，但" + failedPipeline
+			return b.approvalStatus(role) + "，但" + failedPipeline
 		case triage.BucketApproved:
-			return b.gitLabApprovalReason(role, item)
+			return b.formatZHApprovalReason(role, item)
 		}
 	}
 	if role == triage.RoleReviewer {
@@ -38,14 +41,14 @@ func (b Bundle) FormatTriageReasonForRole(role triage.Role, item triage.TriagedP
 	return b.formatZHAuthorReason(item)
 }
 
-func (b Bundle) gitLabApprovalReason(role triage.Role, item triage.TriagedPR) string {
-	status := b.gitLabApprovalStatus(role)
+func (b Bundle) formatZHApprovalReason(role triage.Role, item triage.TriagedPR) string {
+	status := b.approvalStatus(role)
 	switch {
-	case item.PR.ReviewDecision == "CHANGES_REQUESTED":
+	case item.HasChangeRequest():
 		return status + "，仍有人要求修改"
 	case item.PR.ReviewDecision == "REVIEW_REQUIRED":
 		return status + "，等待其他审批"
-	case item.PR.CIState == "PENDING":
+	case b.GitLab && item.PR.CIState == "PENDING":
 		return status + "，等待流水线完成"
 	default:
 		return status
@@ -77,6 +80,9 @@ func (b Bundle) formatZHAuthorReason(item triage.TriagedPR) string {
 		}
 		return formatZHAwaitingReason(item)
 	default:
+		if item.HasChangeRequest() {
+			return "有人要求修改，请查看评审详情"
+		}
 		if b.GitLab {
 			return "等待评审"
 		}
@@ -137,7 +143,7 @@ func (b Bundle) formatZHReviewerReason(item triage.TriagedPR) string {
 		if item.CIAckedLocally {
 			return "你已审批，已知 CI 波动已本地静默"
 		}
-		return "你已审批，随时可合并"
+		return b.formatZHApprovalReason(triage.RoleReviewer, item)
 	case triage.BucketAwaitingReReview:
 		if item.CIAckedLocally {
 			return fmt.Sprintf("已知 CI 波动已本地静默，等待 @%s 新动态", author)
@@ -188,12 +194,15 @@ func formatZHAwaitingReason(item triage.TriagedPR) string {
 		return fmt.Sprintf("已在 @%s 之后本地确认，等待新动态", item.LastHumanBy)
 	}
 	if item.PR.ReviewDecision == "CHANGES_REQUESTED" {
-		return fmt.Sprintf("已回应 @%s 的修改要求，等待复审", item.LastHumanBy)
+		return "修改要求仍有效，等待复审"
 	}
-	if item.LastHumanBy != "" {
+	if !item.ChangesRequestedAt.IsZero() {
+		return "评审人提出过修改要求，等待复审"
+	}
+	if item.ActedAfterFeedback() {
 		return fmt.Sprintf("已在 @%s 之后回复或推送，等待维护者", item.LastHumanBy)
 	}
-	return "已更新，等待复审"
+	return "等待进一步评审"
 }
 
 func formatZHCheckList(checks []string) string {

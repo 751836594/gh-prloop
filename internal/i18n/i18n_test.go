@@ -214,7 +214,7 @@ func TestSubcommandHelpSpecs(t *testing.T) {
 	wantByCommand := map[string][]string{
 		"inbox": {"--platform <github|gitlab|auto>", "gh prloop --platform gitlab", "inbox --platform gitlab --role reviewer", "inbox --platform github --changes", "inbox --platform gitlab --changes", "--no-acks"},
 		"pack":  {"--platform <github|gitlab|auto>", "pack --platform gitlab", "pack --role reviewer 'group/subgroup/project!123'"},
-		"ack":   {"--platform <github|gitlab|auto>", "ack --platform gitlab 'group/subgroup/project!123'", "--ci", "--all-flakes"},
+		"ack":   {"--platform <github|gitlab|auto>", "ack --platform gitlab 'group/subgroup/project!123'", "--ci", "--all-flakes", "\n  --import-legacy ", "\n  --confirm-account <host/userId>", "ack --platform github --import-legacy --dry-run"},
 		"watch": {"--platform <github|gitlab|auto>", "watch --platform gitlab --repo group/subgroup/project"},
 	}
 	for _, b := range []Bundle{For(LangEN), For(LangZH)} {
@@ -236,16 +236,71 @@ func TestSubcommandHelpSpecs(t *testing.T) {
 			t.Error("expected SubcommandHelp(nonexistent) to return false")
 		}
 		cacheOptIn, githubOnly := "GitLab caching requires an explicit --cache value", "GitHub only"
+		matchFlag, jsonOnly := "--match <text>", "Requires --json or --format json"
 		if b.IsZH() {
 			cacheOptIn, githubOnly = "GitLab 须显式传入 --cache 和时长", "仅 GitHub"
+			matchFlag, jsonOnly = "--match <文本>", "需使用 --json 或 --format json"
 		}
 		inbox, _ := b.SubcommandHelp("inbox")
-		if !strings.Contains(inbox, cacheOptIn) {
-			t.Errorf("%s inbox help missing %q", b.Lang, cacheOptIn)
+		for _, want := range []string{cacheOptIn, "\n  --compact ", "\n  " + matchFlag + " ", jsonOnly} {
+			if !strings.Contains(inbox, want) {
+				t.Errorf("%s inbox help missing %q", b.Lang, want)
+			}
 		}
 		ack, _ := b.SubcommandHelp("ack")
 		if strings.Contains(ack, githubOnly) || !strings.Contains(ack, "ack --platform gitlab --ci --all-flakes") {
 			t.Errorf("%s ack help must describe GitLab CI snoozing", b.Lang)
+		}
+		for _, flag := range []string{"--dry-run", "--json"} {
+			_, desc, _ := strings.Cut(ack, "\n  "+flag+" ")
+			line, _, _ := strings.Cut(desc, "\n")
+			if !strings.Contains(line, "--all-flakes") || !strings.Contains(line, "--import-legacy") {
+				t.Errorf("%s ack %s help = %q, want --all-flakes and --import-legacy", b.Lang, flag, line)
+			}
+		}
+	}
+}
+
+func TestLegacyAckHint(t *testing.T) {
+	for _, tc := range []struct {
+		lang    Lang
+		confirm string
+	}{
+		{LangEN, "Confirm all records belong to the previewed GitHub account before using --confirm-account"},
+		{LangZH, "请先确认旧记录都属于预览中的 GitHub 账号，再用 --confirm-account"},
+	} {
+		hint := For(tc.lang).LegacyAckHint()
+		for _, want := range []string{"state.json", "gh prloop ack --platform github --import-legacy --dry-run", tc.confirm} {
+			if !strings.Contains(hint, want) {
+				t.Errorf("%s legacy ack hint = %q, missing %q", tc.lang, hint, want)
+			}
+		}
+	}
+}
+
+func TestCompactPackCIHelp(t *testing.T) {
+	for _, b := range []Bundle{For(LangEN), For(LangZH)} {
+		requiresJSON := "Requires --json"
+		if b.IsZH() {
+			requiresJSON = "需使用 --json"
+		}
+		for _, tc := range []struct {
+			command      string
+			incompatible string
+			example      string
+		}{
+			{"pack", "--anchors=true", "pack owner/repo#123 --json --compact"},
+			{"ci", "--rerun-flakes", "ci --failed --summary --json --compact"},
+		} {
+			help, _ := b.SubcommandHelp(tc.command)
+			_, compactHelp, _ := strings.Cut(help, "\n  --compact ")
+			line, _, _ := strings.Cut(compactHelp, "\n")
+			if !strings.Contains(line, requiresJSON) || !strings.Contains(line, tc.incompatible) {
+				t.Errorf("%s %s --compact help = %q, want JSON requirement and %s incompatibility", b.Lang, tc.command, line, tc.incompatible)
+			}
+			if !strings.Contains(help, tc.example) {
+				t.Errorf("%s %s help missing %q", b.Lang, tc.command, tc.example)
+			}
 		}
 	}
 }
@@ -378,9 +433,34 @@ func TestGitLabInboxBucketCopy(t *testing.T) {
 	}
 }
 
+func TestAwaitingReasonRequiresAuthorActivity(t *testing.T) {
+	zh := For(LangZH)
+	at := time.Unix(60, 0)
+	waiting := triage.TriagedPR{Bucket: triage.BucketAwaitingReReview, LastHumanBy: "dev", LastHumanAt: &at}
+	if got := zh.FormatTriageReason(waiting); got != "等待进一步评审" {
+		t.Errorf("no reply recorded, got %q", got)
+	}
+	waiting.LastSelfActionAt = at.Add(time.Minute)
+	if got := zh.FormatTriageReason(waiting); got != "已在 @dev 之后回复或推送，等待维护者" {
+		t.Errorf("author followed up, got %q", got)
+	}
+}
+
 func TestLocalizedReasons(t *testing.T) {
 	zh := For(LangZH)
 	en := For(LangEN)
+
+	closed := triage.TriagedPR{PR: github.PullRequest{State: "CLOSED"}, Bucket: triage.BucketCIFailed, FailingChecks: []string{"test"}}
+	if got := en.FormatTriageReason(closed); got != "CLOSED" {
+		t.Errorf("closed PR reason = %q", got)
+	}
+	if got := zh.FormatTriageReasonForRole(triage.RoleReviewer, closed); got != "已关闭 (CLOSED)" {
+		t.Errorf("closed PR reviewer reason = %q", got)
+	}
+	pending := triage.TriagedPR{PR: github.PullRequest{ReviewDecision: "CHANGES_REQUESTED"}, Bucket: triage.BucketAwaitingReReview}
+	if got := zh.FormatTriageReason(pending); got != "修改要求仍有效，等待复审" {
+		t.Errorf("pending request reason = %q", got)
+	}
 
 	cases := []triage.TriagedPR{
 		{

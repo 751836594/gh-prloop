@@ -44,8 +44,9 @@ func activeAckInfoMap(st config.State, now time.Time) map[string]triage.AckInfo 
 
 type ackOptions struct {
 	platform, langFlag, note, repoFilter   string
+	confirmAccount                         string
 	undo, list, clearAll, ackCI, allFlakes bool
-	dryRun, jsonOut, noColor               bool
+	dryRun, jsonOut, noColor, importLegacy bool
 	limit                                  int
 	now, until                             time.Time
 	args                                   []string
@@ -60,16 +61,22 @@ func (a *app) parseAckOptions(args []string) (o ackOptions, handled bool, code i
 	fs.BoolVar(&o.clearAll, "clear", false, "Clear local acknowledgments")
 	fs.BoolVar(&o.ackCI, "ci", false, "Snooze failing checks on this head commit")
 	fs.BoolVar(&o.allFlakes, "all-flakes", false, "Batch-snooze likely CI flakes (requires --ci)")
-	fs.BoolVar(&o.dryRun, "dry-run", false, "Preview --all-flakes without writing state.json")
+	fs.BoolVar(&o.importLegacy, "import-legacy", false, "Copy legacy GitHub acknowledgments to the current account")
+	fs.StringVar(&o.confirmAccount, "confirm-account", "", "Confirm the host/userId shown by --import-legacy --dry-run")
+	fs.BoolVar(&o.dryRun, "dry-run", false, "Preview --all-flakes or --import-legacy without writing state.json")
 	fs.StringVar(&o.repoFilter, "repo", "", "Filter repositories when --all-flakes is set")
 	fs.IntVar(&o.limit, "limit", 0, "Max open PRs or MRs to scan with --all-flakes (0 = all)")
 	fs.StringVar(&o.note, "note", "", "Optional local note explaining the acknowledgment")
 	until := fs.String("until", "", "Automatically resurface after a duration or date")
 	fs.StringVar(&o.langFlag, "lang", "", "Output language (en, zh, auto)")
-	fs.BoolVar(&o.jsonOut, "json", false, "Output JSON with --list or --all-flakes")
+	fs.BoolVar(&o.jsonOut, "json", false, "Output JSON with --list, --all-flakes, or --import-legacy")
 	fs.BoolVar(&o.noColor, "no-color", false, "Disable ANSI color output")
 	if h, c := a.parseSubcommandFlags(fs, "ack", args, true); h {
 		return o, true, c
+	}
+	if flagProvided(fs, "confirm-account") && (!o.importLegacy || o.dryRun) {
+		a.errln("error: --confirm-account requires --import-legacy without --dry-run")
+		return o, true, 2
 	}
 	if flagProvided(fs, "platform") && strings.TrimSpace(o.platform) == "" {
 		a.errln("error: invalid --platform (expected github, gitlab, or auto)")
@@ -90,6 +97,9 @@ func (a *app) parseAckOptions(args []string) (o ackOptions, handled bool, code i
 }
 
 func (c ackOptions) validate(until string) error {
+	if c.importLegacy {
+		return c.validateLegacyImport(until)
+	}
 	modes := 0
 	for _, on := range []bool{c.undo, c.list, c.clearAll} {
 		if on {
@@ -103,7 +113,7 @@ func (c ackOptions) validate(until string) error {
 		return errors.New("--all-flakes, --note, and --until cannot be combined with --undo, --list, or --clear")
 	}
 	if c.jsonOut && !c.list && !c.allFlakes {
-		return errors.New("--json can only be used with --list or --all-flakes")
+		return errors.New("--json can only be used with --list, --all-flakes, or --import-legacy")
 	}
 	if (c.list || c.clearAll) && len(c.args) > 0 {
 		return errors.New("--list and --clear do not accept references")
@@ -118,14 +128,17 @@ func (c ackOptions) validateFlakeOptions() error {
 	if c.allFlakes && len(c.args) > 0 {
 		return errors.New("--all-flakes cannot be combined with explicit PR or MR references")
 	}
-	if (c.dryRun || strings.TrimSpace(c.repoFilter) != "" || c.limit > 0) && !c.allFlakes {
-		return errors.New("--dry-run, --repo, and --limit require --all-flakes")
+	if c.dryRun && !c.allFlakes {
+		return errors.New("--dry-run requires --all-flakes or --import-legacy")
+	}
+	if (strings.TrimSpace(c.repoFilter) != "" || c.limit > 0) && !c.allFlakes {
+		return errors.New("--repo and --limit require --all-flakes")
 	}
 	return nil
 }
 
 func (o ackOptions) usesCurrentBranch() bool {
-	return len(o.args) == 0 && !o.list && !o.clearAll && !o.allFlakes
+	return len(o.args) == 0 && !o.list && !o.clearAll && !o.allFlakes && !o.importLegacy
 }
 
 func (o ackOptions) managesAcks() bool {
@@ -159,8 +172,8 @@ func (a *app) runAck(ctx context.Context, args []string) int {
 			return code
 		}
 	}
-	if platform == platformGitHub && o.ackCI && o.managesAcks() {
-		a.errln("error: --ci with --undo, --list, or --clear requires GitLab")
+	if o.importLegacy && platform != platformGitHub {
+		a.errln("error: --import-legacy requires GitHub")
 		return 2
 	}
 	tr, code := a.resolveLang(o.langFlag, cfg)
@@ -180,23 +193,35 @@ func (a *app) runAck(ctx context.Context, args []string) int {
 	return a.runGitHubAck(ctx, dir, cfg, o, st, tr)
 }
 
-func (a *app) runGitHubAck(ctx context.Context, dir string, cfg config.Config, o ackOptions, st render.Style, tr i18n.Bundle) int {
-	if o.allFlakes {
-		return a.runAckAllFlakes(ctx, dir, cfg, o, st, tr)
+func (a *app) runGitHubAck(ctx context.Context, root string, cfg config.Config, o ackOptions, st render.Style, tr i18n.Bundle) int {
+	if o.ackCI && o.managesAcks() {
+		a.errln("error: --ci with --undo, --list, or --clear requires GitLab")
+		return 2
 	}
-	if o.list || o.clearAll {
-		return a.runLocalAck(dir, o, nil, st, tr)
-	}
-	refs, code := a.resolveAckRefs(ctx, o.args)
+	svc, refs, code := a.resolveGitHubRefs(ctx, o.args, o.usesCurrentBranch())
 	if code != 0 {
 		return code
 	}
+	if o.allFlakes {
+		return a.runAckAllFlakes(ctx, svc, root, cfg, o, st, tr)
+	}
+	id, login, err := svc.CurrentUser(ctx)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 1
+	}
+	dir, err := githubAccountDir(root, svc.Host(), id)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return 1
+	}
+	if o.importLegacy {
+		return a.importLegacyAcks(root, dir, svc.Host(), id, login, o, tr)
+	}
+	if legacyAcksPending(root, dir) {
+		a.errln(tr.LegacyAckHint())
+	}
 	if o.ackCI {
-		svc, err := a.service(ctx)
-		if err != nil {
-			a.errf("error: %v\n", err)
-			return 1
-		}
 		snaps := fetchCIAckSnapshots(ctx, svc, refs)
 		return a.saveCIAckSnapshots(dir, snaps, o, st, tr)
 	}
@@ -208,20 +233,20 @@ func (a *app) runGitHubAck(ctx context.Context, dir string, cfg config.Config, o
 }
 
 func (a *app) runLocalAck(dir string, o ackOptions, refs []string, style render.Style, tr i18n.Bundle) int {
-	st, err := config.LoadState(dir)
-	if err != nil {
-		a.errf("error loading state: %v\n", err)
-		return 1
-	}
 	switch {
 	case o.list:
+		st, err := config.LoadState(dir)
+		if err != nil {
+			a.errf("error loading state: %v\n", err)
+			return 1
+		}
 		return a.runAckList(st, o.jsonOut, style, tr)
 	case o.clearAll:
-		return a.runAckClear(dir, st, style, tr)
+		return a.runAckClear(dir, style, tr)
 	case o.undo:
-		return a.applyAckUndo(dir, st, refs, style, tr)
+		return a.applyAckUndo(dir, refs, style, tr)
 	default:
-		return a.applyAckSet(dir, st, refs, o.note, o.now, o.until, style, tr)
+		return a.applyAckSet(dir, refs, o, style, tr)
 	}
 }
 
@@ -300,10 +325,14 @@ func formatAckListMeta(style render.Style, tr i18n.Bundle, tsLabel string, acked
 	return strings.Join(parts, style.Dim("  ·  "))
 }
 
-func (a *app) runAckClear(dir string, st config.State, style render.Style, tr i18n.Bundle) int {
-	count := len(st.Acks)
-	st.ClearAcks()
-	if err := config.SaveState(dir, st); err != nil {
+func (a *app) runAckClear(dir string, style render.Style, tr i18n.Bundle) int {
+	var count int
+	err := config.UpdateState(dir, func(st *config.State) bool {
+		count = len(st.Acks)
+		st.ClearAcks()
+		return true
+	})
+	if err != nil {
 		a.errf("error saving state: %v\n", err)
 		return 1
 	}
@@ -311,21 +340,21 @@ func (a *app) runAckClear(dir string, st config.State, style render.Style, tr i1
 	return 0
 }
 
-func (a *app) applyAckUndo(dir string, st config.State, refs []string, style render.Style, tr i18n.Bundle) int {
+func (a *app) applyAckUndo(dir string, refs []string, style render.Style, tr i18n.Bundle) int {
 	var removed, missing []string
-	for _, ref := range refs {
-		key := strings.ToLower(ref)
-		if st.DeleteAck(key) {
-			removed = append(removed, ref)
-		} else {
-			missing = append(missing, ref)
+	err := config.UpdateState(dir, func(st *config.State) bool {
+		for _, ref := range refs {
+			if st.DeleteAck(ref) {
+				removed = append(removed, ref)
+			} else {
+				missing = append(missing, ref)
+			}
 		}
-	}
-	if len(removed) > 0 {
-		if err := config.SaveState(dir, st); err != nil {
-			a.errf("error saving state: %v\n", err)
-			return 1
-		}
+		return len(removed) > 0
+	})
+	if err != nil {
+		a.errf("error saving state: %v\n", err)
+		return 1
 	}
 	for _, ref := range removed {
 		a.outln(style.Green("✓ " + tr.AckRemoved(ref)))
@@ -336,22 +365,24 @@ func (a *app) applyAckUndo(dir string, st config.State, refs []string, style ren
 	return 0
 }
 
-func (a *app) applyAckSet(dir string, st config.State, refs []string, note string, now, until time.Time, style render.Style, tr i18n.Bundle) int {
-	for _, ref := range refs {
-		key := strings.ToLower(ref)
-		st.SetAckWithMeta(key, now, note, until)
-	}
-	if err := config.SaveState(dir, st); err != nil {
+func (a *app) applyAckSet(dir string, refs []string, o ackOptions, style render.Style, tr i18n.Bundle) int {
+	err := config.UpdateState(dir, func(st *config.State) bool {
+		for _, ref := range refs {
+			st.SetAckWithMeta(ref, o.now, o.note, o.until)
+		}
+		return true
+	})
+	if err != nil {
 		a.errf("error saving state: %v\n", err)
 		return 1
 	}
-	ts := now.Format("2006-01-02 15:04 UTC")
+	ts := o.now.Format("2006-01-02 15:04 UTC")
 	untilStr := ""
-	if !until.IsZero() {
-		untilStr = until.UTC().Format("2006-01-02 15:04 UTC")
+	if !o.until.IsZero() {
+		untilStr = o.until.UTC().Format("2006-01-02 15:04 UTC")
 	}
 	for _, ref := range refs {
-		a.outln(style.Green("✓ " + tr.AckSavedWithMeta(ref, ts, untilStr, note)))
+		a.outln(style.Green("✓ " + tr.AckSavedWithMeta(ref, ts, untilStr, o.note)))
 	}
 	return 0
 }
@@ -416,21 +447,4 @@ func fetchCIAckSnapshots(ctx context.Context, svc githubService, refs []github.P
 		}
 	})
 	return out
-}
-
-func (a *app) resolveAckRefs(ctx context.Context, args []string) (refs []github.PRRef, exitCode int) {
-	if len(args) == 0 {
-		svc, err := a.service(ctx)
-		if err != nil {
-			a.errf("error: %v\n", err)
-			return nil, 1
-		}
-		ref, err := a.currentPR(ctx, svc)
-		if err != nil {
-			a.errf("error: %v\n", err)
-			return nil, 1
-		}
-		return []github.PRRef{ref}, 0
-	}
-	return a.parseUniquePRRefs(args)
 }

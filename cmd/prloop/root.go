@@ -38,16 +38,16 @@ func buildVersion() string {
 
 // inboxReader is shared by the GitHub and GitLab inboxes.
 type inboxReader interface {
-	ListOpenPRs(ctx context.Context, repoFilter string, limit int, onProgress func(loaded int)) (string, []review.Change, error)
-	ListReviewRequestedPRs(ctx context.Context, repoFilter string, limit int, onProgress func(loaded int)) (string, []review.Change, error)
+	ListOpenPRs(ctx context.Context, repoFilter string, limit int, onProgress func(loaded int)) (review.Viewer, []review.Change, error)
+	ListReviewRequestedPRs(ctx context.Context, repoFilter string, limit int, onProgress func(loaded int)) (review.Viewer, []review.Change, error)
 }
 
-type gitlabUserReader interface {
+type userReader interface {
 	CurrentUser(context.Context) (int64, string, error)
 }
 
 type gitlabDoctorReader interface {
-	gitlabUserReader
+	userReader
 	AuthSource() string
 	CheckHealth(context.Context) error
 }
@@ -62,7 +62,7 @@ type gitlabCIReader interface {
 type gitlabInboxReader interface {
 	inboxReader
 	gitlabBranchFinder
-	gitlabUserReader
+	userReader
 	gitlabCIReader
 	CIChangedFiles(context.Context, gitlab.MRRef, string) ([]string, error)
 	MergeRequestState(context.Context, gitlab.MRRef) (string, error)
@@ -71,6 +71,9 @@ type gitlabInboxReader interface {
 // githubService is the consumer-side interface required by GitHub commands.
 type githubService interface {
 	inboxReader
+	userReader
+	Host() string
+	GetPullRequestStatus(context.Context, github.PRRef, bool) (string, github.PullRequest, error)
 	GetPullRequest(ctx context.Context, ref github.PRRef) (string, github.PullRequest, error)
 	FindOpenPRByBranch(ctx context.Context, owner, repo, branch, headRepo string) (github.PRRef, error)
 	FetchJobLog(ctx context.Context, owner, repo string, jobID int64) (string, error)
@@ -187,13 +190,18 @@ func (a *app) run(ctx context.Context, args []string) int {
 		args = rest
 	}
 
+	return a.runCommand(ctx, args)
+}
+
+func (a *app) runCommand(ctx context.Context, args []string) int {
 	if len(args) == 0 {
 		return a.runInbox(ctx, nil)
 	}
-
 	switch args[0] {
 	case "inbox":
 		return a.runInbox(ctx, args[1:])
+	case "status":
+		return a.runStatus(ctx, args[1:])
 	case "ci":
 		return a.runCI(ctx, args[1:])
 	case "pack":
@@ -400,14 +408,26 @@ func hasHelpFlag(fs *flag.FlagSet, args []string) bool {
 }
 
 func (a *app) writeJSON(v any) int {
-	enc := json.NewEncoder(a.stdout)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(v); err != nil {
+	return a.encodeJSON(v, "  ")
+}
+
+func (a *app) writeJSONLine(v any) int {
+	return a.encodeJSON(v, "")
+}
+
+func (a *app) encodeJSON(v any, indent string) int {
+	if err := encodeJSONTo(a.stdout, v, indent); err != nil {
 		a.errf("error encoding JSON: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+func encodeJSONTo(w io.Writer, v any, indent string) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", indent)
+	return enc.Encode(v)
 }
 
 func (a *app) loadConfig() config.Config {
@@ -453,6 +473,27 @@ func mergeBotLists(base, extra []string) []string {
 	return out
 }
 
+func (a *app) resolveGitHubRefs(ctx context.Context, args []string, current bool) (svc githubService, refs []github.PRRef, exitCode int) {
+	refs, code := a.parseUniquePRRefs(args)
+	if code != 0 {
+		return nil, nil, code
+	}
+	svc, err := a.service(ctx)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return nil, nil, 1
+	}
+	if !current {
+		return svc, refs, 0
+	}
+	ref, err := a.currentPR(ctx, svc)
+	if err != nil {
+		a.errf("error: %v\n", err)
+		return nil, nil, 1
+	}
+	return svc, []github.PRRef{ref}, 0
+}
+
 func (a *app) parseUniquePRRefs(args []string) (refs []github.PRRef, exitCode int) {
 	seen := make(map[string]struct{}, len(args))
 	refs = make([]github.PRRef, 0, len(args))
@@ -470,6 +511,15 @@ func (a *app) parseUniquePRRefs(args []string) (refs []github.PRRef, exitCode in
 		refs = append(refs, ref)
 	}
 	return refs, 0
+}
+
+// The timeline uses the same detail query, but leaves a missing author
+// unattributed. Keep the viewer fallback for the original output formats.
+func fetchPRContext(ctx context.Context, svc githubService, ref github.PRRef, compact bool) (viewer string, pr review.Change, err error) {
+	if compact {
+		return svc.GetPullRequestStatus(ctx, ref, true)
+	}
+	return svc.GetPullRequest(ctx, ref)
 }
 
 func (a *app) resolvePRArg(ctx context.Context, args []string, usage string) (githubService, github.PRRef, int) {
