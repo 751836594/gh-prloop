@@ -190,7 +190,9 @@ gh prloop ci --failed --bucket APPROVED_CI_FAIL --json
 gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
 
-默认的只读 `ci --failed` 会跨收件箱分组查找你发起的开放 PR 和 MR 中的 CI 失败，包括 `ACTION_REQUIRED` 和 `CONFLICTING` 分组。`--bucket` 可以选择 `CI_FAILED`、`APPROVED_CI_FAIL` 或同时选择这两组。`ci --failed --rerun-flakes` 及其 `--dry-run` 预览只从这两组选取候选项。
+默认的只读 `ci --failed` 会跨收件箱分组查找你发起的开放 PR 和 MR 中的 CI 失败，包括 `ACTION_REQUIRED` 和 `CONFLICTING` 分组。指定 `--bucket` 时，必须选择 `CI_FAILED`、`APPROVED_CI_FAIL` 或同时选择这两组，不能留空。`ci --failed --rerun-flakes` 及其 `--dry-run` 预览只从这两组选取候选项。
+
+在 GitHub 上，只读扫描会在下载日志前核对候选 PR 的最新状态、CI 结果和筛选条件。如需刷新候选列表，或缓存账号与当前账号不一致，请使用 `--cache=0`。
 
 并发拉取失败的 GitHub Actions 日志，同时针对非 Actions 外部检查（CodeQL、Codecov、CircleCI、Vercel 等）自动提取 `CheckRun` 的 `title` / `summary` / `annotations`（含 `file:line`）及 `StatusContext.description`；去除 ANSI 转义与时间戳后结合 PR 修改文件列表自动归类为 `LIKELY_PR_REGRESSION`（疑似本次 PR 回归）或 `LIKELY_EXTERNAL_OR_FLAKE`（疑似外链 429、测试 worker 崩溃、超时或上游数据过期），并在批量或 `--failed` 模式下按失败签名做根因聚类。
 
@@ -207,7 +209,7 @@ gh prloop ci --failed --summary --json --compact
 
 - 每组的 `count` 统计各条变更去重后的检查数。GitHub 按检查名去重，GitLab 优先按作业 ID 去重。能取得作业 ID 时，组内成员会附带 `jobId`。
 - 出现 `changed_files_incomplete` 时，仅凭文件列表里没有某个路径，无法断定失败与本次变更无关。
-- 精简 `ci --failed` 会核对 GitHub 候选 PR 的当前 CI 状态。指定 `--bucket` 时也会核对收件箱分组。如果缓存账号和当前账号不一致，请用 `--cache=0` 重试。
+- 如果 `ciState` 显示失败但缺少检查明细，终端会提示具体的失败项。即使 `groups` 为空，精简 JSON 也会包含 `ci_diagnostics_incomplete` 警告。
 
 #### 诊断 GitLab 流水线
 

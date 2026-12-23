@@ -62,7 +62,7 @@ func (a *app) runAckAllFlakes(ctx context.Context, svc githubService, root strin
 		return a.renderAckFlakesEmpty(opts.dryRun, opts.jsonOut, style, tr)
 	}
 
-	results := diagnosePRs(ctx, svc, refs, botFilter, false)
+	results := diagnosePRs(ctx, svc, refs, botFilter, ciOptions{})
 	return a.finishAckAllFlakes(dir, results, opts, style, tr)
 }
 

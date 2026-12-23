@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Report CI failures on GitHub PRs and GitLab MRs in `ACTION_REQUIRED` or `CONFLICTING` with the default read-only `ci --failed` scan.
+- Recheck GitHub candidates before fetching logs in all read-only `ci --failed` formats. Reject empty `--bucket` filters.
+- Warn about CI failures without check details in terminal output and `--summary`.
 
 ## [0.11.0] - 2026-12-23
 

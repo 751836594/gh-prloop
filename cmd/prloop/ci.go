@@ -42,11 +42,16 @@ type ciPRResult struct {
 	warnings      []string
 }
 
+func (r ciPRResult) missingCheckDetails() bool {
+	return len(r.Diagnoses) == 0 && triage.IsCIFailed(r.CIState, r.failingChecks)
+}
+
 type ciOptions struct {
 	platform      string
 	failedMode    bool
 	repoFilter    string
-	bucketArg     string
+	buckets       map[triage.Bucket]struct{}
+	noDrafts      bool
 	limit         int
 	cacheTTL      time.Duration
 	cacheProvided bool
@@ -66,7 +71,7 @@ func (a *app) parseCIOptions(args []string) (opts ciOptions, posArgs []string, h
 	fs.StringVar(&opts.platform, "platform", "", "Platform: github, gitlab, or auto")
 	fs.BoolVar(&opts.failedMode, "failed", false, "Scan open PRs or MRs you authored for failing CI checks")
 	fs.StringVar(&opts.repoFilter, "repo", "", "Filter repositories when --failed is set (comma-separated repository paths)")
-	fs.StringVar(&opts.bucketArg, "bucket", "", "Filter failing buckets when --failed is set (CI_FAILED,APPROVED_CI_FAIL)")
+	bucketArg := fs.String("bucket", "", "Filter failing buckets when --failed is set (CI_FAILED,APPROVED_CI_FAIL)")
 	fs.IntVar(&opts.limit, "limit", 0, "Max open PRs or MRs to scan when --failed is set (0 = all)")
 	fs.DurationVar(&opts.cacheTTL, "cache", 0, "Reuse cached inbox snapshot when --failed is set (e.g. 60s; 0 disables)")
 	fs.BoolVar(&opts.summaryOnly, "summary", false, "Show only root-cause summary groups (omit individual detail blocks)")
@@ -86,6 +91,15 @@ func (a *app) parseCIOptions(args []string) (opts ciOptions, posArgs []string, h
 	}
 	opts.platform = explicit
 	opts.cacheProvided = flagProvided(fs, "cache")
+	if flagProvided(fs, "bucket") {
+		opts.buckets, err = parseFailingBuckets(*bucketArg)
+		if err != nil {
+			a.errf("error: %v\n", err)
+			return ciOptions{}, nil, true, 2
+		}
+	} else if opts.failedMode && opts.rerunFlakes {
+		opts.buckets = ciOnlyBuckets()
+	}
 	if err := opts.validate(fs.Args()); err != nil {
 		a.errf("error: %v\n", err)
 		return ciOptions{}, nil, true, 2
@@ -97,7 +111,7 @@ func (opts ciOptions) validate(args []string) error {
 	switch {
 	case opts.cacheTTL < 0:
 		return errors.New("--cache must be >= 0")
-	case !opts.failedMode && (opts.repoFilter != "" || opts.bucketArg != "" || opts.limit > 0):
+	case !opts.failedMode && (opts.repoFilter != "" || opts.buckets != nil || opts.limit > 0):
 		return errors.New("--repo, --bucket, and --limit require --failed")
 	case opts.compact && !opts.jsonOut:
 		return errors.New("--compact requires --json")
@@ -163,7 +177,7 @@ func (a *app) runGitHubCI(ctx context.Context, posArgs []string, opts ciOptions,
 		return code
 	}
 
-	results := diagnosePRs(ctx, svc, refs, botFilter, opts.compact)
+	results := diagnosePRs(ctx, svc, refs, botFilter, opts)
 	if opts.compact {
 		return a.writeCompactCI(newSummarySource(platformGitHub, "", ""), ciChangeScope(results), results, opts.warnings...)
 	}
@@ -206,7 +220,7 @@ func forEachCI(count, limit int, run func(int)) {
 	wg.Wait()
 }
 
-func diagnosePRs(ctx context.Context, svc githubService, refs []github.PRRef, botFilter *triage.BotFilter, compact bool) []ciPRResult {
+func diagnosePRs(ctx context.Context, svc githubService, refs []github.PRRef, botFilter *triage.BotFilter, opts ciOptions) []ciPRResult {
 	results := make([]ciPRResult, len(refs))
 	forEachCI(len(refs), maxConcurrentPRDiagnoses, func(i int) {
 		ref := refs[i]
@@ -214,17 +228,22 @@ func diagnosePRs(ctx context.Context, svc githubService, refs []github.PRRef, bo
 			results[i] = ciPRResult{Ref: ref, PR: ref.String(), Error: err.Error()}
 			return
 		}
-		results[i] = diagnoseSinglePR(ctx, svc, ref, botFilter, compact)
+		results[i] = diagnoseSinglePR(ctx, svc, ref, botFilter, opts)
 	})
 	return results
 }
 
-func diagnoseSinglePR(ctx context.Context, svc githubService, ref github.PRRef, botFilter *triage.BotFilter, compact bool) ciPRResult {
-	viewer, pr, err := fetchPRContext(ctx, svc, ref, compact)
+func diagnoseSinglePR(ctx context.Context, svc githubService, ref github.PRRef, botFilter *triage.BotFilter, opts ciOptions) ciPRResult {
+	viewer, pr, err := fetchPRContext(ctx, svc, ref, opts.compact)
 	if err != nil {
 		return ciPRResult{Ref: ref, PR: ref.String(), Error: err.Error(), viewer: viewer}
 	}
-	item := classifyAuthor(pr, viewer, botFilter, compact)
+	item := classifyAuthor(pr, viewer, botFilter, opts.compact)
+	// Recheck read-only scan candidates before downloading logs. Keep the
+	// viewer even for excluded PRs so a cached scan can detect account changes.
+	if opts.failedMode && !opts.rerunFlakes && !opts.matchesCurrentFailure(&item) {
+		return ciPRResult{viewer: viewer}
+	}
 	jobs, incomplete := diagnoseFailingChecks(ctx, svc, ref, pr)
 	result := ciPRResult{
 		Ref:           ref,
@@ -238,8 +257,9 @@ func diagnoseSinglePR(ctx context.Context, svc githubService, ref github.PRRef, 
 		headSHA:       pr.HeadSHA,
 		failingChecks: item.FailingChecks,
 		partialChecks: pr.ChecksTruncated,
+		viewer:        viewer,
 	}
-	if compact {
+	if opts.compact {
 		result.setCompactItem(viewer, &item)
 		if incomplete {
 			result.warnings = append(result.warnings, ciDiagnosisIncomplete)
@@ -287,14 +307,13 @@ func (a *app) writeSingleCIJSON(res ciPRResult, reruns []ciRerunResult, opts ciO
 func (a *app) renderBatchCIResults(results []ciPRResult, reruns []ciRerunResult, untouched int, opts ciOptions, tr i18n.Bundle) int {
 	hasErr := hasBatchCIErrors(results) || hasRerunErrors(reruns)
 	if opts.jsonOut {
-		return a.writeBatchCIJSON(results, reruns, opts, hasErr)
+		return a.writeBatchCIJSON(results, reruns, opts, tr, hasErr)
 	}
 
 	st := render.NewStyleFor(a.stdout, opts.noColor)
 	groups := buildCIGroups(results)
 	if opts.summaryOnly {
-		a.renderCIRootCauseSummary(results, groups, true, st, tr)
-		a.logBatchCIErrors(results)
+		a.renderCISummary(results, groups, st, tr)
 	} else {
 		a.renderBatchCIDetails(results, groups, st, tr)
 	}
@@ -307,9 +326,12 @@ func (a *app) renderBatchCIResults(results []ciPRResult, reruns []ciRerunResult,
 	return 0
 }
 
-func (a *app) writeBatchCIJSON(results []ciPRResult, reruns []ciRerunResult, opts ciOptions, hasErr bool) int {
+func (a *app) writeBatchCIJSON(results []ciPRResult, reruns []ciRerunResult, opts ciOptions, tr i18n.Bundle, hasErr bool) int {
 	var payload any = results
-	if opts.rerunFlakes {
+	switch {
+	case opts.failedMode:
+		payload = failedCIReport(results, reruns, opts, tr)
+	case opts.rerunFlakes:
 		payload = ciRerunReport{DryRun: opts.dryRun, Results: results, Reruns: reruns}
 	}
 	if code := a.writeJSON(payload); code != 0 {
@@ -322,10 +344,8 @@ func (a *app) writeBatchCIJSON(results []ciPRResult, reruns []ciRerunResult, opt
 }
 
 func (a *app) renderBatchCIDetails(results []ciPRResult, groups []triage.CIFailureGroup, st render.Style, tr i18n.Bundle) {
-	if len(groups) > 0 {
-		if a.renderCIRootCauseSummary(results, groups, false, st, tr) {
-			a.outln()
-		}
+	if len(groups) > 0 && a.renderCIRootCauseSummary(results, groups, false, st, tr) {
+		a.outln()
 	}
 	a.renderCIResultList(results, st, tr)
 }
@@ -361,6 +381,10 @@ func (a *app) renderCIDiagnosis(res ciPRResult, st render.Style, tr i18n.Bundle)
 	a.outstr(render.HeaderCardLines(st, "gh-prloop ci", res.PR, cardLines))
 	a.outln()
 
+	if res.missingCheckDetails() {
+		a.outln("  " + st.Yellow("! "+tr.CIMissingCheckDetails()))
+		return
+	}
 	if len(res.Diagnoses) == 0 {
 		a.outln("  " + st.Green("✓ "+tr.CINoFailingChecks()))
 		return

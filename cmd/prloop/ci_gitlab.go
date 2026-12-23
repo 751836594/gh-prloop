@@ -64,19 +64,14 @@ func (a *app) runGitLabCI(ctx context.Context, cfg config.Config, opts ciOptions
 }
 
 func (a *app) runGitLabCIFailed(ctx context.Context, cfg config.Config, opts ciOptions, tr i18n.Bundle) int {
-	buckets, err := opts.failingBuckets()
-	if err != nil {
-		a.errf("error: %v\n", err)
-		return 2
-	}
 	q, code := a.buildInboxQuery(ctx, cfg, inboxOptions{
 		platform: review.GitLab, role: triage.RoleAuthor, repoFilter: opts.repoFilter, limit: opts.limit,
-		cacheTTL: opts.cacheTTL, noAcks: true, compact: opts.compact, bucketFilter: buckets,
+		cacheTTL: opts.cacheTTL, noAcks: true, compact: opts.compact, bucketFilter: opts.buckets,
 	})
 	if code != 0 {
 		return code
 	}
-	results, fetched, code := a.scanGitLabCI(ctx, q, buckets, "", tr)
+	results, fetched, code := a.scanGitLabCI(ctx, q, opts.buckets, "", tr)
 	if code != 0 {
 		return code
 	}
@@ -87,7 +82,7 @@ func (a *app) runGitLabCIFailed(ctx context.Context, cfg config.Config, opts ciO
 	if len(results) == 0 {
 		return a.renderCIFailedEmpty(opts, tr)
 	}
-	return a.renderCIFailedOutput(results, buildCIGroups(results), nil, 0, opts, tr)
+	return a.renderBatchCIResults(results, nil, 0, opts, tr)
 }
 
 func (a *app) scanGitLabCI(ctx context.Context, q inboxQuery, buckets map[triage.Bucket]struct{}, ciDir string, tr i18n.Bundle) (results []ciPRResult, fetched inboxFetchResult, exitCode int) {
@@ -108,7 +103,7 @@ func (a *app) scanGitLabCI(ctx context.Context, q inboxQuery, buckets map[triage
 	var mrs []triage.TriagedPR
 	for i := range fetched.triaged {
 		item := &fetched.triaged[i]
-		if matchesFailedCI(buckets, item.Bucket, item.PR.CIState, item.FailingChecks) {
+		if matchesFailedCI(item, buckets) {
 			mrs = append(mrs, *item)
 		}
 	}

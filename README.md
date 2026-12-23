@@ -190,7 +190,9 @@ gh prloop ci --failed --bucket APPROVED_CI_FAIL --json
 gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
 
-The default read-only `ci --failed` scan finds CI failures on your open PRs and MRs across inbox buckets, including `ACTION_REQUIRED` and `CONFLICTING`. Use `--bucket` to select `CI_FAILED`, `APPROVED_CI_FAIL`, or both. `ci --failed --rerun-flakes` and its `--dry-run` preview only consider those two buckets.
+The default read-only `ci --failed` scan finds CI failures on your open PRs and MRs across inbox buckets, including `ACTION_REQUIRED` and `CONFLICTING`. If you pass `--bucket`, specify `CI_FAILED`, `APPROVED_CI_FAIL`, or both. Empty values are invalid. `ci --failed --rerun-flakes` and its `--dry-run` preview only consider those two buckets.
+
+On GitHub, read-only scans recheck each candidate's current state, CI and filters before fetching logs. Use `--cache=0` to refresh the candidate list or if the cached account differs from the current one.
 
 Concurrently fetches failing GitHub Actions job logs — and extracts `CheckRun` output (`title`, `summary`, `annotations` with `file:line`) plus `StatusContext.description` for non-Actions checks (CodeQL, Codecov, CircleCI, Vercel, etc.) — strips timestamps/ANSI noise, classifies whether the failure overlaps with your PR's modified files (`LIKELY_PR_REGRESSION`) or matches transient/external issues (`LIKELY_EXTERNAL_OR_FLAKE`), and clusters shared failure signatures across PRs in batch / `--failed` runs.
 
@@ -207,7 +209,7 @@ On GitHub and GitLab, compact `ci` and `pack` require `--json` and return a sing
 
 - Each group's `count` counts distinct checks per change, by name on GitHub and by job ID when available on GitLab. Members include `jobId` when known.
 - With `changed_files_incomplete`, a missing path alone cannot establish that a failure is unrelated to the change.
-- Compact `ci --failed` uses current GitHub PR details to recheck each candidate's CI status and any requested `--bucket` filter. If the cached and live accounts differ, retry with `--cache=0`.
+- A failed `ciState` can have no check details. The terminal flags these failures, and compact JSON includes `ci_diagnostics_incomplete` even when `groups` is empty.
 
 #### Diagnose GitLab pipelines
 

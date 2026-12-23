@@ -201,6 +201,7 @@ func TestCICompactGitHubFailed(t *testing.T) {
 	if !slices.Equal(calls, []int{1, 6, 5}) || svc.listedRepo != "org/app" || svc.listedLimit != 2 {
 		t.Fatalf("scope filters were lost or extra queries were made: list=%d details=%d jobs=%d", svc.listCalls, svc.detailCalls.Load(), svc.logCalls.Load())
 	}
+	checkCIFailedJSONMatchesCompact(t, h, 1, r, args...)
 }
 
 func checkCompactGitHubFailureGroups(t *testing.T, r ciCompactReport) {
@@ -310,10 +311,22 @@ func TestCICompactRechecksGitHubCandidates(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc.pr = pr
 			tc.update(&svc.pr)
-			checkCompactCIEmptyCacheScan(t, h.compactCI(t, 0, bucketArgs...))
-			r := h.compactCI(t, 0, args...)
+			logs := svc.logCalls.Load()
+			r := h.compactCI(t, 0, bucketArgs...)
+			checkCompactCIEmptyCacheScan(t, r)
+			checkCIFailedJSONMatchesCompact(t, h, 0, r, bucketArgs...)
+			if svc.logCalls.Load() != logs {
+				t.Fatal("downloaded logs for a PR outside the selected bucket")
+			}
+			r = h.compactCI(t, 0, args...)
+			checkCIFailedJSONMatchesCompact(t, h, 0, r, args...)
 			if tc.bucket == "" {
 				checkCompactCIEmptyCacheScan(t, r)
+				out := h.followUp(t, "ci", "--failed", "--cache=1h", "--lang=en", "--no-color")
+				assertContainsAll(t, out, "No open PRs with failing CI checks")
+				if svc.logCalls.Load() != logs {
+					t.Fatal("downloaded logs for an excluded PR")
+				}
 				return
 			}
 			checkCompactFailures(t, r, map[string]triage.Bucket{pr.Ref(): tc.bucket})
@@ -325,6 +338,31 @@ func TestCICompactRechecksGitHubCandidates(t *testing.T) {
 	r = h.compactCI(t, 0, bucketArgs...)
 	if r.Viewer != "other" || r.CheckedScope.FromCache || len(r.Items) != 0 || svc.listCalls != 2 || svc.detailCalls.Load() != details {
 		t.Fatalf("used another account's CI candidates: %+v", r)
+	}
+}
+
+func checkCIFailedJSONMatchesCompact(t *testing.T, h testHarness, wantCode int, compact ciCompactReport, args ...string) {
+	t.Helper()
+	h.stdout.Reset()
+	h.stderr.Reset()
+	args = append([]string{"ci", "--json"}, args...)
+	if code := h.app.run(context.Background(), args); code != wantCode {
+		t.Fatalf("%v: exit %d, want %d: %s", args, code, wantCode, h.stderr)
+	}
+	var report ciFailedReport
+	if err := json.Unmarshal(h.stdout.Bytes(), &report); err != nil {
+		t.Fatalf("%v: invalid CI report: %v", args, err)
+	}
+	if report.TotalPRs != len(compact.Items) || len(report.Results) != len(compact.Items) || len(report.Groups) != len(compact.Groups) {
+		t.Errorf("%v: totalPRs=%d results=%d groups=%d, want %d PRs and %d groups",
+			args, report.TotalPRs, len(report.Results), len(report.Groups), len(compact.Items), len(compact.Groups))
+		return
+	}
+	for i, result := range report.Results {
+		item := compact.Items[i]
+		if result.PR != item.Ref || result.CIState != item.CIState || result.Error != item.Error || len(result.Diagnoses) != len(item.Diagnoses) {
+			t.Errorf("%v: legacy result %+v differs from compact result %+v", args, result, item)
+		}
 	}
 }
 

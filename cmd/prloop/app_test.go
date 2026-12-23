@@ -885,6 +885,9 @@ func TestAppCIBatchAndEffectiveReview(t *testing.T) {
 		t.Fatalf("unexpected batch json items: %+v", batch)
 	}
 
+	out = h.followUp(t, "ci", "org/two#2", "--summary", "--lang=en", "--no-color")
+	assertContainsAll(t, out, "gh-prloop ci", "✓ No failing CI checks")
+
 	// Partial error in batch text mode renders valid PR, logs error to stderr, and returns 1.
 	h.stdout.Reset()
 	h.stderr.Reset()
@@ -1115,6 +1118,35 @@ func TestAppCIFailedAutoScanAndGrouping(t *testing.T) {
 	if code := h.app.run(context.Background(), []string{"ci", "--failed", "--no-color"}); code != 0 || !strings.Contains(h.stdout.String(), "No open PRs with failing CI checks found") {
 		t.Fatalf("zero failing PRs: code=%d out=%q", code, h.stdout.String())
 	}
+}
+
+func TestAppCIFailedMissingCheckDetails(t *testing.T) {
+	svc := newCIFailedScanService()
+	diagnosed, feedback, conflict := svc.openPRs[0], svc.openPRs[1], svc.openPRs[2]
+	feedback.Checks = nil
+	conflict.CIState, conflict.Checks = "ERROR", nil
+	svc.openPRs = []github.PullRequest{feedback, conflict}
+	svc.prsByRef[feedback.Ref()], svc.prsByRef[conflict.Ref()] = feedback, conflict
+	h := newTestHarness(svc, nil)
+
+	for _, tc := range []struct {
+		lang, warning string
+	}{
+		{"en", "CI failed"},
+		{"zh", "CI 失败"},
+	} {
+		for _, summary := range []string{"--summary=false", "--summary"} {
+			out := h.followUp(t, "ci", "--failed", "--no-color", "--lang="+tc.lang, summary)
+			assertContainsAll(t, out, feedback.Ref(), conflict.Ref())
+			if strings.Contains(out, "✓") || strings.Count(out, tc.warning) != 2 {
+				t.Errorf("expected a warning for each failure without check details:\n%s", out)
+			}
+		}
+	}
+
+	svc.openPRs = append(svc.openPRs, diagnosed)
+	out := h.followUp(t, "ci", "--failed", "--summary", "--no-color", "--lang=en")
+	assertContainsAll(t, out, "#12*", "timeout", feedback.Ref(), conflict.Ref(), "CI failed")
 }
 
 func assertContainsAll(t *testing.T, output string, needles ...string) {

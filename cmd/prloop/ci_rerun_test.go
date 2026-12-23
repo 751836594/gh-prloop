@@ -229,6 +229,25 @@ func TestAppCIFailedScanCandidateScope(t *testing.T) {
 	}
 }
 
+func TestAppCIFailedRejectsEmptyBucket(t *testing.T) {
+	h := newTestHarness(nil, nil)
+	h.app.configDir = func() (string, error) {
+		t.Fatal("empty bucket reached config or network handling")
+		return "", nil
+	}
+	for _, args := range [][]string{
+		{"ci", "--failed", "--bucket=,", "--json", "--compact"},
+		{"ci", "--failed", "--platform=gitlab", "--bucket= , , "},
+		{"ci", "--failed", "--rerun-flakes", "--bucket="},
+		{"ci", "--failed", "--bucket", ""},
+	} {
+		h.stderr.Reset()
+		if code := h.app.run(context.Background(), args); code != 2 || h.stdout.Len() != 0 || !strings.Contains(h.stderr.String(), "bucket") {
+			t.Errorf("%q: exit=%d, stderr=%q", args, code, h.stderr.String())
+		}
+	}
+}
+
 func TestAppCIRerunFlakesNoEligible(t *testing.T) {
 	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 	svcReg := &fakeService{
