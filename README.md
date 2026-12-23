@@ -15,12 +15,12 @@
 <details>
 <summary>Example conversation and commands</summary>
 
-This example uses a fictional project with GitHub as the default platform. Replace `customers` and `team/crm#128` with your own keyword and reference.
+This example uses fictional projects on GitHub and GitLab. Replace `team/crm#128` with your own pull request.
 
-**How’s the customer page coming along?** Mira reviewed it. The change is still open. `--all` includes changes waiting for another review. This search covers open changes only.
+**What needs my attention today?** Mira asked for a change to the customer page on GitHub. You also have a review request on GitLab.
 
 ```bash
-gh prloop inbox --all --match customers --json --compact
+gh prloop inbox --unified --json --compact
 ```
 
 **What should I change?** Mira asked for the date each customer was added. Include it in the export.
@@ -126,7 +126,7 @@ gh prloop inbox --platform gitlab
 
 Anyone should be able to follow a change from review to merge. `gh-prloop` provides the evidence, your assistant explains it, and **you decide what to do**.
 
-Today each inbox covers one platform and one role. You can follow your own GitHub pull requests (PRs) and GitLab merge requests (MRs) or review someone else’s. [Next on the roadmap](ROADMAP.md) is one inbox for both platforms and roles. Later we plan to show what changed since your last review.
+We plan to show what changed in the code and discussions since your last review. See the [roadmap](ROADMAP.md).
 
 ## Usage
 
@@ -137,6 +137,8 @@ gh prloop status --platform auto
 gh prloop inbox --platform auto --role reviewer
 gh prloop ci --platform auto --failed --summary
 ```
+
+Use `gh prloop inbox --unified` to see your open changes and current review requests across GitHub and GitLab.
 
 “What changed since I last checked my inbox?” Run `gh prloop inbox --changes` to save a local baseline. Each later run compares against the previous `--changes` snapshot for that inbox.
 
@@ -190,7 +192,7 @@ Example output:
 │  ● APPROVED 5          ● AWAITING_RE_REVIEW 3   ○ WAITING_REVIEW 7
 ╰────────────────────────────────────────────────────────────────────────────────────────────
 
-── ● ACTION_REQUIRED (1)  unaddressed human feedback ───────────────────────────────
+── ● ACTION_REQUIRED (1)  check whether the feedback needs a response ──────────────
 
   owner/project#142  fix(oauth): handle slash in token68 header
   ├─ new feedback from @maintainer on src/oauth.ts
@@ -213,7 +215,7 @@ Example output:
 ```
 
 Buckets:
-- `ACTION_REQUIRED` — Unaddressed human comment, review, or unresolved inline thread posted **after** your latest commit/reply
+- `ACTION_REQUIRED` — As an author, check new human feedback after your latest commit or reply. As a reviewer, check a review or re-review request.
 - `CONFLICTING` — Merge conflicts against the base branch
 - `CI_FAILED` — Failing CI checks on an unapproved PR
 - `APPROVED_CI_FAIL` — Already approved, but CI failed (inspect before pushing so you don't dismiss approvals)
@@ -228,18 +230,45 @@ gh prloop inbox --json --compact
 gh prloop inbox --all --json --compact --match 'retry-backoff'
 ```
 
-On GitHub and GitLab, `--compact` with `--json` or `--format json` returns a single-line object. Plain `--json` keeps the full array.
+For a single GitHub or GitLab queue, `--compact` with `--json` or `--format json` returns a single-line object. Plain `--json` returns the full array.
 
 - `schemaVersion` is `1`. `platform`, `host`, and `viewer` identify the inbox.
 - `checkedScope` reports the role, filters, number fetched (`fetched`), number left after local scope filters (`matched`), and number shown (`returned`). `repoExclusions` and `customBotFilter` are true when their rules are active. The lists stay local.
 - `bucketCounts` counts all seven buckets after local filtering, before selecting which buckets to show.
 - `items` follows the text view. The default buckets are `ACTION_REQUIRED`, `CONFLICTING`, `CI_FAILED`, and `APPROVED_CI_FAIL`. Use `--all` or select buckets with `--bucket`. Entries include status and available failing check names.
-- `feedbackCount` counts unaddressed feedback and is omitted at zero. `latestFeedback` shows one excerpt. Its `truncated` flag applies only to the text. For multiple entries, use `status --timeline` or `pack` for context.
+- `feedbackCount` counts feedback since the last relevant activity and is omitted at zero. `latestFeedback` shows one excerpt. If the count exceeds one or `truncated` is true, read `unaddressedFeedback` in full JSON before deciding who acts next.
 - Inline feedback includes `outdated` and, when available, `diffSide` (`old` or `new`). Check the current diff before acting on an old or outdated line.
 - `limitations` describes coverage. The reviewer inbox only lists current review requests.
 - Check `warnings` for unreadable configuration (`config_unavailable`), unavailable local acknowledgments (`ack_state_unavailable`), or an unverified CI acknowledgment (`ci_ack_unverified`).
 
 Use `--match <text>` in any inbox format to match a substring of the project path, full reference, title, or source branch, ignoring case. It searches the entries fetched within `--limit`. Add `--all` to search across buckets. Neither `--match` nor `--compact` can be combined with `--changes`.
+
+#### Unified inbox
+
+```bash
+gh prloop inbox --unified
+gh prloop inbox --unified --format md
+gh prloop inbox --unified --json
+gh prloop inbox --unified --json --compact
+gh prloop inbox --unified --platform gitlab --role reviewer --repo group/subgroup/project
+```
+
+`--unified` uses your current accounts on GitHub.com and the configured GitLab host (`gitlabHost`, default `gitlab.com`). It queries both your open changes and current review requests, ignoring `defaultPlatform`. Pass `--platform github` or `--platform gitlab` to select one platform, or `--platform auto` to select one from your Git remotes. Pass `--role author` or `--role reviewer` to select one role. Use `--repo` with an explicit `--platform`.
+
+The usual filters apply. `--limit` applies to each platform and role. The unified inbox shows the same four attention buckets by default. Use `--all` to include all buckets or `--bucket` to pick specific ones. Use a single queue for `--changes`, `--group-by repo`, or `--verbose`.
+
+`--json` returns an object with `schemaVersion` set to `1`. Add `--compact` for a concise single line.
+
+- `sources` describes each query by `platform`, `host` and `role`. Check its `viewer`, `checkedScope`, `warnings` and `limitations` where available.
+- `items` lists each change once per `platform`, `host` and `ref`. A match in either queue keeps both roles when available. Each entry in `roles` includes the `role`, `bucket`, `reason` and `nextAction`. Each source counts its own bucket matches in `checkedScope.returned`.
+- Each item includes `state` and the platform's `reviewDecision`, which can be empty. Each role includes `effectiveReview` when it differs from that decision, plus `changesRequestedAt` and `authorCommentAt` when available. A later author comment alone cannot establish that a request was addressed.
+- Full JSON includes the underlying `pr` and each role's `unaddressedFeedback`. Compact JSON keeps the latest feedback excerpt and count per role.
+
+The CLI flags new feedback. The [Skill](skills/gh-prloop/SKILL.md) guides the assistant to separate requests for edits, replies or reviews from confirmations and work others have taken over. For example, a maintainer who verified the fix and will merge it owns the next step. Conflicts and failed checks still need attention.
+
+If a source fails, the command keeps the other results and exits with code 1. In JSON, check `sources[].error` for failed queries. Invalid arguments exit with code 2.
+
+The [offline benchmark](docs/USAGE_BENCHMARK.md) compares the returned tasks, CLI calls and output sizes for three inbox questions.
 
 #### GitLab merge requests
 
@@ -383,7 +412,7 @@ By default, the GitLab CI section shows the pipeline status and link when availa
 ```bash
 gh prloop ack owner/repo#123                 # Hide from ACTION_REQUIRED until new human activity arrives
 gh prloop ack owner/repo#123 --note "Saturday merge" --until 3d  # Attach local note & auto-resurface after 3d
-gh prloop ack owner/repo#123 --ci --note "upstream flake" --until 7d  # Snooze known CI failures for current head SHA + failing checks
+gh prloop ack owner/repo#123 --ci --note "upstream flake" --until 7d  # Snooze the current failed jobs
 gh prloop ack --ci --all-flakes --dry-run    # Preview PRs eligible for batch flake snoozing
 gh prloop ack --ci --all-flakes --note "runner flake" --until 7d  # Snooze eligible PRs locally (skips regressions/unknowns)
 gh prloop ack owner/repo#123 owner/repo#456  # Acknowledge multiple PRs in one command
@@ -399,7 +428,9 @@ For GitHub.com, `gh-prloop` stores acknowledgments, inbox cache, and snapshots l
 
 On macOS, Linux and Windows, commands take turns updating the same acknowledgment or snapshot file. If a snapshot would exceed 4 MiB, the command reports an error and keeps the previous file. The GitHub author inbox keeps reviewer acknowledgments. Automatic cleanup only runs when `inbox --changes` or `watch` confirms a PR was merged or closed.
 
-Merge conflicts stay visible. Plain `ack` leaves failing CI checks visible. On GitHub, `ack --ci` (including `--all-flakes`) binds to the current `headSHA` and failing check set and resurfaces on any new commit, new failing check, new human comment, or `--until` expiry. If GitHub returns only some checks, `--all-flakes` skips that PR (`checks_incomplete`).
+Merge conflicts stay visible. Plain `ack` leaves failing CI checks visible. On GitHub, `ack --ci` (including `--all-flakes`) matches the commit, failed check names and available job IDs. A failed retry with a new job ID resurfaces even on the same commit with the same check name. New commits, new failures, new human comments and `--until` expiry also bring reminders back.
+
+Checks without a job ID still match by commit and name. An older name-only acknowledgment cannot silence a job with a known ID. If GitHub returns only some checks, `--all-flakes` skips that PR (`checks_incomplete`).
 
 #### Import legacy GitHub acknowledgments
 
@@ -534,7 +565,7 @@ Set persistent defaults (overridden by CLI flags and configurable via `GH_PRLOOP
 }
 ```
 
-- Set `defaultPlatform` to `github` (default), `gitlab`, or `auto` for `inbox`, `watch`, `stats`, `doctor`, and reference-free `status`, `ci`, `pack`, and `ack`. Use `--platform github|gitlab|auto` to override it. Without a reference, `auto` uses Git fetch remotes. If no remote matches or both platforms match, pass `--platform github` or `--platform gitlab`.
+- Set `defaultPlatform` to `github` (default), `gitlab`, or `auto` for single-queue `inbox`, `watch`, `stats`, `doctor`, and reference-free `status`, `ci`, `pack`, and `ack`. Use `--platform github|gitlab|auto` to override it. Without a reference, `auto` uses Git fetch remotes. If no remote matches or both platforms match, pass `--platform github` or `--platform gitlab`.
 - `gitlabHost` sets the GitLab API host as `host[:port]` without a scheme. It defaults to `gitlab.com`. GitLab API requests use this host and its credentials.
 - `gitlabRemoteHosts` lists optional aliases for Git fetch remotes and HTTPS MR URLs, for example `["gitlab-mirror.example.com"]`. HTTPS must match the configured host and port (default 443). SSH can use a different port.
 
@@ -594,7 +625,7 @@ Review data is read-only on both platforms. The only remote write is an explicit
 <details>
 <summary>How do I snooze a reminder and bring it back?</summary>
 
-Run `gh prloop ack owner/repo#123` (or batch multiple PRs: `gh prloop ack owner/repo#123 owner/repo#456`) for non-blocking comments, or `gh prloop ack owner/repo#123 --ci --note "upstream flake" --until 7d` for confirmed external CI flakes. Comment acks resurface as soon as newer human activity arrives; `--ci` acks bind to the current `headSHA` and failing check names, waking up automatically on any new commit, new failing check, new comment, or expiry. Local acknowledgments never suppress `CONFLICTING`, and can be reversed with `gh prloop ack --undo` or bypassed with `gh prloop inbox --no-acks`.
+Use `gh prloop ack owner/repo#123` for non-blocking comments or `gh prloop ack owner/repo#123 --ci --note "upstream flake" --until 7d` for confirmed CI flakes. New human activity or a failed retry with a new job ID brings the PR back. Conflicts stay visible. Undo with `gh prloop ack --undo owner/repo#123` or temporarily ignore acknowledgments with `gh prloop inbox --no-acks`.
 
 </details>
 

@@ -108,9 +108,7 @@ func (tl prTimeline) classifyReviewer(pr review.Change, reviewerLogin string, ac
 	}
 	unaddressed := tl.unaddressed(&pr, RoleReviewer, feedbackCutoff, ack.At)
 	authorUpdated := hasAuthorCommitAfter(pr, reviewerLogin, commitCutoff)
-	failing := FailingCheckNames(pr.Checks)
-	ciFailed := IsCIFailed(pr.CIState, failing)
-	ciAcked := ciFailed && ack.MatchesCI(pr.HeadSHA, failing)
+	failing, ciFailed, ciAcked := classifyCI(&pr, ack)
 
 	res := TriagedPR{
 		PR:                  pr,

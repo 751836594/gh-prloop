@@ -122,6 +122,30 @@ func (b Bundle) InboxTitle(role triage.Role) string {
 	return b.inboxTitle("inbox", role)
 }
 
+func (b Bundle) UnifiedInboxTitle(shown int) string {
+	if b.IsZH() {
+		return fmt.Sprintf("统一收件箱 · 显示 %d 项", shown)
+	}
+	return fmt.Sprintf("Unified inbox · %d shown", shown)
+}
+
+func (b Bundle) UnifiedUnavailable() string {
+	if b.IsZH() {
+		return "未能检查"
+	}
+	return "Could not check"
+}
+
+func (b Bundle) InboxRole(role triage.Role) string {
+	if !b.IsZH() {
+		return string(role)
+	}
+	if role == triage.RoleReviewer {
+		return "评审人"
+	}
+	return "作者"
+}
+
 // ChangesTitle returns the header card title for `inbox --changes`.
 func (b Bundle) ChangesTitle(role triage.Role) string {
 	return b.inboxTitle("changes", role)
@@ -174,7 +198,7 @@ func (b Bundle) BucketShortLabel(bucket triage.Bucket) string {
 	if b.IsZH() {
 		switch bucket {
 		case triage.BucketActionRequired:
-			return "待处理"
+			return "待查看"
 		case triage.BucketConflicting:
 			return "有冲突"
 		case triage.BucketCIFailed:
@@ -228,7 +252,7 @@ func (b Bundle) bucketHeading(role triage.Role, bucket triage.Bucket) (title, su
 	if b.IsZH() {
 		switch bucket {
 		case triage.BucketActionRequired:
-			return "待处理反馈", "有未回复的真人评审意见"
+			return "新反馈", "查看评论，确认是否需要跟进"
 		case triage.BucketConflicting:
 			return "合并冲突", "需要 rebase 解决冲突"
 		case triage.BucketCIFailed:
@@ -245,7 +269,7 @@ func (b Bundle) bucketHeading(role triage.Role, bucket triage.Bucket) (title, su
 	}
 	switch bucket {
 	case triage.BucketActionRequired:
-		return "ACTION_REQUIRED", "unaddressed human feedback"
+		return "ACTION_REQUIRED", "check whether the feedback needs a response"
 	case triage.BucketConflicting:
 		return "CONFLICTING", "rebase needed"
 	case triage.BucketCIFailed:

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-23
+
+### Added
+
+- Use `inbox --unified` to see your changes and review requests across GitHub and GitLab in one list, with reasons per role and partial results when a source fails.
+- Use `status --role reviewer --timeline` to see the current account's review bucket and next action. `status --json` now includes the change author (`author`) in either role. [#74](https://github.com/junwen-lu/gh-prloop/pull/74)
+
+### Changed
+
+- Use `github.com/junwen-lu/gh-prloop` as the Go module path and `gh extension install junwen-lu/gh-prloop` for new extension installs. [#73](https://github.com/junwen-lu/gh-prloop/pull/73)
+- Guide the Skill to check full comments when needed and distinguish requests for action from confirmations and handoffs.
+
+### Fixed
+
+- Show failed GitHub Actions retries with new job IDs after `ack --ci` or `ack --ci --all-flakes`, even when the commit and check name are unchanged.
+- Preserve change state, platform review decisions and per-role review evidence in both unified inbox JSON formats.
+
 ## [0.11.1] - 2026-12-23
 
 ### Fixed
@@ -232,7 +249,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contributor statistics and Pull Shark achievement progress tracker (`gh prloop stats`).
 - Repository governance (`CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`), coding & documentation style guides (`docs/CODE_STYLE.md`, `docs/DOCS_STYLE.md`), PR/Issue templates, CI & semantic PR title checks, and precompiled `gh extension` release workflow with SLSA build provenance attestations.
 
-[Unreleased]: https://github.com/junwen-lu/gh-prloop/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/junwen-lu/gh-prloop/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/junwen-lu/gh-prloop/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/junwen-lu/gh-prloop/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/junwen-lu/gh-prloop/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/junwen-lu/gh-prloop/compare/v0.9.0...v0.10.0

@@ -1209,7 +1209,7 @@ func TestAppLanguageSelectionAndChineseUI(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{[]string{"inbox", "--no-color"}, []string{"已审批但 CI 失败", "待处理"}},
+		{[]string{"inbox", "--no-color"}, []string{"已审批但 CI 失败", "待查看"}},
 		{[]string{"ci", "--failed", "--summary", "--no-color"}, []string{"偶发波动", "零星单 PR 波动 (2)", "#1*"}},
 		{[]string{"stats", "--no-color"}, []string{"Pull Shark 成就进度", "高频贡献仓库"}},
 		{[]string{"ack", "org/a#1", "--no-color"}, []string{"已在本地确认"}},

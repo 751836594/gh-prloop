@@ -181,7 +181,7 @@ func diagnoseGitLabMR(ctx context.Context, svc gitlabCIReader, item triage.Triag
 		result.Diagnoses = []triage.JobDiagnosis{}
 		return result
 	}
-	result.failingChecks = gitlabCheckKeys(checks)
+	result.failingChecks = triage.FailingCheckKeys(checks)
 	if snoozed.MatchesCI(mr.HeadSHA, result.failingChecks) {
 		return ciPRResult{}
 	}
@@ -267,15 +267,6 @@ func diagnoseGitLabJobs(ctx context.Context, svc gitlabCIReader, p gitlab.Pipeli
 		return jobs, fmt.Sprintf("could not download %d of %d job logs", missing, len(checks))
 	}
 	return jobs, ""
-}
-
-// GitLab creates a new job ID on retry, even for the same commit and job name.
-func gitlabCheckKeys(checks []review.Check) []string {
-	keys := make([]string, len(checks))
-	for i, check := range checks {
-		keys[i] = fmt.Sprintf("%s@%d", check.Name, check.JobID)
-	}
-	return keys
 }
 
 // Only compare live job IDs for active snoozes on this commit. Never advance

@@ -35,6 +35,7 @@ var allBucketsOrdered = []triage.Bucket{
 }
 
 type inboxOptions struct {
+	unified      bool
 	platform     string
 	gitlabHost   string
 	repoFilter   string
@@ -69,6 +70,7 @@ func (a *app) parseInboxOptions(args []string) (opts inboxOptions, handled bool,
 	fs := flag.NewFlagSet("inbox", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
 	var raw inboxRawFlags
+	fs.BoolVar(&opts.unified, "unified", false, "Combine authored changes and review requests across GitHub and GitLab")
 	fs.StringVar(&opts.platform, "platform", "", "Inbox platform: github (default), gitlab, or auto")
 	fs.StringVar(&opts.repoFilter, "repo", "", "Filter by repository or GitLab project path (comma-separated)")
 	fs.StringVar(&opts.match, "match", "", "Match a project path, title, source branch, or reference (case-insensitive)")
@@ -131,6 +133,9 @@ func (opts *inboxOptions) parseInboxFlags(fs *flag.FlagSet, raw inboxRawFlags) e
 	if err != nil {
 		return err
 	}
+	if opts.unified && !flagProvided(fs, "role") {
+		opts.role = "" // Both roles unless the user selected one.
+	}
 	opts.sortBy, err = parseInboxSort(raw.sortArg)
 	if err != nil {
 		return err
@@ -168,6 +173,10 @@ func (opts *inboxOptions) parseInboxFlags(fs *flag.FlagSet, raw inboxRawFlags) e
 
 func (opts inboxOptions) validateSummaryFlags(fs *flag.FlagSet) error {
 	switch {
+	case opts.unified && (opts.changes || opts.groupBy == inboxGroupByRepo || opts.verbose):
+		return errors.New("--unified cannot be combined with --changes, --group-by repo or --verbose")
+	case opts.unified && opts.repoFilter != "" && opts.platform == "":
+		return errors.New("--unified with --repo requires --platform to keep project names on one platform")
 	case opts.changes && (opts.compact || opts.match != ""):
 		return errors.New("--changes cannot be combined with --compact or --match")
 	case opts.compact && opts.format != inboxFormatJSON:
@@ -182,6 +191,9 @@ func (a *app) runInbox(ctx context.Context, args []string) int {
 	opts, handled, code := a.parseInboxOptions(args)
 	if handled {
 		return code
+	}
+	if opts.unified {
+		return a.runUnifiedInbox(ctx, opts)
 	}
 
 	q, tr, code := a.prepareInbox(ctx, opts)
@@ -256,7 +268,6 @@ func (a *app) buildInboxQuery(ctx context.Context, cfg config.Config, opts inbox
 	if err != nil && !opts.noAcks {
 		q.warnings = append(q.warnings, ackStateUnavailable)
 	}
-	q.cacheKey = config.InboxCacheKeyForRole(string(opts.role), opts.repoFilter, opts.limit)
 	if gitLab {
 		q.gitlabHost = cfg.GitLabHost
 		err = a.prepareGitLabInbox(ctx, &q)
@@ -267,9 +278,7 @@ func (a *app) buildInboxQuery(ctx context.Context, cfg config.Config, opts inbox
 		a.errf("error: %v\n", err)
 		return q, 1
 	}
-	if q.changes || (gitLab && q.cacheTTL > 0) {
-		q.setInboxKeys()
-	}
+	q.setInboxKeys()
 	return q, 0
 }
 
@@ -345,6 +354,10 @@ func (a *app) prepareGitLabInbox(ctx context.Context, q *inboxQuery) error {
 }
 
 func (q *inboxQuery) setInboxKeys() {
+	q.cacheKey = config.InboxCacheKeyForRole(string(q.role), q.repoFilter, q.limit)
+	if !q.changes && (q.gitlab == nil || q.cacheTTL <= 0) {
+		return
+	}
 	bots := "all"
 	if !q.includeBots {
 		bots = fmt.Sprintf("%q", slices.Sorted(maps.Keys(q.filter.ExtraBots)))

@@ -137,7 +137,7 @@ func (c *Client) ListReviewRequestedPRs(
 
 func (c *Client) list(ctx context.Context, field, filter string, limit int, progress func(int)) (review.Viewer, []review.Change, error) {
 	query := inboxQuery(field)
-	projects, err := projectFilter(filter)
+	projects, err := ParseProjectFilter(filter)
 	if err != nil {
 		return review.Viewer{}, nil, err
 	}
@@ -189,7 +189,8 @@ func (c *Client) list(ctx context.Context, field, filter string, limit int, prog
 	}
 }
 
-func projectFilter(filter string) (map[string]bool, error) {
+// ParseProjectFilter validates comma-separated GitLab project paths.
+func ParseProjectFilter(filter string) (map[string]bool, error) {
 	projects := make(map[string]bool)
 	for _, path := range strings.Split(filter, ",") {
 		path = strings.TrimSpace(path)

@@ -820,6 +820,32 @@ func TestClassifyCIFlakeAck(t *testing.T) {
 	}
 }
 
+func TestReviewerCIAckDistinguishesSameNamedJobs(t *testing.T) {
+	pr := review.Change{
+		Repo: "org/app", Number: 9, Author: "dev", HeadSHA: "abc", CIState: "FAILURE",
+		Checks: []review.Check{
+			{Name: "test", JobID: 11, Conclusion: "FAILURE"},
+			{Name: "test", JobID: 12, Conclusion: "FAILURE"},
+		},
+	}
+	ack := AckInfo{At: time.Unix(1, 0), CIHeadSHA: pr.HeadSHA, CIFailingChecks: FailingCheckKeys(pr.Checks)}
+	pr.Checks[0].Conclusion = "SUCCESS"
+	before := ClassifyReviewerWithAckInfo(pr, "me", nil, ack)
+	if !before.CIAckedLocally {
+		t.Fatal("the remaining original failure should stay snoozed")
+	}
+	prev := BuildSnapshotMap([]TriagedPR{before})
+	pr.Checks[1].JobID = 13
+	after := ClassifyReviewerWithAckInfo(pr, "me", nil, ack)
+	if after.Bucket != BucketCIFailed || after.CIAckedLocally {
+		t.Fatalf("reviewer missed the failed retry: %+v", after)
+	}
+	d := ComputeDelta(prev, []TriagedPR{after}, nil, ack.At, ack.At.Add(time.Minute))
+	if len(d.Changes) != 1 || d.Changes[0].CurrBucket != BucketCIFailed {
+		t.Fatalf("failed retry missing from changes: %+v", d)
+	}
+}
+
 func TestClassifyGitLabDiscussions(t *testing.T) {
 	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
 	author := &review.Author{Login: "alice"}

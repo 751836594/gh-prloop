@@ -8,11 +8,11 @@
 
 Whether you build with an AI assistant, contribute code, or review changes, you should be able to ask about the work in your own words. Your assistant explains what happened. `gh-prloop` provides the evidence, and you decide what to do.
 
-## Shipped
+## CLI capabilities
 
 | Question | What you can do today |
 | --- | --- |
-| What needs my attention? | Use `inbox` as an author or reviewer. Bot comments are filtered by default. |
+| What needs my attention? | Use `inbox --unified` for your changes and review requests across GitHub and GitLab. Each change appears once with a reason for each role. If a source fails, the other results remain available. |
 | What happened? | Check one PR or MR with `status`. Add `--timeline` for recent feedback and commits. |
 | What should I do next? | Group similar failures with `ci --failed`. Use `pack` to read feedback alongside code and error excerpts. |
 | What changed since last time? | Compare inbox snapshots with `inbox --changes`, monitor a queue with `watch`, or snooze non-blocking feedback locally with `ack`. |
@@ -24,13 +24,6 @@ The [official Skill](skills/gh-prloop/SKILL.md) guides assistants to start with 
 - Show what supports a suggested next step and flag gaps in review history or CI results.
 - Check how often assistants get everyday questions right and how many queries they need. Keep the first answer short and load details on demand.
 - Simplify setup and sign-in for the standalone CLI and the `gh` extension. Keep existing data available across upgrades.
-
-## Next — One inbox for GitHub and GitLab
-
-Today each inbox covers one platform and one role. We plan to bring your changes and review requests together across configured accounts.
-
-- Show each change once and explain why it needs attention.
-- If one source is unavailable, keep the other results and identify what could not be checked.
 
 Our priorities may change as we learn from users.
 

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="412" viewBox="0 0 1024 412" role="img" aria-label="gh-prloop v0.11.1 · Follow a customer page from review to merge. Sample answers from a coding agent with the commands it uses.">
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="412" viewBox="0 0 1024 412" role="img" aria-label="gh-prloop v0.12.0 · Follow a customer page from review to merge. Sample answers from a coding agent with the commands it uses.">
   <title>Follow a customer page from review to merge. Sample answers from a coding agent with the commands it uses.</title>
   <defs>
     <linearGradient id="bg" x2="1" y2=".35"><stop stop-color="#0a1523"/><stop offset="1" stop-color="#102138"/></linearGradient>
@@ -42,7 +42,7 @@
   </style>
   <rect width="1024" height="412" rx="22" fill="url(#bg)"/>
   <rect x="536" width="488" height="317" rx="22" fill="url(#grid)"/>
-  <text x="978" y="57" class="counter version" text-anchor="end">v0.11.1 · gh-prloop</text>
+  <text x="978" y="57" class="counter version" text-anchor="end">v0.12.0 · gh-prloop</text>
   <rect class="mobile panel" x="44" y="262" width="936" height="109" rx="18"/>
   <g class="rail">
     <path d="M44 330H980" stroke="#31445b" stroke-width="2"/>
@@ -50,28 +50,28 @@
   </g>
   <text x="44" y="379" class="cmd" style="fill:#5ff0bb">$</text>
 
-  <!-- Review -->
+  <!-- Unified inbox -->
   <g class="scene" style="animation-delay:0s" opacity="1">
     <circle cx="50" cy="50" r="6" fill="#beb5ff"/>
-    <text x="70" y="57" class="label" style="fill:#beb5ff">Review</text>
-    <text x="44" y="134" class="question">How’s the customer</text>
-    <text x="44" y="187" class="question">page coming along?</text>
-    <text x="45" y="249" class="answer">Mira reviewed it. It’s still open.</text>
-    <text x="45" y="284" class="answer">She asked for one more export column.</text>
+    <text x="70" y="57" class="label" style="fill:#beb5ff">Unified inbox</text>
+    <text x="44" y="134" class="question">What needs my</text>
+    <text x="44" y="187" class="question">attention today?</text>
+    <text x="45" y="249" class="answer">Mira reviewed the customer page.</text>
+    <text x="45" y="284" class="answer">You also have a GitLab review request.</text>
     <g class="diagram" transform="translate(560 64)">
       <rect x="0" y="10" width="426" height="228" rx="16" class="panel"/>
       <circle cx="43" cy="55" r="21" fill="#c2b8ff"/>
       <text x="43" y="63" class="mono" text-anchor="middle" style="fill:#261f49;font-weight:bold">M</text>
       <text x="81" y="63" class="mono">Mira</text>
-      <text x="400" y="62" class="comment" text-anchor="end">Review</text>
+      <text x="400" y="62" class="comment" text-anchor="end">GitHub · PR #128</text>
       <path d="M0 96H426" stroke="#354c65"/>
       <text x="25" y="152" class="quote">“Could you add each customer’s</text>
       <text x="25" y="192" class="quote">creation date to the export?”</text>
     </g>
-    <text x="78" y="379" class="cmd">gh prloop inbox --all --match customers --json --compact</text>
+    <text x="78" y="379" class="cmd">gh prloop inbox --unified --json --compact</text>
     <g class="mobile">
-      <text x="44" y="145" class="ask">How’s the customer page doing?</text>
-      <text x="45" y="218" class="reply">Mira reviewed it. It’s still open.</text>
+      <text x="44" y="145" class="ask">What needs my attention today?</text>
+      <text x="45" y="218" class="reply">GitHub feedback and a GitLab review.</text>
       <text x="512" y="330" text-anchor="middle" class="evidence" style="fill:#cbbcff">“Can you add the creation date to the export?”</text>
     </g>
     <text x="978" y="379" class="counter" text-anchor="end">01 / 04</text>
