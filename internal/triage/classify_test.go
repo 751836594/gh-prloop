@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/751836594/gh-prloop/internal/github"
-	"github.com/751836594/gh-prloop/internal/review"
+	"github.com/junwen-lu/gh-prloop/internal/github"
+	"github.com/junwen-lu/gh-prloop/internal/review"
 )
 
 func TestTerminalChangeKeepsBucketWithoutRequestingAction(t *testing.T) {
@@ -212,7 +212,7 @@ func TestClassifyTimelineAndBuckets(t *testing.T) {
 		pr := github.PullRequest{
 			Repo:           "samanhappy/mcphub",
 			Number:         1913,
-			Author:         "751836594",
+			Author:         "junwen-lu",
 			Mergeable:      "MERGEABLE",
 			CIState:        "SUCCESS",
 			HeadCommitDate: t0,
@@ -230,7 +230,7 @@ func TestClassifyTimelineAndBuckets(t *testing.T) {
 				},
 			},
 		}
-		got := Classify(pr, "751836594", nil)
+		got := Classify(pr, "junwen-lu", nil)
 		if got.Bucket != BucketActionRequired {
 			t.Fatalf("got bucket %s, want %s", got.Bucket, BucketActionRequired)
 		}
@@ -243,7 +243,7 @@ func TestClassifyTimelineAndBuckets(t *testing.T) {
 		pr := github.PullRequest{
 			Repo:           "org/repo",
 			Number:         10,
-			Author:         "751836594",
+			Author:         "junwen-lu",
 			Mergeable:      "MERGEABLE",
 			CIState:        "SUCCESS",
 			HeadCommitDate: t0,
@@ -251,7 +251,7 @@ func TestClassifyTimelineAndBuckets(t *testing.T) {
 				{Author: &github.Author{Login: "coderabbitai", TypeName: "Bot"}, CreatedAt: t1, Body: "summary"},
 			},
 		}
-		got := Classify(pr, "751836594", nil)
+		got := Classify(pr, "junwen-lu", nil)
 		if got.Bucket != BucketWaitingReview {
 			t.Fatalf("got bucket %s, want %s", got.Bucket, BucketWaitingReview)
 		}
@@ -261,7 +261,7 @@ func TestClassifyTimelineAndBuckets(t *testing.T) {
 		pr := github.PullRequest{
 			Repo:           "kubescape/kubescape",
 			Number:         7096,
-			Author:         "751836594",
+			Author:         "junwen-lu",
 			Mergeable:      "MERGEABLE",
 			ReviewDecision: "CHANGES_REQUESTED",
 			CIState:        "SUCCESS",
@@ -270,7 +270,7 @@ func TestClassifyTimelineAndBuckets(t *testing.T) {
 				{Author: &github.Author{Login: "matthyx", TypeName: "User"}, State: "CHANGES_REQUESTED", SubmittedAt: t1, Body: "fix secret leak"},
 			},
 		}
-		got := Classify(pr, "751836594", nil)
+		got := Classify(pr, "junwen-lu", nil)
 		if got.Bucket != BucketAwaitingReReview {
 			t.Fatalf("got bucket %s, want %s", got.Bucket, BucketAwaitingReReview)
 		}
@@ -280,7 +280,7 @@ func TestClassifyTimelineAndBuckets(t *testing.T) {
 		pr := github.PullRequest{
 			Repo:           "projectdiscovery/katana",
 			Number:         2350,
-			Author:         "751836594",
+			Author:         "junwen-lu",
 			Mergeable:      "MERGEABLE",
 			ReviewDecision: "APPROVED",
 			CIState:        "FAILURE",
@@ -292,7 +292,7 @@ func TestClassifyTimelineAndBuckets(t *testing.T) {
 				{Name: "Test Builds (windows-latest)", Conclusion: "FAILURE"},
 			},
 		}
-		got := Classify(pr, "751836594", nil)
+		got := Classify(pr, "junwen-lu", nil)
 		if got.Bucket != BucketApprovedCIFail || !strings.Contains(got.Reason, "Test Builds (windows-latest)") {
 			t.Fatalf("got bucket %s (%s), want %s with check name", got.Bucket, got.Reason, BucketApprovedCIFail)
 		}
@@ -302,7 +302,7 @@ func TestClassifyTimelineAndBuckets(t *testing.T) {
 		pr := github.PullRequest{
 			Repo:           "projectdiscovery/katana",
 			Number:         2348,
-			Author:         "751836594",
+			Author:         "junwen-lu",
 			Mergeable:      "MERGEABLE",
 			CIState:        "SUCCESS",
 			HeadCommitDate: t0,
@@ -310,7 +310,7 @@ func TestClassifyTimelineAndBuckets(t *testing.T) {
 				{Author: &github.Author{Login: "Mzack9999", TypeName: "User"}, CreatedAt: t1, Body: "@coderabbitai review"},
 			},
 		}
-		got := Classify(pr, "751836594", nil)
+		got := Classify(pr, "junwen-lu", nil)
 		if got.Bucket != BucketWaitingReview {
 			t.Fatalf("got bucket %s, want %s", got.Bucket, BucketWaitingReview)
 		}
@@ -320,13 +320,13 @@ func TestClassifyTimelineAndBuckets(t *testing.T) {
 		pr := github.PullRequest{
 			Repo:           "walidboulanouar/freefall",
 			Number:         213,
-			Author:         "751836594",
+			Author:         "junwen-lu",
 			BaseRef:        "main",
 			Mergeable:      "CONFLICTING",
 			CIState:        "SUCCESS",
 			HeadCommitDate: t1,
 		}
-		got := Classify(pr, "751836594", nil)
+		got := Classify(pr, "junwen-lu", nil)
 		if got.Bucket != BucketConflicting || !got.IsActionable() {
 			t.Fatalf("got bucket %s (actionable=%v), want %s", got.Bucket, got.IsActionable(), BucketConflicting)
 		}
@@ -336,7 +336,7 @@ func TestClassifyTimelineAndBuckets(t *testing.T) {
 		pr := github.PullRequest{
 			Repo:           "projectdiscovery/nuclei",
 			Number:         9040,
-			Author:         "751836594",
+			Author:         "junwen-lu",
 			Mergeable:      "MERGEABLE",
 			ReviewDecision: "APPROVED",
 			CIState:        "SUCCESS",
@@ -353,7 +353,7 @@ func TestClassifyTimelineAndBuckets(t *testing.T) {
 				},
 			},
 		}
-		got := Classify(pr, "751836594", nil)
+		got := Classify(pr, "junwen-lu", nil)
 		if got.Bucket != BucketApproved || got.IsActionable() {
 			t.Fatalf("got bucket %s, want %s", got.Bucket, BucketApproved)
 		}

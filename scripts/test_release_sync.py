@@ -22,8 +22,8 @@ SAMPLE_CHANGELOG = """# Changelog
 ### Added
 - Initial v0.4.0 feature.
 
-[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.4.0...HEAD
-[0.4.0]: https://github.com/751836594/gh-prloop/releases/tag/v0.4.0
+[Unreleased]: https://github.com/junwen-lu/gh-prloop/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/junwen-lu/gh-prloop/releases/tag/v0.4.0
 """
 
 SAMPLE_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="880" height="440" aria-label="gh-prloop v0.4.0 showcase">
@@ -135,8 +135,8 @@ class ReleaseSyncTests(unittest.TestCase):
             changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
             self.assertIn("## [0.5.0] - 2026-12-22", changelog)
             self.assertIn("Add awesome feature `--awesome`.", changelog)
-            self.assertIn("[Unreleased]: https://github.com/751836594/gh-prloop/compare/v0.5.0...HEAD", changelog)
-            self.assertIn("[0.5.0]: https://github.com/751836594/gh-prloop/compare/v0.4.0...v0.5.0", changelog)
+            self.assertIn("[Unreleased]: https://github.com/junwen-lu/gh-prloop/compare/v0.5.0...HEAD", changelog)
+            self.assertIn("[0.5.0]: https://github.com/junwen-lu/gh-prloop/compare/v0.4.0...v0.5.0", changelog)
 
             # Second run must be a no-op
             self.assertEqual(rs.sync_repo(root, "0.5.0", "2026-12-22"), [])
@@ -150,8 +150,8 @@ class ReleaseSyncTests(unittest.TestCase):
             notes = rs.build_release_notes(root, "0.5.0")
             self.assertIn("Add awesome feature `--awesome`.", notes)
             self.assertIn("gh extension upgrade prloop", notes)
-            self.assertIn("brew install 751836594/tap/gh-prloop", notes)
-            self.assertIn("npx skills add 751836594/gh-prloop", notes)
+            self.assertIn("brew install junwen-lu/tap/gh-prloop", notes)
+            self.assertIn("npx skills add junwen-lu/gh-prloop", notes)
             self.assertIn("compare/v0.4.0...v0.5.0", notes)
 
             audit = rs.build_audit_report(root, "0.5.0")

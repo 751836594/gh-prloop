@@ -26,7 +26,7 @@ Keep responsibilities strictly separated:
 - Format all Go files with `gofmt` (Tabs for Go; see `.editorconfig`).
 - Group imports into two blocks separated by a blank line:
   1. Go standard library packages
-  2. Internal module packages (`github.com/751836594/gh-prloop/...`)
+  2. Internal module packages (`github.com/junwen-lu/gh-prloop/...`)
 - Keep core CLI packages dependency-free (zero external packages in `go.mod` unless explicitly approved for an optional subsystem such as a future TUI).
 
 ## 4. Error Handling & Exit Codes

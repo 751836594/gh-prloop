@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/751836594/gh-prloop/internal/github"
-	"github.com/751836594/gh-prloop/internal/render"
-	"github.com/751836594/gh-prloop/internal/review"
+	"github.com/junwen-lu/gh-prloop/internal/github"
+	"github.com/junwen-lu/gh-prloop/internal/render"
+	"github.com/junwen-lu/gh-prloop/internal/review"
 )
 
 func TestPackCopyAndJSONBundle(t *testing.T) {

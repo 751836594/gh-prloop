@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/751836594/gh-prloop/internal/gitlab"
-	"github.com/751836594/gh-prloop/internal/review"
-	"github.com/751836594/gh-prloop/internal/triage"
+	"github.com/junwen-lu/gh-prloop/internal/gitlab"
+	"github.com/junwen-lu/gh-prloop/internal/review"
+	"github.com/junwen-lu/gh-prloop/internal/triage"
 )
 
 // Schema v1 describes one source. Add optional fields without changing existing meanings.

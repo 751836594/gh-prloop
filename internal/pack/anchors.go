@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/751836594/gh-prloop/internal/review"
-	"github.com/751836594/gh-prloop/internal/triage"
+	"github.com/junwen-lu/gh-prloop/internal/review"
+	"github.com/junwen-lu/gh-prloop/internal/triage"
 )
 
 const (

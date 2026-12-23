@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/751836594/gh-prloop/cmd/prloop"
+	"github.com/junwen-lu/gh-prloop/cmd/prloop"
 )
 
 func main() {

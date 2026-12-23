@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/751836594/gh-prloop/internal/i18n"
+	"github.com/junwen-lu/gh-prloop/internal/i18n"
 )
 
 func (a *app) runCompletion(args []string) int {

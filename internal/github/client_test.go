@@ -34,7 +34,7 @@ func TestClientGraphQL(t *testing.T) {
 		var gotAuth string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			gotAuth = r.Header.Get("Authorization")
-			_, _ = w.Write([]byte(`{"data":{"viewer":{"login":"751836594"}}}`))
+			_, _ = w.Write([]byte(`{"data":{"viewer":{"login":"junwen-lu"}}}`))
 		}))
 		defer srv.Close()
 
@@ -48,7 +48,7 @@ func TestClientGraphQL(t *testing.T) {
 		if gotAuth != "Bearer test-tok" {
 			t.Fatalf("Authorization = %q, want Bearer test-tok", gotAuth)
 		}
-		if dst.Viewer.Login != "751836594" {
+		if dst.Viewer.Login != "junwen-lu" {
 			t.Fatalf("login = %q", dst.Viewer.Login)
 		}
 	})

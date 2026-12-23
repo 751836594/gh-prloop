@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/751836594/gh-prloop/internal/render"
+	"github.com/junwen-lu/gh-prloop/internal/render"
 )
 
 // FlagSpec describes a single CLI flag for bilingual help panels and shell completions.

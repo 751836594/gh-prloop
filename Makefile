@@ -1,6 +1,6 @@
 BINARY  := gh-prloop
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -s -w -X github.com/751836594/gh-prloop/cmd/prloop.Version=$(VERSION)
+LDFLAGS := -s -w -X github.com/junwen-lu/gh-prloop/cmd/prloop.Version=$(VERSION)
 
 .PHONY: help fmt fmt-check vet lint test cover build check check-sync release-prep sync-local sync-homebrew hooks install clean
 
@@ -10,7 +10,7 @@ help:
 	@echo "  make check-sync    Verify README/README_CN/SKILL.md flag coverage, versions, and demo SVG XML"
 	@echo "  make release-prep  Sync CHANGELOG, demo SVGs, and SKILL.md for VERSION=vX.Y.Z"
 	@echo "  make sync-local    Upgrade local gh-prloop extension and mirror SKILL.md locally"
-	@echo "  make sync-homebrew Trigger 751836594/homebrew-tap formula sync (optional VERSION=vX.Y.Z)"
+	@echo "  make sync-homebrew Trigger junwen-lu/homebrew-tap formula sync (optional VERSION=vX.Y.Z)"
 	@echo "  make test          Run unit tests with race detector"
 	@echo "  make cover         Show per-package test coverage"
 	@echo "  make fmt           Format all Go source files with gofmt"
@@ -67,9 +67,9 @@ sync-local:
 
 sync-homebrew:
 	@if [ "$(origin VERSION)" = "command line" ]; then \
-		gh workflow run update-gh-prloop.yml -R 751836594/homebrew-tap -f version="$(VERSION)"; \
+		gh workflow run update-gh-prloop.yml -R junwen-lu/homebrew-tap -f version="$(VERSION)"; \
 	else \
-		gh workflow run update-gh-prloop.yml -R 751836594/homebrew-tap; \
+		gh workflow run update-gh-prloop.yml -R junwen-lu/homebrew-tap; \
 	fi
 
 check: lint check-sync test build

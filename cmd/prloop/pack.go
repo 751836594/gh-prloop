@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/751836594/gh-prloop/internal/config"
-	"github.com/751836594/gh-prloop/internal/pack"
-	"github.com/751836594/gh-prloop/internal/render"
-	"github.com/751836594/gh-prloop/internal/review"
-	"github.com/751836594/gh-prloop/internal/triage"
+	"github.com/junwen-lu/gh-prloop/internal/config"
+	"github.com/junwen-lu/gh-prloop/internal/pack"
+	"github.com/junwen-lu/gh-prloop/internal/render"
+	"github.com/junwen-lu/gh-prloop/internal/review"
+	"github.com/junwen-lu/gh-prloop/internal/triage"
 )
 
 const (

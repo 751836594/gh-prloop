@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/751836594/gh-prloop/internal/review"
+	"github.com/junwen-lu/gh-prloop/internal/review"
 )
 
 // MRRef identifies a GitLab merge request by its full project path and project-scoped IID.

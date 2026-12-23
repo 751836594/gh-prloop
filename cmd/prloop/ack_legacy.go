@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/751836594/gh-prloop/internal/config"
-	"github.com/751836594/gh-prloop/internal/github"
-	"github.com/751836594/gh-prloop/internal/i18n"
+	"github.com/junwen-lu/gh-prloop/internal/config"
+	"github.com/junwen-lu/gh-prloop/internal/github"
+	"github.com/junwen-lu/gh-prloop/internal/i18n"
 )
 
 func (o ackOptions) validateLegacyImport(until string) error {

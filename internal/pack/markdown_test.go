@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/751836594/gh-prloop/internal/github"
-	"github.com/751836594/gh-prloop/internal/review"
-	"github.com/751836594/gh-prloop/internal/triage"
+	"github.com/junwen-lu/gh-prloop/internal/github"
+	"github.com/junwen-lu/gh-prloop/internal/review"
+	"github.com/junwen-lu/gh-prloop/internal/triage"
 )
 
 func TestRenderMarkdown(t *testing.T) {
@@ -17,7 +17,7 @@ func TestRenderMarkdown(t *testing.T) {
 			Number:          1913,
 			Title:           "fix(oauth): parse RFC 9728 resource_metadata",
 			URL:             "https://github.com/samanhappy/mcphub/pull/1913",
-			HeadRepo:        "751836594/mcphub",
+			HeadRepo:        "junwen-lu/mcphub",
 			HeadRef:         "fix/oauth-www-authenticate",
 			BaseRef:         "main",
 			HeadSHA:         "0c43fad49ceb633d",

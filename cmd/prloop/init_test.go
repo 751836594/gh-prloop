@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/751836594/gh-prloop/internal/config"
+	"github.com/junwen-lu/gh-prloop/internal/config"
 )
 
 func TestInitNonInteractiveAndForce(t *testing.T) {

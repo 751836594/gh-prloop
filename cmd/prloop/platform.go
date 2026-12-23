@@ -15,10 +15,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/751836594/gh-prloop/internal/config"
-	"github.com/751836594/gh-prloop/internal/github"
-	"github.com/751836594/gh-prloop/internal/gitlab"
-	"github.com/751836594/gh-prloop/internal/review"
+	"github.com/junwen-lu/gh-prloop/internal/config"
+	"github.com/junwen-lu/gh-prloop/internal/github"
+	"github.com/junwen-lu/gh-prloop/internal/gitlab"
+	"github.com/junwen-lu/gh-prloop/internal/review"
 )
 
 const (

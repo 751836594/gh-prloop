@@ -15,7 +15,7 @@ if command -v gh >/dev/null 2>&1; then
     echo "Upgrading gh-prloop extension..."
     gh extension upgrade prloop || echo "warning: gh extension upgrade failed (offline or local build); skipping" >&2
   else
-    echo "note: gh prloop extension not installed (install with: gh extension install 751836594/gh-prloop)"
+    echo "note: gh prloop extension not installed (install with: gh extension install junwen-lu/gh-prloop)"
   fi
 fi
 

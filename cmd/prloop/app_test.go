@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/751836594/gh-prloop/internal/config"
-	"github.com/751836594/gh-prloop/internal/github"
-	"github.com/751836594/gh-prloop/internal/render"
-	"github.com/751836594/gh-prloop/internal/review"
-	"github.com/751836594/gh-prloop/internal/triage"
+	"github.com/junwen-lu/gh-prloop/internal/config"
+	"github.com/junwen-lu/gh-prloop/internal/github"
+	"github.com/junwen-lu/gh-prloop/internal/render"
+	"github.com/junwen-lu/gh-prloop/internal/review"
+	"github.com/junwen-lu/gh-prloop/internal/triage"
 )
 
 type fakeService struct {
@@ -237,39 +237,39 @@ func TestAppRoutingAndExitCodes(t *testing.T) {
 func TestAppInbox(t *testing.T) {
 	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 	svc := &fakeService{
-		viewer: "751836594",
+		viewer: "junwen-lu",
 		openPRs: []github.PullRequest{
 			{
 				Repo: "samanhappy/mcphub", Number: 1913, Title: "fix(oauth): parse header",
-				URL: "https://github.com/samanhappy/mcphub/pull/1913", Author: "751836594",
+				URL: "https://github.com/samanhappy/mcphub/pull/1913", Author: "junwen-lu",
 				Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0,
 				Comments: []github.Comment{
 					{Author: &github.Author{Login: "samanhappy", TypeName: "User"}, CreatedAt: t0.Add(time.Hour), Body: "Please handle slash"},
 				},
 			},
 			{
-				Repo: "org/conflict", Number: 2, Title: "fix: conflict", Author: "751836594",
+				Repo: "org/conflict", Number: 2, Title: "fix: conflict", Author: "junwen-lu",
 				BaseRef: "main", Mergeable: "CONFLICTING", CIState: "SUCCESS", HeadCommitDate: t0,
 			},
 			{
-				Repo: "org/cifail", Number: 3, Title: "fix: ci fail", Author: "751836594",
+				Repo: "org/cifail", Number: 3, Title: "fix: ci fail", Author: "junwen-lu",
 				Mergeable: "MERGEABLE", CIState: "FAILURE", HeadCommitDate: t0,
 			},
 			{
-				Repo: "org/approved-fail", Number: 4, Title: "fix: approved fail", Author: "751836594",
+				Repo: "org/approved-fail", Number: 4, Title: "fix: approved fail", Author: "junwen-lu",
 				Mergeable: "MERGEABLE", ReviewDecision: "APPROVED", CIState: "FAILURE", HeadCommitDate: t0,
 			},
 			{
-				Repo: "org/approved", Number: 5, Title: "fix: approved", Author: "751836594",
+				Repo: "org/approved", Number: 5, Title: "fix: approved", Author: "junwen-lu",
 				Mergeable: "MERGEABLE", ReviewDecision: "APPROVED", CIState: "SUCCESS", HeadCommitDate: t0,
 			},
 			{
-				Repo: "org/re-review", Number: 6, Title: "fix: addressed", Author: "751836594",
+				Repo: "org/re-review", Number: 6, Title: "fix: addressed", Author: "junwen-lu",
 				Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0.Add(2 * time.Hour),
 				Reviews: []github.Review{{Author: &github.Author{Login: "rev", TypeName: "User"}, State: "CHANGES_REQUESTED", SubmittedAt: t0, Body: "fix"}},
 			},
 			{
-				Repo: "org/clean", Number: 7, Title: "fix: clean pr", Author: "751836594",
+				Repo: "org/clean", Number: 7, Title: "fix: clean pr", Author: "junwen-lu",
 				Mergeable: "MERGEABLE", CIState: "SUCCESS", HeadCommitDate: t0,
 			},
 		},
@@ -308,9 +308,9 @@ func TestAppInbox(t *testing.T) {
 
 	// Inbox zero with hidden PRs prints tip.
 	hClean := newTestHarness(&fakeService{
-		viewer: "751836594",
+		viewer: "junwen-lu",
 		openPRs: []github.PullRequest{
-			{Repo: "org/clean", Number: 7, Author: "751836594", Mergeable: "MERGEABLE", CIState: "SUCCESS"},
+			{Repo: "org/clean", Number: 7, Author: "junwen-lu", Mergeable: "MERGEABLE", CIState: "SUCCESS"},
 		},
 	}, nil)
 	if code := hClean.app.run(context.Background(), nil); code != 0 || !strings.Contains(hClean.stdout.String(), "Inbox zero") || !strings.Contains(hClean.stdout.String(), "inbox --all") {
@@ -327,10 +327,10 @@ func TestAppInbox(t *testing.T) {
 func TestAppCIAndPack(t *testing.T) {
 	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 	svc := &fakeService{
-		viewer: "751836594",
+		viewer: "junwen-lu",
 		pr: github.PullRequest{
 			Repo: "kubescape/kubescape", Number: 7102, Title: "fix(k8scveindex): normalize component",
-			URL: "https://github.com/kubescape/kubescape/pull/7102", HeadRepo: "751836594/kubescape",
+			URL: "https://github.com/kubescape/kubescape/pull/7102", HeadRepo: "junwen-lu/kubescape",
 			HeadRef: "fix/cve", BaseRef: "master", HeadSHA: "abcdef1234567890", HeadCommitDate: t0,
 			Mergeable: "MERGEABLE", CIState: "FAILURE",
 			ChangedFiles: []string{"core/pkg/k8scveindex/index.go"},
@@ -404,7 +404,7 @@ func TestAppCIAndPack(t *testing.T) {
 
 func TestAppAutoDetectCurrentPR(t *testing.T) {
 	svc := &fakeService{
-		viewer: "751836594",
+		viewer: "junwen-lu",
 		pr: github.PullRequest{
 			Repo: "org/app", Number: 42, Title: "feat: auto-detect",
 			URL: "https://github.com/org/app/pull/42", Mergeable: "MERGEABLE", CIState: "SUCCESS",
@@ -695,7 +695,7 @@ func TestAppConfigAndInboxFilters(t *testing.T) {
 func TestAppStatsAndPullSharkProgress(t *testing.T) {
 	svc := &fakeService{
 		stats: github.UserStats{
-			Login:     "751836594",
+			Login:     "junwen-lu",
 			Name:      "Steven",
 			TotalPRs:  712,
 			MergedPRs: 427,
@@ -1166,7 +1166,7 @@ func TestAppLanguageSelectionAndChineseUI(t *testing.T) {
 	}
 
 	svc := &fakeService{
-		viewer: "751836594",
+		viewer: "junwen-lu",
 		openPRs: []github.PullRequest{
 			{
 				Repo: "org/a", Number: 1, Title: "fix: auth", URL: "https://github.com/org/a/pull/1",
@@ -1196,7 +1196,7 @@ func TestAppLanguageSelectionAndChineseUI(t *testing.T) {
 			302: "--- FAIL: TestFlakeBeta (1.0s)\nwait for an upstream update\n",
 		},
 		stats: github.UserStats{
-			Login: "751836594", Name: "Steven", TotalPRs: 20, MergedPRs: 16, OpenPRs: 2, ClosedPRs: 2,
+			Login: "junwen-lu", Name: "Steven", TotalPRs: 20, MergedPRs: 16, OpenPRs: 2, ClosedPRs: 2,
 			RecentRepos: []github.RepoStatCount{{Repo: "org/a", Count: 10, Stars: 120}},
 		},
 	}

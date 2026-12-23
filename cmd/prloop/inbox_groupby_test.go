@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/junwen-lu/gh-prloop/internal/github"
 )
 
 func TestInboxGroupByRepoTextAndMarkdown(t *testing.T) {
