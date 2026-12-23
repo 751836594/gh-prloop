@@ -2,35 +2,37 @@
 
 **English** | [简体中文](ROADMAP_CN.md) | [README](README.md)
 
-Whether you build with an AI assistant, contribute code, or review changes, you should be able to answer four questions without learning the details of GitHub or GitLab.
+## Vision
 
-1. What needs my attention?
-2. What happened?
-3. What should happen next?
-4. What changed since last time?
+**Make code follow-up effortless, regardless of technical expertise.**
 
-Our priorities evolve with feedback from users.
+Whether you build with an AI assistant, contribute code, or review changes, you should be able to ask about the work in your own words. Your assistant explains what happened. `gh-prloop` provides the evidence, and you decide what to do.
 
 ## Shipped
 
-`gh-prloop` works with pull requests on GitHub and merge requests on GitLab.com and self-managed GitLab.
+| Question | What you can do today |
+| --- | --- |
+| What needs my attention? | Use `inbox` as an author or reviewer. Bot comments are filtered by default. |
+| What happened? | Check one PR or MR with `status`. Add `--timeline` for recent feedback and commits. |
+| What should I do next? | Group similar failures with `ci --failed`. Use `pack` to read feedback alongside code and error excerpts. |
+| What changed since last time? | Compare inbox snapshots with `inbox --changes`, monitor a queue with `watch`, or snooze non-blocking feedback locally with `ack`. |
 
-- Find feedback and review requests that need your attention (`inbox`). Each inbox covers one platform and one role, with bot noise filtered by default.
-- Group similar CI failures across changes (`ci`) and gather feedback, code snippets, and error excerpts for a coding agent (`pack`).
-- Snooze non-blocking feedback locally (`ack`), compare inbox snapshots (`inbox --changes`), and monitor the queue (`watch`).
+The [official Skill](skills/gh-prloop/SKILL.md) guides assistants to start with `status` and compact JSON. GitHub, GitLab.com, and self-managed GitLab are supported. Local state is separate by platform, host, and account.
 
-## Now — Check the progress of a change
+## Now — Get a clear answer about one change
 
-- Give people and agents the same status, supporting evidence, and suggested next step. Flag missing information.
-- Answer “How's my change doing?” with a short summary. Fetch discussions, diffs, and logs only as needed.
-- Organize the [agent skill](skills/gh-prloop/SKILL.md) around everyday requests. Simplify setup and sign-in for both the standalone CLI and the `gh` extension.
-- Keep local data separate by platform, host, and account. Preserve existing data when upgrading.
-- Establish a baseline for how accurately and efficiently agents handle common tasks.
+- Show what supports a suggested next step and flag gaps in review history or CI results.
+- Check how often assistants get everyday questions right and how many queries they need. Keep the first answer short and load details on demand.
+- Simplify setup and sign-in for the standalone CLI and the `gh` extension. Keep existing data available across upgrades.
 
 ## Next — One inbox for GitHub and GitLab
 
-- Bring together changes you submitted and requests for your review across configured GitHub and GitLab accounts. Show each change once and explain why it needs attention.
-- If one source is unavailable, keep results from the others and identify what couldn't be checked.
+Today each inbox covers one platform and one role. We plan to bring your changes and review requests together across configured accounts.
+
+- Show each change once and explain why it needs attention.
+- If one source is unavailable, keep the other results and identify what could not be checked.
+
+Our priorities may change as we learn from users.
 
 ## Later
 

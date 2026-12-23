@@ -1,67 +1,149 @@
-# gh-prloop
+# ![gh-prloop](docs/banner.svg)
+
+[English](README.md) · [使用 AI 助手](#使用-ai-助手) · [安装](#安装) · [命令](#使用方式) · [路线图](ROADMAP_CN.md)
+
+**知道发生了什么，也知道下一步该做什么。**
+
+`gh-prloop` 在本地整理 GitHub 和 GitLab 上的评审意见、代码改动和检查结果。你可以用自己的话问 AI 助手，也可以直接在终端查看。默认只读。
+
+![助手跟进客户页面的改动。评审人希望导出表格多一列，三项改动遇到同样的登录超时。修复已合并，是否上线还需核实。](docs/demo_zh.svg)
+
+- **知道该谁跟进。** 过滤机器人留言，对照回复和提交，分清哪些意见需要你处理、哪些改动还在等复审。
+- **少走弯路。** 三项改动都遇到登录超时？先查查它们的共同点，再决定要不要改代码。
+- **让助手少读一点。** [官方 Skill](skills/gh-prloop/SKILL.md) 会引导助手按需查询。问“合并了吗”，只查状态。追问“改哪里”，再看代码。
+
+<details>
+<summary>查看示例对话和对应命令</summary>
+
+示例使用虚构项目，默认平台是 GitHub。试用时，请把 `customers` 和 `team/crm#128` 换成自己的关键词和改动编号。
+
+**昨天做的客户页面，现在怎么样了？** Mira 看过了，改动还没合并。这里仅搜索仍开放的改动，`--all` 会把等待复审的改动也列出来。
+
+```bash
+gh prloop inbox --all --match customers --json --compact
+```
+
+**那我需要改哪里？** Mira 希望导出的表格多一列，显示每位客户的创建日期。
+
+```bash
+gh prloop pack team/crm#128 --json --compact --ci=false
+```
+
+**检查没通过，是我改坏了吗？** 另外两项改动也遇到了同样的登录超时，原因还不能确定。
+
+```bash
+gh prloop ci --failed --json --compact
+```
+
+**我改好之后，有新进展吗？** Lin 在 10:42 UTC 合并了改动。是否已上线，还要看发布记录。
+
+```bash
+gh prloop status team/crm#128 --json
+```
+
+</details>
 
 [![CI](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml/badge.svg)](https://github.com/751836594/gh-prloop/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/751836594/gh-prloop)](https://github.com/751836594/gh-prloop/releases/latest)
-[![Platforms](https://img.shields.io/badge/Platforms-GitHub%20PR%20%C2%B7%20GitLab%20MR-f97316)](https://github.com/751836594/gh-prloop/blob/main/README_CN.md#%E5%B9%B3%E5%8F%B0%E8%83%BD%E5%8A%9B%E5%AF%B9%E7%85%A7)
-[![Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20(Go%20stdlib)-10b981)](go.mod)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-[English](README.md) | **简体中文** | [路线图](ROADMAP_CN.md)
+<a name="配合-coding-agent-使用内置官方-skill"></a>
 
-**在终端里跟进 GitHub 的拉取请求（PR）和 GitLab 的合并请求（MR）。**
+## 使用 AI 助手
 
-> `tuicr` 解决推送前（Pre-PR）的本地审查，`gh-dash` 帮你浏览 PR 列表。
-> **`gh-prloop`** 过滤机器人噪音，列出需要你处理的评审反馈，并将讨论与代码变更打包成 Markdown 交给 Coding Agent。它可以诊断 **GitHub 和 GitLab** 的 CI 失败，支持自建 GitLab 实例。
+用 Codex、Claude Code 等能运行本地命令的助手打开项目。把这段话发给助手，必要时附上项目链接。
 
-- **双平台统一跟进（GitHub PR + GitLab MR）**：支持作者与审稿人双视角收件箱和评审上下文打包，兼容 GitHub.com、GitLab.com 与企业自建 GitLab（`--platform github|gitlab|auto`）。
-- **核心零外部依赖**：纯 Go 标准库实现，编译极快、单二进制分发。
-- **默认只读安全（Safe-by-Default）**：绝不在后台替你强推分支、关闭 PR/MR 或代发评论。
-- **时间线感知分诊**：结合提交、留言和本地已读时间，判断哪些反馈需要跟进。在 GitLab 上分别追踪 MR 首页反馈和各行内讨论。
-- **防误伤 Approved PR/MR**：单独拆分 `APPROVED_CI_FAIL` 分组，防止因为一个外部 Flake 盲目强推冲掉已有 Approval。
-- **给编程助手的精简结果** — 用 `status` 查询单个 PR 或 MR。给 `inbox`、`pack` 或 `ci` 加上 `--json --compact` 即可获取摘要。需要对照评论和代码时，再读取完整的 Markdown 评审包。
+> 帮我安装 `751836594/gh-prloop` 的命令行工具和官方 Skill。使用当前项目和已有的登录信息。如果不确定项目、平台地址或账号，请先问我。安装后请用只读方式查一下我有哪些待办，说明原因并附上链接。
 
-![查看 GitHub PR 待办、跟进 GitLab MR 时间线、归类 CI 失败并打包评审上下文](docs/demo_zh.svg)
+接着可以问“谁在等我评审？”或“检查为什么没通过？”要跟进某项改动，可以提供功能名、分支名或链接。
 
-### 平台能力对照
+**给 AI 助手的指引** · 请阅读 [SKILL.md](skills/gh-prloop/SKILL.md)，确认权限和查询范围。有足够依据回答问题时就停止查询。已知改动编号时，用 `status REF --json` 查进度。`inbox`、`pack` 和 `ci` 可搭配 `--json --compact` 获取摘要。
 
-| 能力 | GitHub PR | GitLab MR（`gitlab.com` 及自建实例） |
-|---|:---:|:---:|
-| `inbox` — 作者/审稿人分诊、Bot 过滤、`--format md`、`--json`、`--group-by repo`、`--sort`、`--stale`、`--cache`、`--changes` | ✅ | ✅ |
-| `status` — 合并状态、评审结果、CI 和可选的反馈时间线 | ✅ | ✅ |
-| `pack` — 作者/审稿人 Markdown/JSON 打包、`--diff`、`--file`、`file:line` 与 blob 锚点、`--copy` | ✅ | ✅ |
-| `ack` — 在本地标记非阻塞反馈已读 | ✅ | ✅ |
-| `watch` — 监控队列变化，可选桌面通知 | ✅ | ✅ |
-| `ci` / `ack --ci` — CI 诊断与本地静默偶发失败 | ✅ | ✅ |
-| `ci --rerun-flakes`（含 `--dry-run` 预览） | ✅ | — |
-| `stats` / `doctor` / `init` — 贡献统计、自检与配置向导 | ✅ | ✅ |
+<details>
+<summary>手动安装 Skill</summary>
 
----
+请先[安装命令行工具并登录](#安装)，再给助手安装官方 Skill。
+
+```bash
+npx skills add 751836594/gh-prloop
+```
+
+也可以把 [SKILL.md](skills/gh-prloop/SKILL.md) 复制到 `~/.agents/skills/gh-prloop/` 或 `~/.claude/skills/gh-prloop/`。
+
+</details>
 
 ## 安装
 
-### 作为 `gh` CLI 扩展安装（推荐，提供预编译二进制，无需本机安装 Go）
+任选一种安装方式，都支持 GitHub 和 GitLab。如果安装了独立程序，请把示例中的 `gh prloop` 换成 `gh-prloop`。
+
+### GitHub CLI 扩展
+
+如果已在使用 [GitHub CLI](https://cli.github.com/)，可以直接安装扩展。
+
 ```bash
 gh extension install 751836594/gh-prloop
 ```
 
-### 或通过 Homebrew 安装（macOS / Linux，免 Go 且自动安装三端 Shell 补全）
+### 独立安装
+
+macOS 和 Linux 用户可以通过 Homebrew 安装预编译程序和 Shell 补全。
+
 ```bash
 brew install 751836594/tap/gh-prloop
 ```
 
-### 或使用 Go 独立安装
+也可以用 Go 从源码安装。
+
 ```bash
 go install github.com/751836594/gh-prloop@latest
 ```
 
-- **GitHub 认证**：自动读取 `GH_TOKEN`、`GITHUB_TOKEN`，或直接复用当前已登录的 `gh auth token` 会话。
-- **GitLab 认证**：优先读取 `GITLAB_TOKEN`，其次复用对应主机已登录的 `glab` 凭据（自建实例在 `~/.config/gh-prloop/config.json` 中设置 `"gitlabHost": "gitlab.example.com"`）。
+### GitHub
 
----
+使用已有的 `gh` 登录信息（可运行 `gh auth login` 登录），或使用 `GH_TOKEN`、`GITHUB_TOKEN`。
+
+```bash
+gh prloop inbox --platform github
+```
+
+### GitLab
+
+使用对应主机的 `glab` 登录信息或 `GITLAB_TOKEN`。GitLab 默认连接 `gitlab.com`。
+
+如果使用**公司内部部署的 GitLab**，请在首次查询前确认主机地址。需要配置时，可运行交互式向导，在本地保存地址并将 GitLab 设为默认平台。
+
+```bash
+gh prloop init --platform gitlab
+```
+
+然后查看 GitLab 收件箱。
+
+```bash
+gh prloop inbox --platform gitlab
+```
+
+## 接下来要做什么
+
+我们希望无论技术背景如何，每个人都能轻松跟进从评审到合并的整个过程。`gh-prloop` 提供依据，助手负责解释，**下一步由你决定**。
+
+你可以跟进自己的 GitHub 拉取请求（PR）和 GitLab 合并请求（MR），也可以评审别人的改动。目前每个收件箱对应一个平台和一种角色。下一步计划把这些待办汇总到[一个收件箱](ROADMAP_CN.md)。之后，我们希望能展示上次评审以来的变化。
 
 ## 使用方式
 
-### 查看单个 PR 或 MR 的进展
+在项目目录里，`--platform auto` 会根据 Git 远程仓库识别平台。未指定改动、也未设置平台时，默认使用 GitHub。
+
+```bash
+gh prloop status --platform auto
+gh prloop inbox --platform auto --role reviewer
+gh prloop ci --platform auto --failed --summary
+```
+
+“上次查看待办之后，有什么新进展？”首次运行 `gh prloop inbox --changes` 会在本地保存快照。再次运行时，会和该收件箱上一次 `--changes` 的结果对比。
+
+本地状态按平台、主机和账号隔离。Go 核心没有第三方依赖，不调用大模型。只有显式请求重跑符合条件的 GitHub Actions 任务时，`gh-prloop` 才会写入远端。
+
+<details>
+<summary><a name="查看单个-pr-或-mr-的进展"></a><a name="status"></a><strong>status</strong> · 合并了吗？查看改动状态和评审时间线</summary>
 
 ```bash
 gh prloop status                              # 当前分支
@@ -77,7 +159,11 @@ gh prloop status 'group/project!42' --timeline --json
 
 加上 `--timeline` 可按时间顺序查看最多八条事件，优先保留当前评审决定、待处理反馈和最近的作者活动。开放的改动会附带作者视角的 `bucket`。同一行（`line`）可以有多条讨论。有 `discussionId` 时用它关联回复，再查看 `resolved`、`outdated` 和可选的 `diffSide`。仅凭 `author_comment` 无法判断问题已解决。历史不完整、缺少时间或配置不可读（`config_unavailable`）时查看 `warnings`，原文超过 240 个字符时会标记 `truncated`。
 
-### 1. 智能分诊你的 Open PR / MR 收件箱（支持 GitHub 与 GitLab）
+</details>
+
+<details>
+<summary><a name="1-智能分诊你的-open-pr--mr-收件箱支持-github-与-gitlab"></a><a name="inbox"></a><strong>inbox</strong> · 有哪些事情需要我处理？</summary>
+
 ```bash
 gh prloop                        # GitHub：默认只展示需要关注的 PR（含 APPROVED_CI_FAIL 提醒）
 gh prloop inbox --platform gitlab  # GitLab：分诊你的 Open MR（也支持 defaultPlatform / --platform auto）
@@ -178,7 +264,11 @@ GitLab 收件箱需要显式传入 `--cache` 和时长才会启用缓存。`cach
 
 GitLab 的 `inbox --changes` 和 `watch` 增量 JSON 顶层包含 `"platform": "gitlab"`，每条变化的 `key` 形如 `group/subgroup/project!123`。新进入队列的 MR 仍使用 `NEW_PR`。`REMOVED` 表示 MR 离开了本次查询的开放队列，最终状态尚未确认。
 
-### 2. 诊断 GitHub 和 GitLab 的 CI 失败
+</details>
+
+<details>
+<summary><a name="2-诊断-github-和-gitlab-的-ci-失败"></a><a name="ci"></a><strong>ci</strong> · 这些检查为什么失败？</summary>
+
 ```bash
 gh prloop ci                                # 自动推断当前 Git 分支对应的 PR
 gh prloop ci owner/repo#123
@@ -230,7 +320,11 @@ GitLab 只诊断当前提交上会阻塞流水线的失败任务，跳过已被�
 
 GitLab MR 引用、来自已配置主机或其别名的 HTTPS MR 链接会选用 GitLab。也可以用 `--platform github|gitlab|auto` 选择平台。重跑及 `--dry-run` 预览仅适用于 GitHub Actions。
 
-### 3. 一键打包跟进与评审上下文喂给 Coding Agent（GitHub & GitLab）
+</details>
+
+<details>
+<summary><a name="3-一键打包跟进与评审上下文喂给-coding-agentgithub--gitlab"></a><a name="pack"></a><strong>pack</strong> · 把评审原文和相关代码放在一起</summary>
+
 ```bash
 gh prloop pack                              # 默认在 GitHub 上查找当前分支对应的 PR
 gh prloop pack owner/repo#123               # GitHub PR 精简 Markdown 上下文（含评论 ID/直达链接、行内 diffHunk 与 file:line 片段）
@@ -280,7 +374,11 @@ Pack 根据 Markdown 链接的目标地址定位代码，支持相对链接和�
 
 GitLab 的 CI 部分默认附带可用的流水线状态和链接，流水线失败时还会附带诊断。用 `--ci=false` 跳过 CI 详情。如果 GitLab 省略了部分 diff，Markdown 最多列出 5 个受影响的文件，并汇总其余数量。GitLab 的普通 `--json` 输出包含完整的 `warnings` 列表和 `pr` 字段，并带有 `"platform": "gitlab"`。
 
-### 4. 本地标记已读与已知 CI 波动静默
+</details>
+
+<details>
+<summary><a name="4-本地标记已读与已知-ci-波动静默"></a><a name="ack"></a><strong>ack</strong> · 在本地暂停反馈和已知失败的提醒</summary>
+
 ```bash
 gh prloop ack owner/repo#123                 # 标记已读，直到该 PR 有新的真人活动再重新浮出
 gh prloop ack owner/repo#123 --note "周六合并" --until 3d  # 附带本地备忘，并在 3 天后自动重新浮出提醒
@@ -348,7 +446,11 @@ gh prloop ack --platform gitlab --ci --clear
 
 GitLab 的 CI 确认记录保存在对应主机和账号目录下的 `ci/state.json`。将 `--ci` 与 `--list`、`--undo` 或 `--clear` 搭配使用时，只操作 CI 确认记录。`--no-acks` 同时忽略反馈已读和 CI 确认记录。
 
-### 5. 只读后台监控 PR / MR 增量变化（支持桌面通知）
+</details>
+
+<details>
+<summary><a name="5-只读后台监控-pr--mr-增量变化支持桌面通知"></a><a name="watch"></a><strong>watch</strong> · 有新进展时提醒我</summary>
+
 ```bash
 gh prloop watch --interval 5m                 # 每 5 分钟静默轮询，仅在有新动态时输出增量卡片
 gh prloop watch --interval 2m --notify        # 检测到合并/新反馈/冲突/CI 变更时推送 macOS/Linux 桌面通知
@@ -360,7 +462,11 @@ gh prloop watch --platform gitlab --count 2 --json
 
 在两个平台上，`watch` 和手动运行的 `inbox --changes` 各用自己的基线。切换账号后请重启 `watch`。GitLab `watch` 读取本地已读记录，每轮都实时拉取数据。不同角色、项目和 `--bucket` 筛选组合各自保存基线。用 `--count` 限定轮询次数，用 `--json` 逐行输出基线和变化事件。
 
-### 6. 贡献统计、配置向导与环境一键自检（`stats` / `init` / `doctor`）
+</details>
+
+<details>
+<summary><a name="6-贡献统计配置向导与环境一键自检stats--init--doctor"></a><a name="stats"></a><strong>stats · init · doctor</strong> · 查看贡献统计、设置账号或检查连接</summary>
+
 ```bash
 gh prloop stats
 gh prloop stats --json
@@ -377,7 +483,11 @@ GitLab 的 `stats` 统计你发起的 MR。合并率为 `已合并 / (已合并 
 
 GitLab 的 `doctor` 对配置的主机和当前账号执行只读检查。`init --platform` 会将所选平台写入 `defaultPlatform`。交互运行 `init --platform gitlab` 时，会询问 `gitlabHost` 和 `gitlabRemoteHosts`。
 
-### 7. Shell 自动补全（`zsh` / `bash` / `fish`）与全子命令双语 `--help`
+</details>
+
+<details>
+<summary><a name="7-shell-自动补全zsh--bash--fish与全子命令双语---help"></a><a name="completion"></a><strong>completion</strong> · 命令补全和帮助</summary>
+
 零依赖生成三端自动补全脚本（一键 Tab 补全子命令、全部参数以及 `--platform` / `--bucket` / `--role` / `--lang` / `--format` 枚举值，同时兼容 `gh prloop` 与独立二进制 `gh-prloop`）：
 ```bash
 eval "$(gh prloop completion zsh)"        # 加入 ~/.zshrc 永久生效
@@ -394,7 +504,11 @@ gh prloop help pack --lang zh
 
 运行 `gh prloop <command> --help` 可查看完整参数（`--lang`、`--platform`、`--role`、`--group-by`、`--sort`、`--stale`、`--exclude-repo`、`--format`、`--raw`、`--copy`、`--no-color`、`--verbose`、`--changes`、`--no-acks`、`--no-drafts`、`--bucket`、`--cache`、`--include-bots`、`--ignore-bots`、`--ci=false`、`--anchors=false`、`--file`、`--max-diff-lines`、`--rerun-flakes`、`--all-flakes`、`--dry-run`、`--note`、`--until`、`--yes`、`--force`、`--interval`、`--count`、`--notify` 等）。
 
-### 界面语言切换（`en` / `zh` / `auto`）
+</details>
+
+<details>
+<summary><strong>--lang</strong> · 界面语言</summary>
+
 支持在英文（默认）与简体中文终端界面之间切换，优先级：`--lang` > 环境变量 `GH_PRLOOP_LANG` > `config.json` 中的 `"lang"` > 默认 `en`：
 ```bash
 gh prloop --lang zh                        # 中文分诊收件箱
@@ -402,7 +516,11 @@ gh prloop ci --failed --summary --lang zh  # 中文 CI 根因聚类汇总
 gh prloop stats --lang auto                # 按 LC_ALL / LC_MESSAGES / LANG 自动识别
 ```
 
-### 可选配置文件（`~/.config/gh-prloop/config.json`）
+</details>
+
+<details>
+<summary><strong>config.json</strong> · 默认设置、过滤规则和自建主机</summary>
+
 可通过 JSON 持久化默认配置（命令行参数始终优先生效，支持 `GH_PRLOOP_CONFIG_DIR` 与 `XDG_CONFIG_HOME`）：
 ```json
 {
@@ -415,52 +533,47 @@ gh prloop stats --lang auto                # 按 LC_ALL / LC_MESSAGES / LANG 自
 }
 ```
 
-- `defaultPlatform` 为 `inbox`、`watch`、`stats`、`doctor` 及省略引用的 `ci`、`pack` 和 `ack` 选择 `github`（默认）、`gitlab` 或 `auto`。用 `--platform github|gitlab|auto` 覆盖此设置。省略引用时，`auto` 根据 Git 远程仓库的拉取地址判断。没有匹配或同时匹配到两个平台时，请传入 `--platform github` 或 `--platform gitlab`。
+- `defaultPlatform` 为 `inbox`、`watch`、`stats`、`doctor` 及省略引用的 `status`、`ci`、`pack` 和 `ack` 选择 `github`（默认）、`gitlab` 或 `auto`。用 `--platform github|gitlab|auto` 覆盖此设置。省略引用时，`auto` 根据 Git 远程仓库的拉取地址判断。没有匹配或同时匹配到两个平台时，请传入 `--platform github` 或 `--platform gitlab`。
 - `gitlabHost` 设置 GitLab API 主机，格式为 `host[:port]`，不带协议，默认为 `gitlab.com`。API 请求发往此主机，认证使用该主机的凭据。
 - `gitlabRemoteHosts` 指定可选的主机别名，用于识别 Git 远程仓库的拉取地址和 HTTPS MR 链接，例如 `["gitlab-mirror.example.com"]`。HTTPS 地址的主机和端口（默认 443）必须与配置匹配。SSH 可以使用不同的端口。
 
----
+</details>
 
-## 配合 Coding Agent 使用（内置官方 Skill）
+<details>
+<summary><a name="平台能力对照"></a>平台能力对照</summary>
 
-只记得项目名、分支或链接，也可以直接问助手“我的修改合并了吗？”“哪些反馈需要我改代码？”或“这些检查为什么失败？”
+| 能力 | GitHub PR | GitLab MR（`gitlab.com` 及自建实例） |
+|---|:---:|:---:|
+| `inbox` — 作者/审稿人分诊、Bot 过滤、`--format md`、`--json`、`--group-by repo`、`--sort`、`--stale`、`--cache`、`--changes` | ✅ | ✅ |
+| `status` — 合并状态、评审结果、CI 和可选的反馈时间线 | ✅ | ✅ |
+| `pack` — 作者/审稿人 Markdown/JSON 打包、`--diff`、`--file`、`file:line` 与 blob 锚点、`--copy` | ✅ | ✅ |
+| `ack` — 在本地标记非阻塞反馈已读 | ✅ | ✅ |
+| `watch` — 监控队列变化，可选桌面通知 | ✅ | ✅ |
+| `ci` / `ack --ci` — CI 诊断与本地静默偶发失败 | ✅ | ✅ |
+| `ci --rerun-flakes`（含 `--dry-run` 预览） | ✅ | — |
+| `stats` / `doctor` / `init` — 贡献统计、自检与配置向导 | ✅ | ✅ |
 
-Skill 会引导助手用 `status` 查看单条变更，用精简 JSON 查询 GitHub 和 GitLab 上的待办、反馈和失败检查。
-
-使用 Agent Skills CLI 一键安装：
-```bash
-npx skills add 751836594/gh-prloop
-```
-
-或手动将 [skills/gh-prloop/SKILL.md](skills/gh-prloop/SKILL.md) 复制到你的 Agent Skills 目录（例如 `~/.agents/skills/gh-prloop/SKILL.md` 或 `~/.claude/skills/gh-prloop/SKILL.md`）。
-
----
-
-## 与同类工具的定位对比
-
-`gh-prloop` 与 `gh pr`、`gh-dash` 是互补关系，而非替代交互式 TUI 面板：
-
-| 能力维度 | `gh-prloop` | `gh-dash` | `gh pr status` |
-| --- | --- | --- | --- |
-| 核心场景 | Post-PR 跟进分诊、CI 诊断与 Agent 上下文打包 | 交互式 TUI 浏览与管理 PR / Issue | 当前仓库 PR 状态的快速概览 |
-| 自动过滤 Bot 噪音 | 内置（`__typename`、Bot 后缀、常见 Bot 名单、`--ignore-bots`） | 手动编写筛选查询 | 无 |
-| 时间线感知 `ACTION_REQUIRED` vs `AWAITING_RE_REVIEW` | 支持（参考提交、留言和本地 `ack` 的时间） | 不支持 | 不支持 |
-| `APPROVED_CI_FAIL` 防误伤分组 | 支持（与 `CI_FAILED` 独立拆分） | 展示状态列 | 分别展示 Review 与 Checks |
-| CI 日志抽取与 Flake / 回归判断 | 支持（`gh prloop ci`） | 查看/打开检查状态 | `gh pr checks` / `gh run view --log-failed` |
-| Coding Agent 上下文打包（`diffHunk` + 过滤 `--diff`） | 支持（`gh prloop pack`）+ 官方 Agent Skill | 不支持 | 不支持 |
-| 交互式 TUI 浏览与 PR 写操作 | 不支持（只读 CLI / JSON 输出） | 支持 | 需配合其他 `gh pr` 子命令 |
-
----
+</details>
 
 ## 常见问题（FAQ）
 
-### `gh-prloop` 如何过滤自动化 Bot 评论（如 CodeRabbit、Codecov、Greptile、Copilot）？
+<details>
+<summary>怎样过滤机器人留言？</summary>
+
 `gh-prloop` 会结合 GraphQL 的 `author.__typename`（`Bot` / `Mannequin`）、常见 Bot 账号后缀（`[bot]`、`-bot`、`_bot`）以及内置的常见自动评审与 CI Bot 规则（覆盖 CodeRabbit、Codecov、Greptile、Copilot、Dependabot、Renovate、SonarCloud、Vercel 等）进行识别。你还可以通过 `--ignore-bots` 或 `~/.config/gh-prloop/config.json` 中的 `ignoreBots` 持久化补充自定义 Bot，或传入 `--include-bots` 临时关闭过滤。
 
-### 为什么要把 `APPROVED_CI_FAIL` 和 `CI_FAILED` 分开？
+</details>
+
+<details>
+<summary>为什么已获批准的改动要单独提示检查失败？</summary>
+
 很多仓库开启了“推送新提交后自动作废旧 Approval”的分支保护规则。如果已获批准的 PR 只是遇到了外部 CI Flake（例如接口限流、Runner 超时、上游测试过期），盲目 rebase 或推空提交可能会冲掉来之不易的 Approval。`gh-prloop` 将这类 PR 单独放入 `APPROVED_CI_FAIL`，提醒你先运行 `gh prloop ci [PR]` 判断是 `LIKELY_EXTERNAL_OR_FLAKE` 还是 `LIKELY_PR_REGRESSION`，再决定是否推送。
 
-### 如何把 PR 评审意见和 CI 报错喂给 Claude Code、Codex、Antigravity 或 Cursor？
+</details>
+
+<details>
+<summary>如何把评审意见和失败日志交给 AI 助手？</summary>
+
 可以通过管道把 `gh prloop pack` 的输出传给 CLI Agent 或剪贴板。省略引用时，命令会在选定的平台上查找当前分支。
 ```bash
 gh prloop pack | claude -p -
@@ -468,13 +581,21 @@ gh prloop pack owner/repo#123 --diff | pbcopy
 ```
 `pack` 默认过滤 Bot 噪音，并为未处理的评审讨论附上可用的行内 diff 片段。GitHub PR 和 GitLab MR 的 CI 失败都会附带诊断。开启 `--diff` 时会跳过 `go.sum`、`package-lock.json`、`*.pb.go` 等锁文件和生成文件，并通过 `--max-diff-lines` 控制长度（默认 `400`，`0` 表示不截断）。可以运行 `npx skills add 751836594/gh-prloop` 安装官方 Agent Skill。
 
-### `gh-prloop` 会向 GitHub 或 GitLab 写入数据吗？
+</details>
+
+<details>
+<summary>哪些操作会改动 GitHub 或 GitLab？</summary>
+
 两个平台的评审数据均为只读。唯一的远程写操作是显式运行 `gh prloop ci --rerun-flakes`，重跑归类为 `LIKELY_EXTERNAL_OR_FLAKE` 的 GitHub Actions 任务。可用 `--dry-run` 预览，收到 GitHub HTTP 403 时可打开任务链接。已读记录、收件箱缓存和队列快照均保存在本地。
 
-### 维护者发了无需修改的进度说明，或确认了外部偶发 CI 波动，怎样在不回复 GitHub 的情况下清出待办？
+</details>
+
+<details>
+<summary>如何在本地暂停提醒，之后再恢复？</summary>
+
 运行 `gh prloop ack owner/repo#123`（或批量 `gh prloop ack owner/repo#123 owner/repo#456`）可静默非阻塞评论；若已用 `gh prloop ci` 确诊为外部偶发波动，可加 `--ci`（如 `gh prloop ack owner/repo#123 --ci --note "Windows 偶发超时" --until 7d`）按当前 `headSHA` 与失败检查集合精准静默，一旦有新提交、新失败检查、新真人评论或到期会自动重新浮出。本地已读永远不会压制 `CONFLICTING`，随时可用 `gh prloop ack --undo` 撤销或通过 `gh prloop inbox --no-acks` 临时忽略。
 
----
+</details>
 
 ## 参与贡献、工程规范与安全说明
 
@@ -482,6 +603,7 @@ gh prloop pack owner/repo#123 --diff | pbcopy
 - [docs/CODE_STYLE.md](docs/CODE_STYLE.md) 与 [docs/DOCS_STYLE.md](docs/DOCS_STYLE.md)：Go 代码规范、`.golangci.yml`、双语文档同步及变更日志规范。
 - [AGENTS.md](AGENTS.md)：使用 Coding Agent 在本仓库开发时的硬性约束。
 - [CHANGELOG.md](CHANGELOG.md)、[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) 与 [SECURITY.md](SECURITY.md)。
+- 项目素材 · [Logo](docs/logo.svg) · [横幅](docs/banner.svg) · [中文演示](docs/demo_zh.svg)
 
 ## 开源协议
 
