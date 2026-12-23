@@ -80,4 +80,4 @@ On request, preview legacy `state.json` with `gh prloop ack --platform github --
 
 ## Compatibility and troubleshooting
 
-Use the installed CLI (prefer `v0.10.0+`). Check `version` or help only for missing commands or flags. On older versions, use `pack REF --json --ci=false --anchors=false` for status (read `pr.state` first) or filter scoped plain JSON locally. Plain inbox JSON is an array. Use `doctor` only for auth or config issues. Retry GitHub account mismatches with `--cache=0`.
+Use the installed CLI (prefer `v0.11.0+`). Check `version` or help only for missing commands or flags. On older versions, use `pack REF --json --ci=false --anchors=false` for status (read `pr.state` first) or filter scoped plain JSON locally. Plain inbox JSON is an array. Use `doctor` only for auth or config issues. Retry GitHub account mismatches with `--cache=0`.

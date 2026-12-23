@@ -18,9 +18,9 @@
 - **Safe-by-default (read-only)** — never force-pushes, closes PRs/MRs, or posts comments behind your back.
 - **Timeline-aware triage** — uses commits, comments, and local acknowledgments to identify feedback that needs attention. Tracks GitLab overview feedback and individual discussions separately.
 - **Approval-safe CI alerts** — separates `APPROVED_CI_FAIL` from `CI_FAILED` so you don't accidentally force-push over an approved PR/MR because of a flaky CI job.
-- **Agent-ready prompt packer** — bundle bot-filtered review threads, smart `file:line` & blob diff snippets, CI context, and optional diffs for Claude Code, Codex, and other coding agents.
+- **Short answers for coding agents** — check a single change with `status`. Use `--json --compact` with `inbox`, `pack`, or `ci` for focused results. Fetch the full Markdown pack when you need comments and code side by side.
 
-![Triage GitHub PRs and GitLab MRs, cluster CI flakes, and pack MR review context](docs/demo.svg)
+![Triage GitHub PRs, check a GitLab MR timeline, group CI failures, and pack a review](docs/demo.svg)
 
 ### Platform Support
 

@@ -18,9 +18,9 @@
 - **默认只读安全（Safe-by-Default）**：绝不在后台替你强推分支、关闭 PR/MR 或代发评论。
 - **时间线感知分诊**：结合提交、留言和本地已读时间，判断哪些反馈需要跟进。在 GitLab 上分别追踪 MR 首页反馈和各行内讨论。
 - **防误伤 Approved PR/MR**：单独拆分 `APPROVED_CI_FAIL` 分组，防止因为一个外部 Flake 盲目强推冲掉已有 Approval。
-- **Agent 上下文打包**：支持 GitHub PR 和 GitLab MR，可提取过滤 Bot 噪音后的评审讨论、`file:line` / blob 锚点代码片段、CI 信息和可选 diff，一键喂给 Claude Code / Codex。
+- **给编程助手的精简结果** — 用 `status` 查询单个 PR 或 MR。给 `inbox`、`pack` 或 `ci` 加上 `--json --compact` 即可获取摘要。需要对照评论和代码时，再读取完整的 Markdown 评审包。
 
-![在终端里分流 GitHub PR 与 GitLab MR 待办、聚类 CI 偶发失败并打包 MR 评审上下文](docs/demo_zh.svg)
+![查看 GitHub PR 待办、跟进 GitLab MR 时间线、归类 CI 失败并打包评审上下文](docs/demo_zh.svg)
 
 ### 平台能力对照
 
