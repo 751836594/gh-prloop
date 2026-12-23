@@ -37,7 +37,7 @@ func TestGitHubSnapshotSaveFailure(t *testing.T) {
 			clock := h.app.now
 			h.app.now = func() time.Time {
 				// With ACKs and cache disabled, this runs after the snapshot check and load.
-				// The directory prevents the atomic replacement even as root.
+				// The directory prevents reloading the store under the write lock.
 				h.app.now = clock
 				if err := os.Mkdir(path, 0o700); err != nil {
 					t.Fatal(err)
@@ -63,7 +63,7 @@ func TestGitHubSnapshotSaveFailure(t *testing.T) {
 			} else if code != 1 || h.stdout.Len() != 0 {
 				t.Fatalf("failed save: exit %d, stdout %q, stderr %q", code, h.stdout, h.stderr)
 			}
-			assertContainsAll(t, h.stderr.String(), "error: could not save inbox snapshot: replace file:")
+			assertContainsAll(t, h.stderr.String(), "error: could not save inbox snapshot:", "snapshot.json")
 		})
 	}
 }

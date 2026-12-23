@@ -206,12 +206,19 @@ func TestStatusIndividualRequestWithFailingCI(t *testing.T) {
 }
 
 func TestStatusGitHubAttribution(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Query string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !strings.Contains(strings.Join(strings.Fields(req.Query), " "), "nodes { id isResolved") {
+			t.Error("missing GitHub review thread ID")
+		}
 		_, _ = io.WriteString(w, `{"data":{"viewer":{"login":"dev"},"repository":{"pullRequest":{
 			"number":42,"state":"OPEN","author":null,"repository":{"nameWithOwner":"org/project"},
 			"recentCommits":{"nodes":[{"commit":{"oid":"abc12345","committedDate":"2026-01-01T01:00:00Z",
 				"author":{"user":{"login":"contrib"}},"committer":{"user":{"login":"maintainer"}}}}]},
-			"comments":{"nodes":[{"author":{"login":"dev"},"body":"Please check.","createdAt":"2026-01-01T02:00:00Z"}]}
+			"comments":{"nodes":[{"author":{"login":"dev"},"body":"Please check.","createdAt":"2026-01-01T02:00:00Z"}]},
+			"reviewThreads":{"nodes":[{"id":"thread-1","comments":{"nodes":[
+				{"author":{"login":"dev"},"body":"Missing test","createdAt":"2026-01-01T03:00:00Z"}
+			]}}]}
 		}}}}`)
 	}))
 	defer srv.Close()
@@ -223,12 +230,39 @@ func TestStatusGitHubAttribution(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := result.Items[0].FeedbackTimeline
-	if len(events) != 2 || events[0].Author != "contrib" || events[1].Kind != "comment" || events[1].Author != "dev" {
+	if len(events) != 3 || events[0].Author != "contrib" || events[1].Kind != "comment" || events[1].Author != "dev" ||
+		events[2].DiscussionID != "thread-1" {
 		t.Fatalf("misattributed events: %+v", events)
 	}
 	viewer, pr, err := client.GetPullRequest(context.Background(), github.PRRef{Owner: "org", Repo: "project", Number: 42})
-	if err != nil || pr.Author != viewer || pr.RecentCommits[0].AuthorLogin != "maintainer" {
+	if err != nil || pr.Author != viewer || pr.RecentCommits[0].AuthorLogin != "maintainer" || pr.ReviewThreads[0].DiscussionID != "" {
 		t.Fatalf("legacy PR attribution changed: %v %+v", err, pr)
+	}
+}
+
+func TestStatusSameLineDiscussions(t *testing.T) {
+	at := time.Unix(60, 0)
+	dev := &review.Author{Login: "dev"}
+	line := 10
+	mr := review.Change{Platform: review.GitLab, State: "OPEN", Author: "alice", ReviewThreads: []review.Thread{
+		{DiscussionID: "a", Path: "server.go", Line: &line, DiffSide: "old", Comments: []review.Comment{
+			{Author: dev, CreatedAt: at, Body: "Check the error."},
+			{Author: &review.Author{Login: "alice"}, CreatedAt: at.Add(2 * time.Minute), Body: "Done."},
+		}},
+		{DiscussionID: "b", Path: "server.go", Line: &line, DiffSide: "new", Comments: []review.Comment{
+			{Author: dev, CreatedAt: at.Add(time.Minute), Body: "Add a test."},
+		}},
+	}}
+	h := gitLabPackHarness(&fakeGitLabPack{mr: mr})
+	out := h.followUp(t, "status", "g/p!1", "--timeline", "--json")
+	var res statusResult
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatal(err)
+	}
+	events := res.Items[0].FeedbackTimeline
+	if len(events) != 3 || events[0].DiscussionID != "a" || events[1].DiscussionID != "b" ||
+		events[2].Kind != "author_comment" || events[2].DiscussionID != "a" || events[2].DiffSide != "old" {
+		t.Fatalf("lost reply attribution: %s", out)
 	}
 }
 

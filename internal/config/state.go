@@ -193,15 +193,25 @@ func (st State) write(dir string) error {
 // UpdateState serializes the entire read-modify-write across CLI processes.
 // Callers finish network requests first and return false for a no-op.
 func UpdateState(dir string, update func(*State) bool) error {
+	return withStateFileLock(dir, "state", func() error {
+		st, err := LoadState(dir)
+		if err != nil || !update(&st) {
+			return err
+		}
+		return st.write(dir)
+	})
+}
+
+func withStateFileLock(dir, name string, update func() error) error {
 	if err := ensureStateDir(dir); err != nil {
 		return err
 	}
 	if err := CheckStateDirectory(dir); err != nil {
 		return err
 	}
-	// state.json is atomically replaced. Keep the lock on a stable file and
+	// The data file is atomically replaced. Keep the lock on a stable file and
 	// let the OS release it when the handle closes, including on process exit.
-	path := filepath.Join(dir, "state.lock")
+	path := filepath.Join(dir, name+".lock")
 	if _, err := StateFileSize(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -211,13 +221,9 @@ func UpdateState(dir string, update func(*State) bool) error {
 	}
 	defer f.Close()
 	if err := lockStateFile(f); err != nil {
-		return fmt.Errorf("lock state: %w", err)
+		return fmt.Errorf("lock %s: %w", name, err)
 	}
-	st, err := LoadState(dir)
-	if err != nil || !update(&st) {
-		return err
-	}
-	return st.write(dir)
+	return update()
 }
 
 func normalizeAckMeta(m AckMeta) (AckMeta, bool) {

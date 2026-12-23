@@ -87,6 +87,9 @@ func (a *app) runStatus(ctx context.Context, args []string) int {
 	}
 	result := changeStatus(pr, viewer, cfg.GitLabHost, filter, *timeline)
 	if *jsonOut {
+		if configErr != nil {
+			result.Warnings = append(result.Warnings, "config_unavailable")
+		}
 		return a.writeJSONLine(result)
 	}
 	a.renderStatus(result, tr, a.style(*noColor))

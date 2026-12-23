@@ -67,19 +67,20 @@ func (t *TriagedPR) followedUpOnRequest() bool {
 
 // ProgressEvent is a dated observation, never an inference that feedback was resolved.
 type ProgressEvent struct {
-	Kind      string    `json:"kind"`
-	At        time.Time `json:"at"`
-	Author    string    `json:"author,omitempty"`
-	State     string    `json:"state,omitempty"`
-	SHA       string    `json:"sha,omitempty"`
-	URL       string    `json:"url,omitempty"`
-	Path      string    `json:"path,omitempty"`
-	Line      *int      `json:"line,omitempty"`
-	DiffSide  string    `json:"diffSide,omitempty"`
-	Resolved  *bool     `json:"resolved,omitempty"`
-	Outdated  *bool     `json:"outdated,omitempty"`
-	Excerpt   string    `json:"excerpt,omitempty"`
-	Truncated bool      `json:"truncated,omitempty"`
+	Kind         string    `json:"kind"`
+	At           time.Time `json:"at"`
+	Author       string    `json:"author,omitempty"`
+	State        string    `json:"state,omitempty"`
+	SHA          string    `json:"sha,omitempty"`
+	URL          string    `json:"url,omitempty"`
+	DiscussionID string    `json:"discussionId,omitempty"`
+	Path         string    `json:"path,omitempty"`
+	Line         *int      `json:"line,omitempty"`
+	DiffSide     string    `json:"diffSide,omitempty"`
+	Resolved     *bool     `json:"resolved,omitempty"`
+	Outdated     *bool     `json:"outdated,omitempty"`
+	Excerpt      string    `json:"excerpt,omitempty"`
+	Truncated    bool      `json:"truncated,omitempty"`
 
 	slot progressSlot
 }
@@ -162,7 +163,8 @@ func collectProgressEvents(t *TriagedPR, filter *BotFilter, add func(ProgressEve
 		th := &pr.ReviewThreads[i]
 		for _, c := range th.Comments {
 			feedback(c.Author, c.DatabaseID, ProgressEvent{Kind: "thread", At: c.CreatedAt, URL: c.URL,
-				Path: th.Path, Line: th.Line, Resolved: &th.IsResolved, Outdated: &th.IsOutdated, Excerpt: c.Body})
+				DiscussionID: th.DiscussionID, Path: th.Path, Line: th.Line, DiffSide: th.DiffSide,
+				Resolved: &th.IsResolved, Outdated: &th.IsOutdated, Excerpt: c.Body})
 		}
 	}
 	for _, c := range pr.RecentCommits {
@@ -209,7 +211,7 @@ func (f HumanEvent) ProgressEvent() ProgressEvent {
 	case "review:CHANGES_REQUESTED":
 		e.Kind, e.State = "review", "CHANGES_REQUESTED"
 	case "thread":
-		e.DiffSide, e.Outdated = f.DiffSide, &f.rawOutdated
+		e.DiscussionID, e.DiffSide, e.Outdated = f.DiscussionID, f.DiffSide, &f.rawOutdated
 		if f.Line > 0 {
 			e.Line = &f.Line
 		}

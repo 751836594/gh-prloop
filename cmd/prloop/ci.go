@@ -35,6 +35,7 @@ type ciPRResult struct {
 	Error         string                `json:"error,omitempty"`
 	headSHA       string
 	failingChecks []string
+	partialChecks bool
 	pipelineURL   *string
 	viewer        string
 	compactItem   *changeSummary
@@ -236,6 +237,7 @@ func diagnoseSinglePR(ctx context.Context, svc githubService, ref github.PRRef, 
 		Diagnoses:     jobs,
 		headSHA:       pr.HeadSHA,
 		failingChecks: item.FailingChecks,
+		partialChecks: pr.ChecksTruncated,
 	}
 	if compact {
 		result.setCompactItem(viewer, &item)

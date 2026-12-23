@@ -75,7 +75,7 @@ gh prloop status 'group/project!42' --timeline --json
 
 对于开放的改动，`changesRequestedAt` 记录最近一次仍然有效且时间已知的修改要求。在 GitHub 上，即使 `reviewDecision` 为空，单个评审人也可能要求修改。
 
-加上 `--timeline` 可按时间顺序查看最多八条事件，优先保留当前评审决定、待处理反馈和最近的作者活动。开放的改动会附带作者视角的 `bucket`。讨论是否已解决、是否已过时以及对应行号可查看 `resolved`、`outdated` 和可选的 `line`。仅凭 `author_comment` 无法判断问题已解决。历史不完整或缺少时间时查看 `warnings`，原文超过 240 个字符时会标记 `truncated`。
+加上 `--timeline` 可按时间顺序查看最多八条事件，优先保留当前评审决定、待处理反馈和最近的作者活动。开放的改动会附带作者视角的 `bucket`。同一行（`line`）可以有多条讨论。有 `discussionId` 时用它关联回复，再查看 `resolved`、`outdated` 和可选的 `diffSide`。仅凭 `author_comment` 无法判断问题已解决。历史不完整、缺少时间或配置不可读（`config_unavailable`）时查看 `warnings`，原文超过 240 个字符时会标记 `truncated`。
 
 ### 1. 智能分诊你的 Open PR / MR 收件箱（支持 GitHub 与 GitLab）
 ```bash
@@ -291,9 +291,9 @@ gh prloop ack --platform github --clear      # 清空当前 GitHub 账号的已�
 
 GitHub.com 的已读记录、收件箱缓存和快照保存在本地 `<configDir>/github/<sha256(host:port)>/<numeric-user-id>/`。主机和端口使用 `github.com:443`，哈希规则与 GitLab 相同。两个平台的各账号共用 `<configDir>/config.json`。读取 GitHub 缓存或运行 `ack`（包括 `--list`、`--undo`、`--clear`）时，CLI 会在线核验当前账号。
 
-在 macOS、Linux 和 Windows 上，多条命令同时更新同一个已读记录文件时会共用一把本地锁。GitHub 作者收件箱会保留评审时的已读记录。只有 `inbox --changes` 或 `watch` 确认 PR 已合并或关闭后，才会自动清理对应记录。
+在 macOS、Linux 和 Windows 上，多条命令会依次更新同一个已读记录文件或快照文件。如果更新后的快照会超过 4 MiB，命令会报错并保留原文件。GitHub 作者收件箱会保留评审时的已读记录。只有 `inbox --changes` 或 `watch` 确认 PR 已合并或关闭后，才会自动清理对应记录。
 
-合并冲突始终会显示。普通 `ack` 保留 CI 失败提醒。在 GitHub 上，`ack --ci`（含 `--all-flakes`）按当前 `headSHA` 和失败检查静默提醒，如有新提交、新失败项、新真人评论或 `--until` 到期，提醒会重新显示。
+合并冲突始终会显示。普通 `ack` 保留 CI 失败提醒。在 GitHub 上，`ack --ci`（含 `--all-flakes`）按当前 `headSHA` 和失败检查静默提醒，如有新提交、新失败项、新真人评论或 `--until` 到期，提醒会重新显示。如果 GitHub 只返回了部分检查项，`--all-flakes` 会跳过该 PR（`checks_incomplete`）。
 
 #### 导入旧版 GitHub 已读记录
 

@@ -32,7 +32,7 @@ Branch lookup and `inbox --match` cover open changes only. Match by project, tit
 Check `platform`, `host`, `viewer`, `checkedScope`, `warnings` and `limitations` where available.
 
 - **Status** — For merge questions, report `items[0].state`, time if known and link, then stop. `MERGED` and `CLOSED` override stale buckets. `status --json` is compact and skips discussion. Missing `nextAction` leaves feedback unknown.
-- **Review** — Compare `reviewDecision` and `effectiveReview`. `changesRequestedAt` can reflect an individual request. Approval and clean checks alone cannot establish merge readiness. In `feedbackTimeline` (up to eight events), match replies and `resolved` to the same thread. A commit or reply shows activity only. Distinguish acceptance from a verified fix.
+- **Review** — Compare `reviewDecision` and `effectiveReview`. `changesRequestedAt` can reflect an individual request. Approval and clean checks alone cannot establish merge readiness. In `feedbackTimeline` (up to eight events), match replies and `resolved` by `discussionId`. A shared line alone cannot identify a thread. A reply or commit alone cannot prove a fix.
 - **Compact inbox** — Use `bucketCounts` for filtered totals without `--all`. `items` defaults to four attention buckets. Compare `fetched`, `matched` and `returned` before claiming completeness. Group by who needs to act.
 - **Feedback** — Check `feedbackCount` and `latestFeedback` in any bucket, or `feedback[].unaddressed` in compact packs. Successful retests, maintainer takeovers or requests to wait may need no edits.
 - **Checks** — Match `groups` to `diagnoses` by ref and `jobId` when available. Compare `reason` and `errorLines` before attributing a common cause or suggesting retries. With `changed_files_incomplete`, a missing path cannot establish a flake. On exit 1, keep partial results and check item errors. Diagnose `APPROVED_CI_FAIL` before editing. A push can dismiss approval.
@@ -45,8 +45,8 @@ Filter locally in the same command. Keep raw queues, histories and logs out of c
 
 Skip the current-request inbox. Verify personal participation. Reuse complete results, even empty ones.
 
-- GitHub — `gh search prs --state open --reviewed-by @me --json url`
-- GitLab — Find open MRs you approved via `/merge_requests?scope=all&state=opened&approved_by_ids[]=USER_ID` (ID from `/user`). For other reviews or unsupported filters, filter personal `/events?target_type=merge_request` to review actions. Batch unseen open MRs by project with `iids[]`.
+- GitHub — `gh search prs --state open --reviewed-by @me --json url` defaults to 30 results. If you hit the limit, raise `--limit` as needed or report partial coverage.
+- GitLab — Find open MRs you approved via `/merge_requests?scope=all&state=opened&approved_by_ids[]=USER_ID` (ID from `/user`). For other reviews or unsupported filters, filter personal `/events?target_type=merge_request` to review actions. Follow pagination as needed. Batch unseen open MRs by project with `iids[]`.
 
 Keep one row per change with link, latest personal review and head revision. Compare once (`status REF --timeline --json` if needed). Stop on matching SHAs. Otherwise verify later commits by others. `updatedAt` alone is insufficient. Report missing dates and partial coverage.
 

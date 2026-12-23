@@ -177,7 +177,8 @@ func TestCompactPackGitLabDiscussion(t *testing.T) {
 				t.Fatalf("unexpected discussion for %s: %+v", tc.role, item)
 			}
 			for i, ev := range item.Feedback {
-				if ev.Unaddressed != tc.pending[i] || ev.DiffSide != "old" || ev.Path != "server.go" || ev.Line == nil || *ev.Line != line {
+				if ev.Unaddressed != tc.pending[i] || ev.DiscussionID != "open" || ev.DiffSide != "old" ||
+					ev.Path != "server.go" || ev.Line == nil || *ev.Line != line {
 					t.Errorf("feedback[%d] = %+v", i, ev)
 				}
 			}

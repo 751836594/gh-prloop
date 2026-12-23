@@ -75,7 +75,7 @@ Pass a reference or a link to GitHub.com or your configured GitLab host to check
 
 On open changes, `changesRequestedAt` records the latest dated, active request for changes. An individual GitHub reviewer can request changes even when `reviewDecision` is empty.
 
-Add `--timeline` for up to eight events in chronological order, prioritizing current decisions, pending feedback and recent author activity. Open changes include an author-side `bucket`. Check a discussion’s `resolved`, `outdated` and optional `line` fields. An `author_comment` alone cannot establish resolution. See `warnings` for partial history or missing timestamps and `truncated` for excerpts longer than 240 characters.
+Add `--timeline` for up to eight events in chronological order, prioritizing current decisions, pending feedback and recent author activity. Open changes include an author-side `bucket`. Match replies by `discussionId` when available. Two threads can share a `line`. Check `resolved`, `outdated` and the optional `diffSide`. An `author_comment` alone cannot establish resolution. See `warnings` for incomplete history, missing timestamps or unreadable configuration (`config_unavailable`) and `truncated` for excerpts longer than 240 characters.
 
 ### 1. Triage your open PR / MR inbox (GitHub & GitLab)
 ```bash
@@ -291,9 +291,9 @@ gh prloop ack --platform github --clear      # Clear acknowledgments for the cur
 
 For GitHub.com, `gh-prloop` stores acknowledgments, inbox cache, and snapshots locally under `<configDir>/github/<sha256(host:port)>/<numeric-user-id>/`. The host-and-port hash uses `github.com:443`, following the same rule as GitLab. Accounts and platforms share `<configDir>/config.json`. The CLI verifies the GitHub account online before reading cached data or running `ack`, including `--list`, `--undo`, and `--clear`.
 
-On macOS, Linux and Windows, concurrent commands share a local lock when updating the same acknowledgment file. The GitHub author inbox keeps reviewer acknowledgments. Automatic cleanup only runs when `inbox --changes` or `watch` confirms a PR was merged or closed.
+On macOS, Linux and Windows, commands take turns updating the same acknowledgment or snapshot file. If a snapshot would exceed 4 MiB, the command reports an error and keeps the previous file. The GitHub author inbox keeps reviewer acknowledgments. Automatic cleanup only runs when `inbox --changes` or `watch` confirms a PR was merged or closed.
 
-Merge conflicts stay visible. Plain `ack` leaves failing CI checks visible. On GitHub, `ack --ci` (including `--all-flakes`) binds to the current `headSHA` and failing check set and resurfaces on any new commit, new failing check, new human comment, or `--until` expiry.
+Merge conflicts stay visible. Plain `ack` leaves failing CI checks visible. On GitHub, `ack --ci` (including `--all-flakes`) binds to the current `headSHA` and failing check set and resurfaces on any new commit, new failing check, new human comment, or `--until` expiry. If GitHub returns only some checks, `--all-flakes` skips that PR (`checks_incomplete`).
 
 #### Import legacy GitHub acknowledgments
 

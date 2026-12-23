@@ -331,7 +331,7 @@ func TestInboxLatestFeedbackThreadPosition(t *testing.T) {
 				t.Fatalf("full feedback changed: %+v", pending)
 			}
 			events, _ := FeedbackTimeline(&got, nil)
-			if len(events) != 1 || events[0].DiffSide != "" || events[0].Outdated == nil || *events[0].Outdated != tc.outdated {
+			if len(events) != 1 || events[0].DiffSide != tc.side || events[0].Outdated == nil || *events[0].Outdated != tc.outdated {
 				t.Fatalf("timeline feedback changed: %+v", events)
 			}
 			// The compact projection only needs the already-classified event.

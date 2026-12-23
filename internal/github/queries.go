@@ -265,6 +265,7 @@ query($owner: String!, $repo: String!, $num: Int!) {
       reviewThreads(last: 50) {
         pageInfo { hasPreviousPage }
         nodes {
+          id
           isResolved
           isOutdated
           path
@@ -428,6 +429,7 @@ type gqlPRNode struct {
 	ReviewThreads struct {
 		PageInfo historyPage
 		Nodes    []struct {
+			ID         string `json:"id"`
 			IsResolved bool   `json:"isResolved"`
 			IsOutdated bool   `json:"isOutdated"`
 			Path       string `json:"path"`
@@ -494,11 +496,12 @@ func convertPRNode(n gqlPRNode, defaultAuthor string) PullRequest {
 	for _, th := range n.ReviewThreads.Nodes {
 		pr.HistoryTruncated = pr.HistoryTruncated || th.Comments.PageInfo.HasPreviousPage
 		pr.ReviewThreads = append(pr.ReviewThreads, ReviewThread{
-			IsResolved: th.IsResolved,
-			IsOutdated: th.IsOutdated,
-			Path:       th.Path,
-			Line:       th.Line,
-			Comments:   th.Comments.Nodes,
+			DiscussionID: th.ID,
+			IsResolved:   th.IsResolved,
+			IsOutdated:   th.IsOutdated,
+			Path:         th.Path,
+			Line:         th.Line,
+			Comments:     th.Comments.Nodes,
 		})
 	}
 	return pr
@@ -788,6 +791,10 @@ func (c *Client) GetPullRequest(ctx context.Context, ref PRRef) (string, review.
 	viewer, pr, err := c.getPullRequest(ctx, ref, singlePRQuery)
 	if err == nil && pr.Author == "" {
 		pr.Author = viewer
+	}
+	// Keep thread IDs out of legacy GitHub JSON.
+	for i := range pr.ReviewThreads {
+		pr.ReviewThreads[i].DiscussionID = ""
 	}
 	return viewer, pr, err
 }

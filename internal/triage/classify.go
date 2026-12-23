@@ -115,6 +115,11 @@ func (t *TriagedPR) CISnoozed() bool {
 	return t.CIAckedLocally || (t.PR.Platform == review.GitLab && t.ciAckMatched)
 }
 
+// ActedAfterFeedback compares the last known actions, including a local acknowledgment.
+func (t *TriagedPR) ActedAfterFeedback() bool {
+	return t.LastHumanAt != nil && t.LastSelfActionAt.After(*t.LastHumanAt)
+}
+
 func (t *TriagedPR) setFeedback(tl *prTimeline, selfLogin string) {
 	if t.PR.ReviewDecision == "CHANGES_REQUESTED" || (t.PR.Platform != review.GitLab && t.PR.ReviewDecision == "") {
 		t.ChangesRequestedAt = tl.latestChangeRequest()
@@ -511,8 +516,11 @@ func makeThreadEvent(th review.Thread, c review.Comment) HumanEvent {
 func (tl *prTimeline) unaddressed(pr *review.Change, role Role, cutoff, ackAt time.Time) []HumanEvent {
 	var out []HumanEvent
 	for _, ev := range tl.actionable {
-		if ev.Kind == "review:CHANGES_REQUESTED" && tl.decisionFor(ev.Author).state == "DISMISSED" {
-			continue
+		if ev.Kind == "review:CHANGES_REQUESTED" {
+			state := tl.decisionFor(ev.Author).state
+			if state == "DISMISSED" || (pr.Platform != review.GitLab && state == "APPROVED") {
+				continue
+			}
 		}
 		if pr.Platform == review.GitLab {
 			if role == RoleReviewer && !strings.EqualFold(ev.Author, pr.Author) {
@@ -622,7 +630,10 @@ func (t *TriagedPR) decideBucket(ackedLocally, ciFailed, ciAcked, hasHumanHistor
 		if t.HasChangeRequest() {
 			return BucketAwaitingReReview, "awaiting re-review of requested changes"
 		}
-		return BucketAwaitingReReview, fmt.Sprintf("replied/pushed after @%s; awaiting maintainer", t.LastHumanBy)
+		if t.ActedAfterFeedback() {
+			return BucketAwaitingReReview, fmt.Sprintf("replied/pushed after @%s; awaiting maintainer", t.LastHumanBy)
+		}
+		return BucketAwaitingReReview, "waiting for further review"
 	case t.HasChangeRequest():
 		return BucketWaitingReview, "changes requested, check the latest review"
 	default:

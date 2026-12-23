@@ -288,16 +288,20 @@ func TestCompactContextConfigFallback(t *testing.T) {
 	}
 	h, _ := compactGitHubPackHarness(compactPackFixture(platformGitHub))
 	h.app.configDir = func() (string, error) { return dir, nil }
-	for _, cmd := range []string{"pack", "ci"} {
+	for _, args := range [][]string{
+		{"status", "example/project#42", "--json"},
+		{"status", "example/project#42", "--timeline", "--json"},
+		{"pack", "example/project#42", "--json", "--compact"},
+		{"ci", "example/project#42", "--json", "--compact"},
+	} {
 		h.stdout.Reset()
 		h.stderr.Reset()
-		args := []string{cmd, "example/project#42", "--json", "--compact"}
 		if code := h.app.run(context.Background(), args); code != 0 {
-			t.Fatalf("%s: exit %d, %s", cmd, code, h.stderr)
+			t.Fatalf("%v: exit %d, %s", args, code, h.stderr)
 		}
 		var result struct{ Warnings []string }
 		if err := json.Unmarshal(h.stdout.Bytes(), &result); err != nil || !slices.Equal(result.Warnings, []string{"config_unavailable"}) {
-			t.Errorf("%s: warnings %v, err %v", cmd, result.Warnings, err)
+			t.Errorf("%v: warnings %v, err %v", args, result.Warnings, err)
 		}
 	}
 }

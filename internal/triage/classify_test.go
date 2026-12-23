@@ -119,6 +119,50 @@ func TestGitHubChangeRequestWithoutDetails(t *testing.T) {
 	}
 }
 
+func TestGitHubSupersededChangeRequest(t *testing.T) {
+	at := time.Unix(60, 0)
+	dev := &review.Author{Login: "dev"}
+	request := review.Review{DatabaseID: 1, Author: dev, State: "CHANGES_REQUESTED", SubmittedAt: at, Body: "Add tests."}
+	followUpAt := at.Add(4 * time.Minute)
+	for _, state := range []string{"APPROVED", "DISMISSED"} {
+		t.Run(state, func(t *testing.T) {
+			pr := review.Change{
+				Author: "alice", ReviewDecision: "REVIEW_REQUIRED",
+				Reviews: []review.Review{request, {Author: dev, State: state, SubmittedAt: followUpAt}},
+			}
+			got := Classify(pr, pr.Author, nil)
+			if got.Bucket != BucketAwaitingReReview || got.EffectiveReview != pr.ReviewDecision || len(got.UnaddressedFeedback) != 0 {
+				t.Errorf("bucket = %s, decision = %s, pending = %+v", got.Bucket, got.EffectiveReview, got.UnaddressedFeedback)
+			}
+			if got.Reason != "waiting for further review" {
+				t.Errorf("no author reply or push recorded, got %q", got.Reason)
+			}
+			events, _ := FeedbackTimeline(&got, nil)
+			if len(events) != 2 || events[0].State != request.State || events[0].Excerpt != request.Body || events[1].State != state {
+				t.Errorf("review history = %+v", events)
+			}
+		})
+	}
+
+	t.Run("independent feedback", func(t *testing.T) {
+		other := review.Review{DatabaseID: 2, Author: &review.Author{Login: "other"}, State: "CHANGES_REQUESTED", SubmittedAt: at.Add(time.Minute)}
+		pr := review.Change{
+			Author: "alice", ReviewDecision: other.State,
+			Reviews:  []review.Review{{Author: dev, State: "APPROVED", SubmittedAt: followUpAt}, request, other},
+			Comments: []review.Comment{{DatabaseID: 3, Author: dev, Body: "Document the option.", CreatedAt: at.Add(2 * time.Minute)}},
+			ReviewThreads: []review.Thread{{Path: "example.go", Comments: []review.Comment{
+				{DatabaseID: 4, Author: dev, Body: "Use the existing helper.", CreatedAt: at.Add(3 * time.Minute)},
+			}}},
+		}
+		got := Classify(pr, pr.Author, nil)
+		pending := got.UnaddressedFeedback
+		if got.Bucket != BucketActionRequired || !got.ChangesRequestedAt.Equal(other.SubmittedAt) ||
+			len(pending) != 3 || pending[0].ID != 2 || pending[1].ID != 3 || pending[2].ID != 4 {
+			t.Errorf("bucket = %s, request at %v, pending = %+v", got.Bucket, got.ChangesRequestedAt, pending)
+		}
+	})
+}
+
 func TestClassifyInlineCommandKeepsFormalReview(t *testing.T) {
 	at := time.Unix(100, 0).UTC()
 	reviewer := &review.Author{Login: "dev"}

@@ -22,7 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Serialize local acknowledgment updates so concurrent commands preserve each other’s records.
+- Serialize updates to each acknowledgment and snapshot file. Preserve the previous snapshot if an update would exceed 4 MiB.
+- Stop treating a GitHub reviewer's earlier change request as pending after they approve. Include discussion IDs when available so replies to separate threads on the same line stay distinct.
+- Skip GitHub PRs with incomplete check lists in `ack --ci --all-flakes`.
 - Keep reviewer acknowledgments when a PR is absent from the GitHub author inbox. Only remove records for confirmed merges and closures.
 - Check GitHub cache and snapshot files in `doctor`. Report snapshot write failures in `inbox --changes` and `watch`.
 - Avoid inferring a CI flake from an incomplete file list. Keep GitLab pack links in sync with the diagnosed pipeline.

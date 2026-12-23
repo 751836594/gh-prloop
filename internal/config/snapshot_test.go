@@ -1,8 +1,11 @@
 package config
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,5 +77,69 @@ func TestInboxSnapshotErrorsAndCorruptRecovery(t *testing.T) {
 	}
 	if got, found, err := LoadInboxSnapshot(dir, "k"); err != nil || !found || got.Viewer != "me" {
 		t.Fatalf("expected valid snapshot after recovery: found=%v err=%v got=%+v", found, err, got)
+	}
+}
+
+func TestSaveInboxSnapshotEnforcesEncodedSize(t *testing.T) {
+	dir := t.TempDir()
+	snap := InboxSnapshot{SavedAt: time.Unix(1, 0).UTC(), PRs: map[string]triage.PRSnapshot{}}
+	store := SnapshotStore{Scopes: map[string]InboxSnapshot{"first": snap, "second": snap}}
+	encoded, err := json.MarshalIndent(store, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := snap
+	first.Viewer = strings.Repeat("x", maxSnapshotFileSize-len(encoded)-1)
+	if err := SaveInboxSnapshot(dir, "first", first); err != nil {
+		t.Fatal(err)
+	}
+
+	// The merged store fits exactly with an empty second viewer. One more byte
+	// must be rejected, counting indentation and the trailing newline.
+	tooLarge := snap
+	tooLarge.Viewer = "x"
+	if err := SaveInboxSnapshot(dir, "second", tooLarge); err == nil {
+		t.Fatal("saved a merged store too large to reload")
+	}
+	got, err := readSnapshotStore(dir)
+	if err != nil || len(got.Scopes) != 1 || got.Scopes["first"].Viewer != first.Viewer {
+		t.Fatalf("original scope lost or changed: %d scopes, %v", len(got.Scopes), err)
+	}
+	if err := SaveInboxSnapshot(dir, "second", snap); err != nil {
+		t.Fatalf("save at the size limit: %v", err)
+	}
+	if _, found, err := LoadInboxSnapshot(dir, "second"); err != nil || !found {
+		t.Fatalf("reload at the size limit: found=%v, err=%v", found, err)
+	}
+}
+
+func TestSaveInboxSnapshotPreservesOversizedStore(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, snapshotFileName)
+	original := bytes.Repeat([]byte{' '}, maxSnapshotFileSize+1)
+	copy(original, `{"scopes":{}}`)
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveInboxSnapshot(dir, "new", InboxSnapshot{SavedAt: time.Unix(1, 0)}); err == nil {
+		t.Fatal("replaced an oversized snapshot store")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("oversized store lost or changed: %d bytes, %v", len(got), err)
+	}
+}
+
+func TestSaveInboxSnapshotPropagatesReadError(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, snapshotFileName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, _, readErr := LoadInboxSnapshot(dir, "new")
+	if readErr == nil {
+		t.Fatal("expected an error reading a directory as a snapshot file")
+	}
+	if err := SaveInboxSnapshot(dir, "new", InboxSnapshot{SavedAt: time.Unix(1, 0)}); err == nil || err.Error() != readErr.Error() {
+		t.Fatalf("save error = %v, want %v", err, readErr)
 	}
 }

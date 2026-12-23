@@ -433,6 +433,19 @@ func TestGitLabInboxBucketCopy(t *testing.T) {
 	}
 }
 
+func TestAwaitingReasonRequiresAuthorActivity(t *testing.T) {
+	zh := For(LangZH)
+	at := time.Unix(60, 0)
+	waiting := triage.TriagedPR{Bucket: triage.BucketAwaitingReReview, LastHumanBy: "dev", LastHumanAt: &at}
+	if got := zh.FormatTriageReason(waiting); got != "等待进一步评审" {
+		t.Errorf("no reply recorded, got %q", got)
+	}
+	waiting.LastSelfActionAt = at.Add(time.Minute)
+	if got := zh.FormatTriageReason(waiting); got != "已在 @dev 之后回复或推送，等待维护者" {
+		t.Errorf("author followed up, got %q", got)
+	}
+}
+
 func TestLocalizedReasons(t *testing.T) {
 	zh := For(LangZH)
 	en := For(LangEN)

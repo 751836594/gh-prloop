@@ -130,6 +130,18 @@ func TestRenderMarkdown(t *testing.T) {
 	})
 }
 
+func TestMarkdownRemoteActionsRequirePermission(t *testing.T) {
+	for bucket, want := range map[triage.Bucket]string{
+		triage.BucketConflicting: "Ask before closing, force-pushing or posting a comment",
+		triage.BucketCIFailed:    "Ask before rerunning CI",
+	} {
+		out := RenderMarkdown(triage.TriagedPR{Bucket: bucket}, Options{})
+		if !strings.Contains(out, want) {
+			t.Errorf("%s missing permission guidance: %s", bucket, out)
+		}
+	}
+}
+
 func TestRenderMarkdownChangeRequest(t *testing.T) {
 	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 	base := review.Change{

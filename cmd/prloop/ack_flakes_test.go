@@ -3,6 +3,7 @@ package prloop
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,12 +41,17 @@ func newAckFlakesFixture(t *testing.T) (h testHarness, cfgDir, flakyHeadSHA stri
 			{Name: "Unit Tests", Conclusion: "FAILURE", JobID: 2002, DetailsURL: "https://github.com/org/real/actions/runs/2/job/2002"},
 		},
 	}
+	partialPR := flakyPR
+	partialPR.Number = 303
+	partialDetail := partialPR
+	partialDetail.ChecksTruncated = true
 	svc := &fakeService{
 		viewer:  "me",
-		openPRs: []github.PullRequest{flakyPR, regressionPR},
+		openPRs: []github.PullRequest{flakyPR, regressionPR, partialPR},
 		prsByRef: map[string]github.PullRequest{
 			"org/flaky#101": flakyPR,
 			"org/real#202":  regressionPR,
+			"org/flaky#303": partialDetail,
 		},
 		jobLogs: map[int64]string{
 			1001: "Error: HTTP 429 Too Many Requests: rate limit exceeded while downloading runner package\n",
@@ -62,20 +68,11 @@ func newAckFlakesFixture(t *testing.T) (h testHarness, cfgDir, flakyHeadSHA stri
 func TestAckCIAllFlakesDryRun(t *testing.T) {
 	h, cfgDir, _ := newAckFlakesFixture(t)
 
-	// Text dry-run previews org/flaky#101, skips org/real#202, and does not write state.json.
-	if code := h.app.run(context.Background(), []string{"ack", "--ci", "--all-flakes", "--dry-run", "--no-color"}); code != 0 {
+	if code := h.app.run(context.Background(), []string{"ack", "--ci", "--all-flakes", "--dry-run", "--lang", "en", "--no-color"}); code != 0 {
 		t.Fatalf("dry-run code=%d err=%q", code, h.stderr.String())
 	}
-	dryOut := h.stdout.String()
-	for _, want := range []string{"org/flaky#101", "1111aaaa", "org/real#202", "LIKELY_PR_REGRESSION", "--dry-run"} {
-		if !strings.Contains(dryOut, want) {
-			t.Fatalf("dry-run missing %q:\n%s", want, dryOut)
-		}
-	}
-	st, err := config.LoadState(testGitHubDir(t, cfgDir))
-	if err != nil || len(st.Acks) != 0 {
-		t.Fatalf("dry-run must not write acks, got st=%+v err=%v", st, err)
-	}
+	assertContainsAll(t, h.stdout.String(), "org/flaky#101", "1111aaaa", "org/real#202", "LIKELY_PR_REGRESSION", "--dry-run",
+		"org/flaky#303  GitHub returned only part of the checks")
 
 	// JSON dry-run returns structured snoozed/skipped arrays.
 	h.stdout.Reset()
@@ -86,8 +83,16 @@ func TestAckCIAllFlakesDryRun(t *testing.T) {
 	if err := json.Unmarshal(h.stdout.Bytes(), &rep); err != nil {
 		t.Fatalf("unmarshal report: %v\n%s", err, h.stdout.String())
 	}
-	if !rep.DryRun || rep.Scanned != 2 || len(rep.Snoozed) != 1 || len(rep.Skipped) != 1 {
+	if !rep.DryRun || rep.Scanned != 3 || len(rep.Snoozed) != 1 || rep.Snoozed[0].PR != "org/flaky#101" || len(rep.Skipped) != 2 {
 		t.Fatalf("unexpected JSON report: %+v", rep)
+	}
+	want := ackFlakeSkipped{PR: "org/flaky#303", Kind: "checks_incomplete"}
+	if !slices.Contains(rep.Skipped, want) {
+		t.Fatalf("expected %+v in skipped entries: %+v", want, rep.Skipped)
+	}
+	st, err := config.LoadState(testGitHubDir(t, cfgDir))
+	if err != nil || len(st.Acks) != 0 {
+		t.Fatalf("dry-run must not write acks, got st=%+v err=%v", st, err)
 	}
 }
 
@@ -99,9 +104,7 @@ func TestAckCIAllFlakesApply(t *testing.T) {
 	}); code != 0 {
 		t.Fatalf("apply code=%d err=%q", code, h.stderr.String())
 	}
-	if !strings.Contains(h.stdout.String(), "已本地静默 org/flaky#101") || !strings.Contains(h.stdout.String(), "org/real#202") {
-		t.Fatalf("unexpected apply ZH output:\n%s", h.stdout.String())
-	}
+	assertContainsAll(t, h.stdout.String(), "已本地静默 org/flaky#101", "org/real#202", "org/flaky#303  GitHub 仅返回了此提交的部分检查项")
 	st, err := config.LoadState(testGitHubDir(t, cfgDir))
 	if err != nil {
 		t.Fatalf("LoadState: %v", err)
@@ -111,6 +114,9 @@ func TestAckCIAllFlakesApply(t *testing.T) {
 	}
 	if _, ok := st.Acks["org/real#202"]; ok {
 		t.Fatalf("regression PR must not be snoozed: %+v", st)
+	}
+	if _, ok := st.Acks["org/flaky#303"]; ok {
+		t.Fatalf("PR with truncated checks must not be snoozed: %+v", st)
 	}
 	meta := st.AckMeta["org/flaky#101"]
 	if meta.CIHeadSHA != flakyHeadSHA || meta.Note != "runner flake" || meta.Until == nil {

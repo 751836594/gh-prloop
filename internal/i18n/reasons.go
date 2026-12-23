@@ -199,10 +199,10 @@ func formatZHAwaitingReason(item triage.TriagedPR) string {
 	if !item.ChangesRequestedAt.IsZero() {
 		return "评审人提出过修改要求，等待复审"
 	}
-	if item.LastHumanBy != "" {
+	if item.ActedAfterFeedback() {
 		return fmt.Sprintf("已在 @%s 之后回复或推送，等待维护者", item.LastHumanBy)
 	}
-	return "已更新，等待复审"
+	return "等待进一步评审"
 }
 
 func formatZHCheckList(checks []string) string {

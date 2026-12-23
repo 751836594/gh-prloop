@@ -110,6 +110,10 @@ func classifyFlakeAckCandidates(results []ciPRResult) (eligible []ackFlakeEntry,
 			skipped = append(skipped, ackFlakeSkipped{PR: r.PR, Kind: "error", Detail: r.Error})
 			continue
 		}
+		if r.partialChecks {
+			skipped = append(skipped, ackFlakeSkipped{PR: r.PR, Kind: "checks_incomplete"})
+			continue
+		}
 		if strings.TrimSpace(r.headSHA) == "" {
 			skipped = append(skipped, ackFlakeSkipped{PR: r.PR, Kind: "no_sha"})
 			continue
@@ -204,7 +208,7 @@ func (a *app) renderAckAllFlakes(rep ackAllFlakesReport, note string, until time
 
 func (a *app) renderAckFlakesSnoozed(rep ackAllFlakesReport, note string, until time.Time, style render.Style, tr i18n.Bundle) {
 	if len(rep.Snoozed) == 0 {
-		a.outln("  " + style.Yellow("! "+tr.AckFlakesNoneEligible(len(rep.Skipped))))
+		a.outln("  " + style.Yellow("! "+tr.AckFlakesNoneEligible()))
 		return
 	}
 	untilStr := ""

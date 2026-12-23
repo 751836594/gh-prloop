@@ -36,7 +36,7 @@ func (a *app) outputInboxChanges(opts inboxOptions, fetched inboxFetchResult, tr
 func (a *app) loadSnapshot(q inboxQuery) config.InboxSnapshot {
 	prev, _, err := config.LoadInboxSnapshot(q.snapshotDir, q.scopeKey)
 	if err != nil {
-		a.errf("warning: could not load previous snapshot (creating fresh baseline): %v\n", err)
+		a.errf("warning: could not load previous snapshot: %v\n", err)
 	}
 	return prev
 }

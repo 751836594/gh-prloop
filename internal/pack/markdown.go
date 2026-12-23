@@ -445,9 +445,9 @@ func writeNextSteps(b *strings.Builder, item triage.TriagedPR, opts Options, kin
 		b.WriteString("2. If changes are needed, make focused edits and run the relevant tests. Add regression coverage where needed.\n")
 		b.WriteString("3. Confirm with the user before pushing commits or posting a reply.\n")
 	case triage.BucketConflicting:
-		fmt.Fprintf(b, "1. Rebase `%s` onto latest upstream `%s` without dropping upstream changes.\n", pr.HeadRef, pr.BaseRef)
-		b.WriteString("2. Verify whether upstream already ported the fix; if so, close politely instead of force-pushing.\n")
-		b.WriteString("3. Run affected tests + linters, force-push with `--force-with-lease`, and leave a brief note.\n")
+		fmt.Fprintf(b, "1. Check whether `%s` already contains the fix before rebasing `%s`.\n", pr.BaseRef, pr.HeadRef)
+		b.WriteString("2. If a rebase is needed, preserve upstream changes and run affected tests and linters.\n")
+		b.WriteString("3. Ask before closing, force-pushing or posting a comment. Use `--force-with-lease` for an approved force push.\n")
 	case triage.BucketApprovedCIFail:
 		if len(opts.Diagnoses) > 0 {
 			b.WriteString("1. Review the CI diagnosis above carefully — this PR is ALREADY APPROVED.\n")
@@ -461,7 +461,7 @@ func writeNextSteps(b *strings.Builder, item triage.TriagedPR, opts Options, kin
 		} else {
 			fmt.Fprintf(b, "1. Run `gh prloop ci %s#%d` to diagnose the failing check(s) above.\n", pr.Repo, pr.Number)
 		}
-		b.WriteString("2. If it is a PR regression, fix and verify locally; if it is a transient external flake, note or re-trigger CI.\n")
+		b.WriteString("2. Fix and verify regressions locally. Ask before rerunning CI for a suspected flake.\n")
 	default:
 		writeReviewNextSteps(b, &item)
 	}

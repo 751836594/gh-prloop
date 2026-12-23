@@ -1573,12 +1573,12 @@ func (b Bundle) AckFlakesNoFailing() string {
 	return "No unacknowledged failing " + b.inboxChangeAbbr() + "s found."
 }
 
-// AckFlakesNoneEligible reports when failing PRs exist, but none are pure external/flake failures.
-func (b Bundle) AckFlakesNoneEligible(skipped int) string {
+// AckFlakesNoneEligible reports when no failing changes are eligible for batch snooze.
+func (b Bundle) AckFlakesNoneEligible() string {
 	if b.IsZH() {
-		return fmt.Sprintf("未发现纯偶发波动 %s（已跳过 %d 个疑似回归、未知或抓取失败的 %s）。", b.inboxChangeAbbr(), skipped, b.inboxChangeAbbr())
+		return "没有符合批量静默条件的 " + b.inboxChangeAbbr() + "。"
 	}
-	return fmt.Sprintf("No pure-flake %ss found (%d regression/unknown/error %s(s) skipped).", b.inboxChangeAbbr(), skipped, b.inboxChangeAbbr())
+	return "No " + b.inboxChangeAbbr() + "s eligible for batch snooze."
 }
 
 // AckFlakesDryRunTip guides the user to apply the previewed batch CI snooze.
@@ -1592,9 +1592,9 @@ func (b Bundle) AckFlakesDryRunTip(count int) string {
 // AckFlakesSkippedHeader labels the skipped section of `ack --ci --all-flakes`.
 func (b Bundle) AckFlakesSkippedHeader(count int) string {
 	if b.IsZH() {
-		return fmt.Sprintf("已跳过 %d 个非纯偶发 %s（需人工排查）", count, b.inboxChangeAbbr())
+		return fmt.Sprintf("跳过的 %s（%d）", b.inboxChangeAbbr(), count)
 	}
-	return fmt.Sprintf("Skipped %d non-flake %s(s) (manual review needed)", count, b.inboxChangeAbbr())
+	return fmt.Sprintf("Skipped %ss (%d)", b.inboxChangeAbbr(), count)
 }
 
 // AckFlakesSkipReason explains why a failing PR was skipped by `--all-flakes`.
@@ -1609,6 +1609,8 @@ func (b Bundle) AckFlakesSkipReason(kind string) string {
 			return "缺少 head 提交 SHA"
 		case "no_checks":
 			return "未解析出具体失败检查项"
+		case "checks_incomplete":
+			return "GitHub 仅返回了此提交的部分检查项"
 		default:
 			return "诊断拉取失败"
 		}
@@ -1622,6 +1624,8 @@ func (b Bundle) AckFlakesSkipReason(kind string) string {
 		return "missing head commit SHA"
 	case "no_checks":
 		return "no concrete failing checks identified"
+	case "checks_incomplete":
+		return "GitHub returned only part of the checks for this commit"
 	default:
 		return "diagnosis fetch failed"
 	}
