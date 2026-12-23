@@ -64,7 +64,7 @@ func (a *app) parseCIOptions(args []string) (opts ciOptions, posArgs []string, h
 	fs := flag.NewFlagSet("ci", flag.ContinueOnError)
 	fs.SetOutput(a.stderr)
 	fs.StringVar(&opts.platform, "platform", "", "Platform: github, gitlab, or auto")
-	fs.BoolVar(&opts.failedMode, "failed", false, "Automatically scan open PRs or MRs with failing CI checks (CI_FAILED and APPROVED_CI_FAIL)")
+	fs.BoolVar(&opts.failedMode, "failed", false, "Scan open PRs or MRs you authored for failing CI checks")
 	fs.StringVar(&opts.repoFilter, "repo", "", "Filter repositories when --failed is set (comma-separated repository paths)")
 	fs.StringVar(&opts.bucketArg, "bucket", "", "Filter failing buckets when --failed is set (CI_FAILED,APPROVED_CI_FAIL)")
 	fs.IntVar(&opts.limit, "limit", 0, "Max open PRs or MRs to scan when --failed is set (0 = all)")
@@ -420,7 +420,7 @@ func diagnoseFailingChecks(ctx context.Context, svc githubService, ref github.PR
 		}
 	}
 	if len(failing) == 0 {
-		return nil, pr.CIState == "FAILURE" || pr.CIState == "ERROR"
+		return nil, triage.IsCIFailed(pr.CIState, nil)
 	}
 
 	filesIncomplete := pr.ChangedFilesIncomplete()

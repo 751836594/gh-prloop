@@ -189,6 +189,9 @@ gh prloop ci owner/repo#123 --rerun-flakes  # Explicitly re-run LIKELY_EXTERNAL_
 gh prloop ci --failed --bucket APPROVED_CI_FAIL --json
 gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
+
+The default read-only `ci --failed` scan finds CI failures on your open PRs and MRs across inbox buckets, including `ACTION_REQUIRED` and `CONFLICTING`. Use `--bucket` to select `CI_FAILED`, `APPROVED_CI_FAIL`, or both. `ci --failed --rerun-flakes` and its `--dry-run` preview only consider those two buckets.
+
 Concurrently fetches failing GitHub Actions job logs — and extracts `CheckRun` output (`title`, `summary`, `annotations` with `file:line`) plus `StatusContext.description` for non-Actions checks (CodeQL, Codecov, CircleCI, Vercel, etc.) — strips timestamps/ANSI noise, classifies whether the failure overlaps with your PR's modified files (`LIKELY_PR_REGRESSION`) or matches transient/external issues (`LIKELY_EXTERNAL_OR_FLAKE`), and clusters shared failure signatures across PRs in batch / `--failed` runs.
 
 #### Compact CI JSON
@@ -198,13 +201,13 @@ gh prloop ci owner/repo#123 owner/repo#456 --json --compact
 gh prloop ci --failed --summary --json --compact
 ```
 
-Use `--json --compact` to get review progress, failure diagnoses, and root-cause `groups` for the current branch, one or more explicit references, or a `--failed` scan. `--failed` scans your open changes in `CI_FAILED` and `APPROVED_CI_FAIL`. Pass a reference directly to check a change in any bucket. With `--summary`, compact JSON includes both `items` and `groups`. `--rerun-flakes` is incompatible with `--compact`.
+Use `--json --compact` to get review progress, failure diagnoses, and root-cause `groups` for the current branch, one or more explicit references, or a `--failed` scan. With `--summary`, compact JSON includes both `items` and `groups`. `--rerun-flakes` is incompatible with `--compact`.
 
 On GitHub and GitLab, compact `ci` and `pack` require `--json` and return a single-line JSON object. `schemaVersion` is `1`, and the top-level fields include `platform`, `host`, `viewer`, `checkedScope`, `items`, and `warnings`. Each diagnosis includes up to three log lines. If a CI batch exits with code 1, check `warnings` and each item's `error` before using partial results.
 
 - Each group's `count` counts distinct checks per change, by name on GitHub and by job ID when available on GitLab. Members include `jobId` when known.
 - With `changed_files_incomplete`, a missing path alone cannot establish that a failure is unrelated to the change.
-- Compact `ci --failed` rechecks GitHub buckets against current PR details. If the cached and live accounts differ, retry with `--cache=0`.
+- Compact `ci --failed` uses current GitHub PR details to recheck each candidate's CI status and any requested `--bucket` filter. If the cached and live accounts differ, retry with `--cache=0`.
 
 #### Diagnose GitLab pipelines
 
@@ -217,7 +220,7 @@ gh prloop ci --platform gitlab --failed --summary \
   --repo group/subgroup/project --limit 20 --bucket APPROVED_CI_FAIL --cache 60s
 ```
 
-`ci` reads failed GitLab job logs and groups failures by root cause. Use `--failed` to scan your open MRs in `CI_FAILED` and `APPROVED_CI_FAIL`. Use `--repo` for project paths, `--limit` to bound the scan, `--bucket` to pick a failing bucket, and `--cache` to opt in to reusing a recent inbox fetch. `--summary` shows the grouped failures, and `--json` exports structured results.
+`ci` reads failed GitLab job logs and groups failures by root cause. Use `--repo` for project paths, `--limit` to bound the scan, and `--cache` to opt in to reusing a recent inbox fetch. `--summary` shows the grouped failures, and `--json` exports structured results.
 
 GitLab diagnosis uses required failed jobs on the current commit and skips superseded attempts. If a log is unavailable or exceeds 4 MiB, `ci` keeps the other results, marks that job `UNKNOWN`, and exits with code 1. `pack` includes a warning, and `ack --ci --all-flakes` skips the MR.
 
@@ -280,14 +283,16 @@ By default, the GitLab CI section shows the pipeline status and link when availa
 gh prloop ack owner/repo#123                 # Hide from ACTION_REQUIRED until new human activity arrives
 gh prloop ack owner/repo#123 --note "Saturday merge" --until 3d  # Attach local note & auto-resurface after 3d
 gh prloop ack owner/repo#123 --ci --note "upstream flake" --until 7d  # Snooze known CI failures for current head SHA + failing checks
-gh prloop ack --ci --all-flakes --dry-run    # Preview all failing PRs whose failures are purely external flakes
-gh prloop ack --ci --all-flakes --note "runner flake" --until 7d  # Batch-snooze all pure-flake PRs locally (skips regressions/unknowns)
+gh prloop ack --ci --all-flakes --dry-run    # Preview PRs eligible for batch flake snoozing
+gh prloop ack --ci --all-flakes --note "runner flake" --until 7d  # Snooze eligible PRs locally (skips regressions/unknowns)
 gh prloop ack owner/repo#123 owner/repo#456  # Acknowledge multiple PRs in one command
 gh prloop ack                                # Acknowledge current git branch's PR
 gh prloop ack --list                         # List acknowledgments for the current account
 gh prloop ack --undo owner/repo#123          # Restore one or more PRs to normal triage
 gh prloop ack --platform github --clear      # Clear acknowledgments for the current GitHub account
 ```
+
+On both platforms, `ack --ci --all-flakes` and its `--dry-run` preview only consider `CI_FAILED` and `APPROVED_CI_FAIL`.
 
 For GitHub.com, `gh-prloop` stores acknowledgments, inbox cache, and snapshots locally under `<configDir>/github/<sha256(host:port)>/<numeric-user-id>/`. The host-and-port hash uses `github.com:443`, following the same rule as GitLab. Accounts and platforms share `<configDir>/config.json`. The CLI verifies the GitHub account online before reading cached data or running `ack`, including `--list`, `--undo`, and `--clear`.
 
@@ -335,7 +340,7 @@ gh prloop ack 'group/subgroup/project!123' --ci --undo
 gh prloop ack --platform gitlab --ci --clear
 ```
 
-For specific MRs, diagnose the failures with `ci` and use `ack --ci` once you confirm that every failed job is a flake. `--all-flakes` automatically selects MRs whose failed jobs are all classified `LIKELY_EXTERNAL_OR_FLAKE`. Add `--dry-run` to preview the batch.
+For specific MRs, diagnose the failures with `ci` and use `ack --ci` once you confirm that every failed job is a flake. `--all-flakes` requires every failed job to be classified as `LIKELY_EXTERNAL_OR_FLAKE`. Add `--dry-run` to preview the batch.
 
 A snooze is tied to the head commit SHA and failed job IDs. Use `--until` to set its expiry and `--note` to add a local note.
 

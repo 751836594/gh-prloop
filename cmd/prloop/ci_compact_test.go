@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -181,7 +182,7 @@ func TestCICompactGitHubFailed(t *testing.T) {
 	}
 	delete(svc.jobLogs, 12)
 	r = h.compactCI(t, 0, args...)
-	if !r.CheckedScope.FromCache || len(r.CheckedScope.Buckets) != 2 || len(r.Items) != 2 ||
+	if !r.CheckedScope.FromCache || !slices.Equal(r.CheckedScope.Buckets, allBucketsOrdered[:4]) || len(r.Items) != 2 ||
 		len(r.Items[1].Diagnoses) != 1 || r.Items[1].Diagnoses[0].Classification != triage.CIUnknown ||
 		!slices.Contains(r.Warnings, ciDiagnosisIncomplete) {
 		t.Fatalf("missing warning or default buckets: %s", h.stdout)
@@ -219,8 +220,53 @@ func checkCompactGitHubFailureGroups(t *testing.T, r ciCompactReport) {
 
 func checkCompactCIEmptyCacheScan(t *testing.T, r ciCompactReport) {
 	t.Helper()
-	if !r.CheckedScope.FromCache || len(r.Items) != 0 || len(r.Groups) != 0 || len(r.Warnings) != 0 || r.Viewer != "me" {
+	if !r.CheckedScope.FromCache || r.CheckedScope.Returned != 0 || len(r.Items) != 0 || len(r.Groups) != 0 || len(r.Warnings) != 0 || r.Viewer != "me" {
 		t.Fatalf("wrong empty cached scan: %+v", r)
+	}
+}
+
+func addCIReviewComment(pr *review.Change) {
+	pr.Comments = []review.Comment{{
+		Author:    &review.Author{Login: "reviewer", TypeName: "User"},
+		Body:      "Please update the tests",
+		CreatedAt: pr.HeadCommitDate.Add(time.Second),
+	}}
+}
+
+func TestCICompactGitHubFailedWithFeedbackOrConflict(t *testing.T) {
+	svc := &countedGitHubCI{fakeService: newCIFailedScanService()}
+	h := newTestHarness(svc, nil)
+	r := h.compactCI(t, 0, "--failed")
+	checkCompactFailures(t, r, map[string]triage.Bucket{
+		"org/repo#12": triage.BucketApprovedCIFail,
+		"org/repo#13": triage.BucketActionRequired,
+		"org/repo#14": triage.BucketConflicting,
+	})
+	if svc.detailCalls.Load() != 3 || svc.logCalls.Load() != 3 {
+		t.Fatalf("unexpected requests: details=%d logs=%d", svc.detailCalls.Load(), svc.logCalls.Load())
+	}
+}
+
+func checkCompactFailures(t *testing.T, r ciCompactReport, want map[string]triage.Bucket) {
+	t.Helper()
+	got := make(map[string]triage.Bucket)
+	for _, item := range r.Items {
+		if len(item.Diagnoses) != 1 || item.Error != "" {
+			t.Fatalf("missing diagnosis: %+v", item)
+		}
+		got[item.Ref] = item.Bucket
+	}
+	if !maps.Equal(got, want) || r.CheckedScope.Returned != len(want) || len(r.Items) != len(want) || len(r.Groups) == 0 {
+		t.Fatalf("expected grouped failures for %v, got %+v", want, r)
+	}
+}
+
+func TestCICompactFailedWithoutCheckDetails(t *testing.T) {
+	pr := review.Change{Repo: "org/app", Number: 1, State: "OPEN", Author: "me", CIState: "ERROR", Mergeable: "CONFLICTING"}
+	h := newTestHarness(&fakeService{viewer: "me", openPRs: []review.Change{pr}, pr: pr}, nil)
+	r := h.compactCI(t, 0, "--failed")
+	if len(r.Items) != 1 || r.Items[0].CIState != "ERROR" || len(r.Groups) != 0 || !slices.Contains(r.Warnings, ciDiagnosisIncomplete) {
+		t.Fatalf("missing CI error or incomplete diagnostics warning: %+v", r)
 	}
 }
 
@@ -237,34 +283,46 @@ func TestCICompactRechecksGitHubCandidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.configDir = func() (string, error) { return dir, nil }
-	args := []string{"--failed", "--cache=1h", "--bucket=CI_FAILED"}
-	if r := h.compactCI(t, 0, args...); len(r.Items) != 1 || len(r.Groups) != 1 || r.CheckedScope.FromCache {
-		t.Fatalf("initial failure missing: %+v", r)
+	args := []string{"--failed", "--cache=1h"}
+	bucketArgs := append(slices.Clone(args), "--bucket=CI_FAILED")
+	r := h.compactCI(t, 0, bucketArgs...)
+	checkCompactFailures(t, r, map[string]triage.Bucket{pr.Ref(): triage.BucketCIFailed})
+	if r.CheckedScope.FromCache {
+		t.Fatal("initial scan used cached candidates")
 	}
 	for _, tc := range []struct {
 		name   string
 		update func(*review.Change)
+		bucket triage.Bucket
 	}{
-		{"recovered", func(p *review.Change) { p.CIState, p.Checks = "SUCCESS", nil }},
-		{"merged", func(p *review.Change) { p.State = "MERGED" }},
-		{"closed", func(p *review.Change) { p.State = "CLOSED" }},
-		{"conflict", func(p *review.Change) { p.Mergeable = "CONFLICTING" }},
-		{"approved", func(p *review.Change) { p.ReviewDecision = "APPROVED" }},
-		{"draft", func(p *review.Change) { p.IsDraft = true }},
+		{"recovered", func(p *review.Change) { p.CIState, p.Checks = "SUCCESS", nil }, ""},
+		{"recovered with feedback", func(p *review.Change) {
+			addCIReviewComment(p)
+			p.CIState, p.Checks = "SUCCESS", nil
+		}, ""},
+		{"merged", func(p *review.Change) { p.State = "MERGED" }, ""},
+		{"closed", func(p *review.Change) { p.State = "CLOSED" }, ""},
+		{"new feedback", addCIReviewComment, triage.BucketActionRequired},
+		{"conflict", func(p *review.Change) { p.Mergeable = "CONFLICTING" }, triage.BucketConflicting},
+		{"approved", func(p *review.Change) { p.ReviewDecision = "APPROVED" }, triage.BucketApprovedCIFail},
+		{"draft", func(p *review.Change) { p.IsDraft = true }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc.pr = pr
 			tc.update(&svc.pr)
+			checkCompactCIEmptyCacheScan(t, h.compactCI(t, 0, bucketArgs...))
 			r := h.compactCI(t, 0, args...)
-			if !r.CheckedScope.FromCache || r.CheckedScope.Returned != 0 || len(r.Items)+len(r.Groups) != 0 {
-				t.Fatalf("stale failure: %+v", r)
+			if tc.bucket == "" {
+				checkCompactCIEmptyCacheScan(t, r)
+				return
 			}
+			checkCompactFailures(t, r, map[string]triage.Bucket{pr.Ref(): tc.bucket})
 		})
 	}
 	svc.pr = pr
 	svc.viewer, svc.userID, svc.openPRs = "other", 23, nil
 	details := svc.detailCalls.Load()
-	r := h.compactCI(t, 0, args...)
+	r = h.compactCI(t, 0, bucketArgs...)
 	if r.Viewer != "other" || r.CheckedScope.FromCache || len(r.Items) != 0 || svc.listCalls != 2 || svc.detailCalls.Load() != details {
 		t.Fatalf("used another account's CI candidates: %+v", r)
 	}
@@ -376,7 +434,7 @@ func TestCICompactGitLabFailed(t *testing.T) {
 	args := []string{"--failed", "--summary", "--repo=g/team/api", "--limit=2", "--cache=1h"}
 	r := h.compactCI(t, 1, args...)
 	scope := r.CheckedScope
-	if scope.Source != "authored_open" || scope.Repo != "g/team/api" || scope.Limit != 2 || scope.FromCache || len(scope.Buckets) != 2 ||
+	if scope.Source != "authored_open" || scope.Repo != "g/team/api" || scope.Limit != 2 || scope.FromCache || !slices.Equal(scope.Buckets, allBucketsOrdered[:4]) ||
 		r.Viewer != "me" || len(r.Items) != 1 || r.Items[0].Ref != "g/team/api!2" || r.Items[0].Error != "could not download 1 of 2 job logs" ||
 		len(r.Items[0].Diagnoses) != 2 || len(r.Groups) != 2 || r.Groups[0].Items[0].PR != "g/team/api!2" ||
 		!slices.Contains(r.Warnings, ciDiagnosisIncomplete) {

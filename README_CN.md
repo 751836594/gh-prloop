@@ -189,6 +189,9 @@ gh prloop ci owner/repo#123 --rerun-flakes  # 显式授权仅重跑 LIKELY_EXTER
 gh prloop ci --failed --bucket APPROVED_CI_FAIL --json
 gh prloop ci https://github.com/owner/repo/pull/123 --json
 ```
+
+默认的只读 `ci --failed` 会跨收件箱分组查找你发起的开放 PR 和 MR 中的 CI 失败，包括 `ACTION_REQUIRED` 和 `CONFLICTING` 分组。`--bucket` 可以选择 `CI_FAILED`、`APPROVED_CI_FAIL` 或同时选择这两组。`ci --failed --rerun-flakes` 及其 `--dry-run` 预览只从这两组选取候选项。
+
 并发拉取失败的 GitHub Actions 日志，同时针对非 Actions 外部检查（CodeQL、Codecov、CircleCI、Vercel 等）自动提取 `CheckRun` 的 `title` / `summary` / `annotations`（含 `file:line`）及 `StatusContext.description`；去除 ANSI 转义与时间戳后结合 PR 修改文件列表自动归类为 `LIKELY_PR_REGRESSION`（疑似本次 PR 回归）或 `LIKELY_EXTERNAL_OR_FLAKE`（疑似外链 429、测试 worker 崩溃、超时或上游数据过期），并在批量或 `--failed` 模式下按失败签名做根因聚类。
 
 #### CI 精简 JSON
@@ -198,13 +201,13 @@ gh prloop ci owner/repo#123 owner/repo#456 --json --compact
 gh prloop ci --failed --summary --json --compact
 ```
 
-用 `--json --compact` 获取评审进展、失败诊断和根因分组 `groups`。支持当前分支、显式指定一个或多个引用，以及 `--failed` 扫描。`--failed` 只扫描你发起且处于 `CI_FAILED` 或 `APPROVED_CI_FAIL` 分组的开放条目。要查看任何其他分组中的条目，直接传入引用。加上 `--summary` 时，精简 JSON 同时包含 `items` 和 `groups`。`--compact` 不能与 `--rerun-flakes` 同用。
+用 `--json --compact` 获取评审进展、失败诊断和根因分组 `groups`。支持当前分支、显式指定一个或多个引用，以及 `--failed` 扫描。加上 `--summary` 时，精简 JSON 同时包含 `items` 和 `groups`。`--compact` 不能与 `--rerun-flakes` 同用。
 
 在 GitHub 和 GitLab 上，`ci` 与 `pack` 的 `--compact` 都要求使用 `--json`，并返回单行 JSON 对象。`schemaVersion` 为 `1`，顶层字段还包括 `platform`、`host`、`viewer`、`checkedScope`、`items` 和 `warnings`。每条诊断最多附 3 行日志。批量 CI 查询以退出码 1 结束时，先检查 `warnings` 和各条目的 `error`，再使用已返回的结果。
 
 - 每组的 `count` 统计各条变更去重后的检查数。GitHub 按检查名去重，GitLab 优先按作业 ID 去重。能取得作业 ID 时，组内成员会附带 `jobId`。
 - 出现 `changed_files_incomplete` 时，仅凭文件列表里没有某个路径，无法断定失败与本次变更无关。
-- 精简 `ci --failed` 会按当前 PR 详情重新检查 GitHub 分组。如果缓存账号和当前账号不一致，请用 `--cache=0` 重试。
+- 精简 `ci --failed` 会核对 GitHub 候选 PR 的当前 CI 状态。指定 `--bucket` 时也会核对收件箱分组。如果缓存账号和当前账号不一致，请用 `--cache=0` 重试。
 
 #### 诊断 GitLab 流水线
 
@@ -217,7 +220,7 @@ gh prloop ci --platform gitlab --failed --summary \
   --repo group/subgroup/project --limit 20 --bucket APPROVED_CI_FAIL --cache 60s
 ```
 
-`ci` 读取失败任务的日志并按根因归类。用 `--failed` 扫描你发起的开放 MR 中的 `CI_FAILED` 和 `APPROVED_CI_FAIL`。`--repo` 按项目路径过滤，`--limit` 限制扫描数量，`--bucket` 筛选失败分组，`--cache` 允许复用近期收件箱数据。用 `--summary` 查看根因汇总，或用 `--json` 导出结构化结果。
+`ci` 读取失败任务的日志并按根因归类。`--repo` 按项目路径过滤，`--limit` 限制扫描数量，`--cache` 允许复用近期收件箱数据。用 `--summary` 查看根因汇总，或用 `--json` 导出结构化结果。
 
 GitLab 只诊断当前提交上会阻塞流水线的失败任务，跳过已被重试取代的记录。某个任务的日志无法读取或超过 4 MiB 时，`ci` 会保留其他结果，将该任务标为 `UNKNOWN`，并以状态码 1 退出。`pack` 会附上警告，`ack --ci --all-flakes` 会跳过这个 MR。
 
@@ -280,14 +283,16 @@ GitLab 的 CI 部分默认附带可用的流水线状态和链接，流水线失
 gh prloop ack owner/repo#123                 # 标记已读，直到该 PR 有新的真人活动再重新浮出
 gh prloop ack owner/repo#123 --note "周六合并" --until 3d  # 附带本地备忘，并在 3 天后自动重新浮出提醒
 gh prloop ack owner/repo#123 --ci --note "上游偶发波动" --until 7d  # 绑定当前 head SHA + 失败检查集合静默已知 CI 波动
-gh prloop ack --ci --all-flakes --dry-run    # 演练预览所有纯偶发红灯 PR（自动跳过疑似回归/未知项）
-gh prloop ack --ci --all-flakes --note "上游偶发波动" --until 7d  # 一键批量静默所有纯偶发红灯 PR
+gh prloop ack --ci --all-flakes --dry-run    # 预览符合批量静默条件的 PR
+gh prloop ack --ci --all-flakes --note "上游偶发波动" --until 7d  # 在本地静默符合条件的 PR（跳过疑似回归和未知项）
 gh prloop ack owner/repo#123 owner/repo#456  # 一次批量标记多个 PR
 gh prloop ack                                # 标记当前 Git 分支对应的 PR
 gh prloop ack --list                         # 查看当前账号的本地已读记录
 gh prloop ack --undo owner/repo#123          # 撤销一个或多个 PR 的已读状态
 gh prloop ack --platform github --clear      # 清空当前 GitHub 账号的已读记录
 ```
+
+在两个平台上，`ack --ci --all-flakes` 及其 `--dry-run` 预览都只从 `CI_FAILED` 和 `APPROVED_CI_FAIL` 两组中选取候选项。
 
 GitHub.com 的已读记录、收件箱缓存和快照保存在本地 `<configDir>/github/<sha256(host:port)>/<numeric-user-id>/`。主机和端口使用 `github.com:443`，哈希规则与 GitLab 相同。两个平台的各账号共用 `<configDir>/config.json`。读取 GitHub 缓存或运行 `ack`（包括 `--list`、`--undo`、`--clear`）时，CLI 会在线核验当前账号。
 
@@ -335,7 +340,7 @@ gh prloop ack 'group/subgroup/project!123' --ci --undo
 gh prloop ack --platform gitlab --ci --clear
 ```
 
-指定 MR 时，先用 `ci` 确认全部失败任务都是偶发失败，再运行 `ack --ci`。`--all-flakes` 会自动选择失败任务均归类为 `LIKELY_EXTERNAL_OR_FLAKE` 的 MR。加 `--dry-run` 可预览本次批量操作。
+指定 MR 时，先用 `ci` 确认全部失败任务都是偶发失败，再运行 `ack --ci`。`--all-flakes` 要求每个失败任务都归类为 `LIKELY_EXTERNAL_OR_FLAKE`。加 `--dry-run` 可预览本次批量操作。
 
 静默记录绑定当前提交的 SHA 和失败任务 ID。用 `--until` 设置恢复提醒的时间，用 `--note` 添加本地备注。
 

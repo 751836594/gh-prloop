@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/751836594/gh-prloop/internal/github"
+	"github.com/751836594/gh-prloop/internal/triage"
 )
 
 func attachRerunTracker(svc *fakeService) *[]int64 {
@@ -141,44 +143,94 @@ func TestAppCIRerunFlakesJSONAndErrors(t *testing.T) {
 	}
 }
 
-func TestAppCIFailedRerunFlakesAndNoEligible(t *testing.T) {
+func newCIFailedScanService() *fakeService {
 	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	approved := github.PullRequest{
+		Repo: "org/repo", Number: 12, State: "OPEN", Author: "me", Title: "fix: flaky test",
+		Mergeable: "MERGEABLE", ReviewDecision: "APPROVED", CIState: "FAILURE", HeadCommitDate: t0,
+		ChangedFiles: []string{"main.go"},
+		Checks:       []github.CheckContext{{Name: "test", Conclusion: "FAILURE", JobID: 555}},
+	}
+	feedback := approved
+	feedback.Number, feedback.ReviewDecision = 13, "CHANGES_REQUESTED"
+	feedback.Reviews = []github.Review{{
+		Author: &github.Author{Login: "reviewer", TypeName: "User"}, State: "CHANGES_REQUESTED", SubmittedAt: t0.Add(time.Minute),
+	}}
+	feedback.Checks = []github.CheckContext{{Name: "test", Conclusion: "FAILURE", JobID: 556}}
+	conflict := approved
+	conflict.Number, conflict.Mergeable, conflict.CIState = 14, "CONFLICTING", "PENDING"
+	conflict.Checks = []github.CheckContext{{Name: "test", Conclusion: "FAILURE", JobID: 557}}
+	green := conflict
+	green.Number, green.CIState, green.Checks = 15, "SUCCESS", nil
+
+	const timeoutLog = "2026-12-20T10:01:00Z Error: i/o timeout\n"
 	svc := &fakeService{
-		viewer: "me",
-		openPRs: []github.PullRequest{
-			{
-				Repo: "org/repo", Number: 12, Title: "fix: flaky test",
-				Mergeable: "MERGEABLE", ReviewDecision: "APPROVED", CIState: "FAILURE", HeadCommitDate: t0,
-			},
-		},
-		prsByRef: map[string]github.PullRequest{
-			"org/repo#12": {
-				Repo: "org/repo", Number: 12, Title: "fix: flaky test",
-				Mergeable: "MERGEABLE", ReviewDecision: "APPROVED", CIState: "FAILURE", HeadCommitDate: t0,
-				ChangedFiles: []string{"main.go"},
-				Checks: []github.CheckContext{
-					{Name: "test", Conclusion: "FAILURE", JobID: 555, DetailsURL: "https://github.com/org/repo/actions/runs/1/job/555"},
-				},
-			},
-		},
-		jobLogs: map[int64]string{
-			555: "2026-12-20T10:01:00Z Error: i/o timeout\n",
-		},
+		viewer:   "me",
+		openPRs:  []github.PullRequest{approved, feedback, conflict, green},
+		prsByRef: make(map[string]github.PullRequest),
+		jobLogs:  map[int64]string{555: timeoutLog, 556: timeoutLog, 557: timeoutLog},
 	}
+	for _, pr := range svc.openPRs {
+		svc.prsByRef[pr.Ref()] = pr
+	}
+	return svc
+}
 
-	h := newTestHarness(svc, nil)
-	if code := h.app.run(context.Background(), []string{"ci", "--failed", "--summary", "--rerun-flakes", "--dry-run", "--json"}); code != 0 {
-		t.Fatalf("ci --failed --rerun-flakes --json code=%d err=%q", code, h.stderr.String())
+func TestAppCIFailedScanCandidateScope(t *testing.T) {
+	approvedOnly := []string{"org/repo#12"}
+	for _, tc := range []struct {
+		name      string
+		args      []string
+		wantPRs   []string
+		wantRerun rerunStatus
+		wantCalls []int64
+	}{
+		{"default", nil, []string{"org/repo#12", "org/repo#13", "org/repo#14"}, "", nil},
+		{"explicit buckets", []string{"--bucket=CI_FAILED,APPROVED_CI_FAIL"}, approvedOnly, "", nil},
+		{"rerun flakes", []string{"--rerun-flakes"}, approvedOnly, rerunStatusTriggered, []int64{555}},
+		{"rerun preview", []string{"--summary", "--rerun-flakes", "--dry-run"}, approvedOnly, rerunStatusDryRun, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newCIFailedScanService()
+			calls := attachRerunTracker(svc)
+			h := newTestHarness(svc, nil)
+			args := append([]string{"ci", "--failed", "--json"}, tc.args...)
+			if code := h.app.run(context.Background(), args); code != 0 {
+				t.Fatalf("%v code=%d err=%q", args, code, h.stderr.String())
+			}
+			var rep ciFailedReport
+			if err := json.Unmarshal(h.stdout.Bytes(), &rep); err != nil {
+				t.Fatalf("unmarshal ciFailedReport: %v\n%s", err, h.stdout.String())
+			}
+			var refs []string
+			for _, r := range rep.Results {
+				refs = append(refs, r.PR)
+				if len(r.Diagnoses) != 1 || r.Diagnoses[0].Classification != triage.CILikelyExternalFlake {
+					t.Errorf("%s has unexpected diagnoses: %+v", r.PR, r.Diagnoses)
+				}
+			}
+			slices.Sort(refs)
+			if !slices.Equal(refs, tc.wantPRs) || rep.TotalPRs != len(tc.wantPRs) {
+				t.Errorf("diagnosed PRs=%v (total %d), want %v", refs, rep.TotalPRs, tc.wantPRs)
+			}
+			if rep.DryRun != (tc.wantRerun == rerunStatusDryRun) || !slices.Equal(*calls, tc.wantCalls) {
+				t.Errorf("dryRun=%t, RerunJob calls=%v, want status %q and calls %v", rep.DryRun, *calls, tc.wantRerun, tc.wantCalls)
+			}
+			if tc.wantRerun == "" {
+				if rep.Reruns != nil {
+					t.Errorf("unexpected reruns in read-only report: %+v", *rep.Reruns)
+				}
+				return
+			}
+			if rep.Reruns == nil || len(*rep.Reruns) != 1 || (*rep.Reruns)[0].JobID != 555 || (*rep.Reruns)[0].Status != tc.wantRerun {
+				t.Errorf("want job 555 with rerun status %s, got %s", tc.wantRerun, h.stdout.String())
+			}
+		})
 	}
-	var rep ciFailedReport
-	if err := json.Unmarshal(h.stdout.Bytes(), &rep); err != nil {
-		t.Fatalf("unmarshal ciFailedReport: %v\n%s", err, h.stdout.String())
-	}
-	if !rep.DryRun || rep.Reruns == nil || len(*rep.Reruns) != 1 || (*rep.Reruns)[0].JobID != 555 {
-		t.Fatalf("unexpected ciFailedReport reruns: %+v", rep)
-	}
+}
 
-	// Regression-only PR yields zero eligible flakes and clear notice.
+func TestAppCIRerunFlakesNoEligible(t *testing.T) {
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 	svcReg := &fakeService{
 		viewer: "me",
 		pr: github.PullRequest{

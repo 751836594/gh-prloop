@@ -286,7 +286,7 @@ func ClassifyWithAckInfo(pr review.Change, selfLogin string, filter *BotFilter, 
 	}
 	unaddressed := tl.unaddressed(&pr, RoleAuthor, cutoff, ack.At)
 	failing := FailingCheckNames(pr.Checks)
-	ciFailed := isCIFailed(pr, failing)
+	ciFailed := IsCIFailed(pr.CIState, failing)
 	ciAcked := ciFailed && ack.MatchesCI(pr.HeadSHA, failing)
 
 	res := TriagedPR{
@@ -556,8 +556,9 @@ func FailingCheckNames(checks []review.Check) []string {
 	return names
 }
 
-func isCIFailed(pr review.Change, failing []string) bool {
-	return pr.CIState == "FAILURE" || pr.CIState == "ERROR" || len(failing) > 0
+// IsCIFailed also catches failed checks while the overall status is still pending.
+func IsCIFailed(state string, failing []string) bool {
+	return state == "FAILURE" || state == "ERROR" || len(failing) > 0
 }
 
 // MatchesCI reports whether the same commit has no new failures since the acknowledgment.

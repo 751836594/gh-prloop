@@ -55,7 +55,7 @@ Keep one row per change with link, latest personal review and head revision. Com
 - **Full comments** — Excerpts stop at 240 characters (`truncated` or `feedback_excerpt_truncated`). Compact pack shows up to eight entries. `feedback_truncated` means some were omitted. Use `pack REF --json --ci=false --anchors=false` for full text. Match by URL or author and time in `.pr.comments`, `.pr.reviews` or `.pr.reviewThreads[].comments`. For reviewer context add `--role reviewer --diff=false`.
 - **Several inbox items** — Preserve platform, role and buckets when batching repos, e.g. `inbox --platform github --repo owner/a,owner/b --bucket ACTION_REQUIRED --json --cache=0`. Keep `.pr.url` and relevant `.unaddressedFeedback[].body` values. `--verbose` still clips long comments.
 - **Multiple queues** — Use `--platform github` and `--platform gitlab` separately, author (default) and `--role reviewer` as needed. Combine by host and ref, keep both roles and name failed sources.
-- **CI** — `ci --failed` scans authored open changes in `CI_FAILED` and `APPROVED_CI_FAIL`. Batch known refs from any bucket in one `ci --json --compact` call per platform.
+- **CI** — Read-only `ci --failed` finds CI failures on your open PRs and MRs across inbox buckets. `--bucket` accepts `CI_FAILED` and `APPROVED_CI_FAIL`. `ci --failed --rerun-flakes` and `ack --ci --all-flakes` only consider those two buckets, including in `--dry-run`. Batch known refs in one `ci --json --compact` call per platform.
 - **Code** — For review, add `--role reviewer` to compact pack. Use `--file a.go,b.go --max-diff-lines 80` to narrow the diff or `--diff` for more. Check `outdated` lines against current code. Use plain `pack` for anchors.
 
 In the user’s language, give the outcome, who acts next, evidence links and any uncertainty.
@@ -80,4 +80,4 @@ On request, preview legacy `state.json` with `gh prloop ack --platform github --
 
 ## Compatibility and troubleshooting
 
-Use the installed CLI (prefer `v0.11.0+`). Check `version` or help only for missing commands or flags. On older versions, use `pack REF --json --ci=false --anchors=false` for status (read `pr.state` first) or filter scoped plain JSON locally. Plain inbox JSON is an array. Use `doctor` only for auth or config issues. Retry GitHub account mismatches with `--cache=0`.
+Use the installed CLI (prefer `v0.11.1+`). Check `version` or help only for missing commands or flags. On older versions, use `pack REF --json --ci=false --anchors=false` for status (read `pr.state` first) or filter scoped plain JSON locally. Plain inbox JSON is an array. Use `doctor` only for auth or config issues. Retry GitHub account mismatches with `--cache=0`.

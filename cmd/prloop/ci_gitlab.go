@@ -64,7 +64,7 @@ func (a *app) runGitLabCI(ctx context.Context, cfg config.Config, opts ciOptions
 }
 
 func (a *app) runGitLabCIFailed(ctx context.Context, cfg config.Config, opts ciOptions, tr i18n.Bundle) int {
-	buckets, err := parseFailingBucketFilter(opts.bucketArg)
+	buckets, err := opts.failingBuckets()
 	if err != nil {
 		a.errf("error: %v\n", err)
 		return 2
@@ -105,7 +105,13 @@ func (a *app) scanGitLabCI(ctx context.Context, q inboxQuery, buckets map[triage
 	}
 	prs := a.applyInboxPRFilters(fetched.prs, q.inboxOptions)
 	fetched.triaged = triage.TriageAllForRoleWithAckInfo(q.role, prs, fetched.viewer, q.filter, feedback)
-	mrs := filterTriagedByBuckets(fetched.triaged, buckets)
+	var mrs []triage.TriagedPR
+	for i := range fetched.triaged {
+		item := &fetched.triaged[i]
+		if matchesFailedCI(buckets, item.Bucket, item.PR.CIState, item.FailingChecks) {
+			mrs = append(mrs, *item)
+		}
+	}
 	results = make([]ciPRResult, len(mrs))
 	forEachCI(len(mrs), maxConcurrentPRDiagnoses, func(i int) {
 		mr := mrs[i].PR

@@ -23,13 +23,21 @@ type ciFailedReport struct {
 	Reruns   *[]ciRerunResult        `json:"reruns,omitempty"`
 }
 
-func parseFailingBucketFilter(raw string) (map[triage.Bucket]struct{}, error) {
-	parts := splitCSV(raw)
+// Batch reruns and acknowledgments stay limited to the two CI buckets.
+func ciOnlyBuckets() map[triage.Bucket]struct{} {
+	return map[triage.Bucket]struct{}{
+		triage.BucketCIFailed:       {},
+		triage.BucketApprovedCIFail: {},
+	}
+}
+
+func (opts ciOptions) failingBuckets() (map[triage.Bucket]struct{}, error) {
+	parts := splitCSV(opts.bucketArg)
 	if len(parts) == 0 {
-		return map[triage.Bucket]struct{}{
-			triage.BucketCIFailed:       {},
-			triage.BucketApprovedCIFail: {},
-		}, nil
+		if opts.rerunFlakes {
+			return ciOnlyBuckets(), nil
+		}
+		return nil, nil
 	}
 	out := make(map[triage.Bucket]struct{}, len(parts))
 	for _, p := range parts {
@@ -46,7 +54,7 @@ func parseFailingBucketFilter(raw string) (map[triage.Bucket]struct{}, error) {
 }
 
 func (a *app) runCIFailed(ctx context.Context, cfg config.Config, opts ciOptions, tr i18n.Bundle) int {
-	buckets, err := parseFailingBucketFilter(opts.bucketArg)
+	buckets, err := opts.failingBuckets()
 	if err != nil {
 		a.errf("error: %v\n", err)
 		return 2
@@ -104,15 +112,15 @@ func (a *app) writeGitHubFailures(fetched inboxFetchResult, results []ciPRResult
 		return 1
 	}
 
-	// The inbox selects candidates. Recheck the current bucket before grouping.
+	// Recheck the latest CI state and any explicit bucket filter before grouping.
 	// Failed lookups have no summary and must still be reported.
 	results = slices.DeleteFunc(results, func(r ciPRResult) bool {
 		item := r.compactItem
 		if item == nil {
 			return false
 		}
-		_, selected := opts.bucketFilter[item.Bucket]
-		return !selected || (opts.noDrafts && item.IsDraft)
+		return item.Bucket == "" || (opts.noDrafts && item.IsDraft) ||
+			!matchesFailedCI(opts.bucketFilter, item.Bucket, item.CIState, item.FailingChecks)
 	})
 	source := newSummarySource(platformGitHub, "", fetched.viewer)
 	return a.writeCompactCI(source, summarizeScope(opts, fetched, false), results, warnings...)
@@ -188,10 +196,20 @@ func (a *app) renderCIFailedOutput(
 	return 0
 }
 
+// Feedback and conflicts take priority over failing CI in the inbox.
+func matchesFailedCI(buckets map[triage.Bucket]struct{}, bucket triage.Bucket, state string, checks []string) bool {
+	if buckets == nil {
+		return triage.IsCIFailed(state, checks)
+	}
+	_, ok := buckets[bucket]
+	return ok
+}
+
 func failingPRRefs(triaged []triage.TriagedPR, buckets map[triage.Bucket]struct{}) []github.PRRef {
 	var refs []github.PRRef
-	for _, item := range triaged {
-		if _, ok := buckets[item.Bucket]; !ok {
+	for i := range triaged {
+		item := &triaged[i]
+		if !matchesFailedCI(buckets, item.Bucket, item.PR.CIState, item.FailingChecks) {
 			continue
 		}
 		owner, repo, ok := strings.Cut(item.PR.Repo, "/")
