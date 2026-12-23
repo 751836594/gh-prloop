@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 112 112" role="img" aria-label="gh-prloop">
+  <rect width="112" height="112" rx="26" fill="#0a1421"/>
+  <g fill="none" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#5ff0bb" d="M24 76V51a32 32 0 0 1 32-32h5a31 31 0 0 1 0 62H51m13-13L51 81l13 13"/>
+    <circle cx="24" cy="83" r="9" stroke="#5ff0bb" stroke-width="8"/>
+    <path d="m44 50 9 9 18-20" stroke="#f4fbff" stroke-width="9"/>
+  </g>
+</svg>

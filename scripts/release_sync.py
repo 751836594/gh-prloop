@@ -409,7 +409,7 @@ def build_audit_report(repo_root: pathlib.Path, version: str, prev_tag: str | No
         "",
         "### Qualitative Refresh Checklist (Human / Coding Agent Review)",
         "- [ ] If major features shipped, refresh highlight examples in `README.md` and `README_CN.md`",
-        "- [ ] If terminal UX or flagship workflow changed, refresh the 3 showcase scenes in `docs/demo.svg` and `docs/demo_zh.svg`",
+        "- [ ] If the terminal experience or a featured workflow changed, refresh `docs/demo.svg` and `docs/demo_zh.svg`",
         "- [ ] If workflow recommendations changed, refine playbooks in `skills/gh-prloop/SKILL.md`",
         "- [ ] After merge, run `make sync-local` to update your local CLI extension and Agent Skill copy",
     ])
